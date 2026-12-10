@@ -115,9 +115,9 @@ export function lawPoints(law: RadiusPiece[]): [number, number][] {
       if (last || !minor(after)) push(piece.s1, piece.v1, slack);
       return;
     }
-    if (minor(piece) || (minor(before) && minor(after))) {
-      // A stair, or a sloping tread between two, is carried by its middle,
-      // which the smooth line through the staircase passes.
+    if (minor(piece) || (minor(before) && minor(after) && isLinear(piece))) {
+      // A stair, or a straight sloping tread between two, is carried by its
+      // middle, which the smooth line through the staircase passes.
       push(piece.s0 + h / 2, radiusAt([piece], piece.s0 + h / 2).value, slack);
       if (last) push(piece.s1, piece.v1, 0);
       return;

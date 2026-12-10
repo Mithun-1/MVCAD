@@ -8,7 +8,7 @@ import { assembleCadBody, buildCadBody, buildCadBodyAsync } from '../src/cadBody
 import { planCadBody, radiusAt } from '../src/cadPlan.ts';
 import { CadPool } from '../src/cadPool.ts';
 import { previewBody } from '../src/cadPreview.ts';
-import { runCadTask } from '../src/cadTask.ts';
+import { lawPoints, runCadTask } from '../src/cadTask.ts';
 import { newDocument } from '../src/model.ts';
 
 let oc, kernel;
@@ -636,4 +636,23 @@ test('a fillet that never finishes is stopped and its task built without it, wit
   assert.equal(stopped, 1);
   assert.deepEqual(again.warnings, body.warnings);
   pool.dispose();
+});
+
+test('a diameter change between two constant runs is followed closely, whatever rounding left in them', () => {
+  // A long trunk: two constant runs a rounding error away from constant, with
+  // one smooth diameter change between them.
+  const rows = [
+    [0, 38, 4.499999999999999, 4.5],
+    [38, 52, 4.5, 3.625],
+    [52, 61, 3.625, 3.6250000000000004],
+  ];
+  const law = rows.map(([s0, s1, v0, v1]) => ({ s0, s1, v0, v1, d0: 0, d1: 0 }));
+  const points = lawPoints(law);
+  // The change starts and ends where the law says, not spread over its neighbours.
+  const at = (s) => points.find(([position]) => Math.abs(position - s) < 1e-9);
+  assert.ok(Math.abs(at(38)[1] - 4.5) < 1e-9);
+  assert.ok(Math.abs(at(52)[1] - 3.625) < 1e-9);
+  assert.ok(points.filter(([position]) => position > 38 && position < 52).length >= 5);
+  // A constant run read part of the way along is the same constant.
+  assert.equal(radiusAt([{ s0: 0, s1: 3, v0: 4.1, v1: 4.1, d0: 0, d1: 0 }], 1.7).value, 4.1);
 });

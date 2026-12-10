@@ -76,6 +76,9 @@ export function radiusAt(law: RadiusPiece[], s: number): { value: number; slope:
   }
   const h = piece.s1 - piece.s0;
   if (h <= 0) return { value: piece.v0, slope: piece.d0 };
+  // A constant run stays exactly constant, so no rounding error in the sums
+  // below can pass for a change of radius.
+  if (piece.v0 === piece.v1 && piece.d0 === 0 && piece.d1 === 0) return { value: piece.v0, slope: 0 };
   const t = Math.min(1, Math.max(0, (s - piece.s0) / h)),
     t2 = t * t,
     t3 = t2 * t;
@@ -105,7 +108,7 @@ const TAPER_STEP = 0.005,
 export const isTaperStep = (piece: RadiusPiece, before?: RadiusPiece, after?: RadiusPiece) => {
   const least = Math.min(piece.v0, piece.v1),
     step = Math.abs(piece.v1 - piece.v0);
-  if (step === 0 || step > TAPER_STAIR * least) return false;
+  if (step <= 1e-9 * least || step > TAPER_STAIR * least) return false;
   if (step <= TAPER_STEP * least) return true;
   const short = (tread?: RadiusPiece) => !tread || tread.s1 - tread.s0 <= least;
   return short(before) && short(after);
