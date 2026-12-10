@@ -51,7 +51,8 @@ const SWEEP_TOLERANCE = 1e-4;
 // A turn of the centerline below this angle (radians) is swept as it is.
 const SMOOTH_TURN = 1e-3;
 // How far, in stairs, a taper's law may pass from the middle line of its
-// staircase. Half a stair is as far as the staircase's corners are from it.
+// staircase. The staircase's own corners are half a stair from it; a little
+// more lets the law follow it with fewer points.
 const STAIR_SLACK = 0.75;
 type Disposable = { delete(): void };
 type Tag = { face: cad.Face; cap: boolean; cut: boolean; owner: number; piece: number; diameter?: number };
