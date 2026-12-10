@@ -1,13 +1,53 @@
 import * as cad from 'replicad';
-import type { BRepBuilderAPI_MakeShape, OpenCascadeInstance } from 'replicad-opencascadejs';
+import type { OpenCascadeInstance, TopoDS_Shape } from 'replicad-opencascadejs';
 import type { Document } from './model.ts';
-import { createPointResolver, type EvaluatedCurve } from './curves.ts';
-import { sweepPaths, type SweepMesh } from './sweep.ts';
-import { faceMeasurement } from './cadMeasure.ts';
+import type { EvaluatedCurve } from './curves.ts';
+import type { SweepMesh } from './sweep.ts';
+import { planCadBody, type CadPlan, type CadTask } from './cadPlan.ts';
+import { CadPlanError, cadEdgeKey, readShape, runCadTask, type TaskResult } from './cadTask.ts';
 
-type Point = [number, number, number];
-type Tag = { face: cad.Face; owner: number; cap: boolean };
+export { cadEdgeKey };
 type Input = Pick<Document, 'planes' | 'pointSets' | 'curves' | 'fillets'>;
+type Progress = (value: number) => void;
+// Runs the tasks of a plan, in any order and on any thread, and reports each
+// one as it completes. Results must be in task order.
+export type TaskRunner = (tasks: CadTask[], done: (completed: number) => void) => Promise<TaskResult[]>;
+
+// Cut rings of neighbouring tasks are the same curve swept twice, so they
+// agree to the sweep tolerance. Nothing else in a body has free edges.
+const STITCH_TOLERANCE = 1e-3;
+
+// A plan whose cut rings turned out to meet another vessel or a fillet is
+// tried again with more tube around the junctions, then as one union.
+type PlanOptions = { whole?: boolean; spacious?: boolean };
+const FALLBACKS: PlanOptions[] = [{}, { spacious: true }, { whole: true }];
+const isPlanFailure = (error: unknown) =>
+  error instanceof CadPlanError || !!(error as { planFailure?: boolean } | undefined)?.planFailure;
+
+const emptyBody = (skipped: number): SweepMesh => ({
+  positions: new Float32Array(),
+  normals: new Float32Array(),
+  indices: new Uint32Array(),
+  renderPositions: new Float32Array(),
+  renderNormals: new Float32Array(),
+  renderIndices: new Uint32Array(),
+  surfaceIds: new Uint32Array(),
+  endCapTriangles: new Uint8Array(),
+  creases: new Float32Array(),
+  origin: [0, 0, 0],
+  cellSize: 0,
+  bodies: 0,
+  bodyRanges: [],
+  skipped,
+  cadBreps: [],
+});
+
+function checkFillets(plan: CadPlan, results: TaskResult[]) {
+  const found = new Set(results.flatMap((result) => result.filleted));
+  for (const feature of plan.fillets)
+    if (feature.edges.some((key) => !found.has(key)))
+      throw new Error(feature.name + ': a selected edge changed. Edit the feature and reselect its edges.');
+}
 
 // CAD shapes are authoritative. Triangulation below is only a display/measurement
 // derivative; STEP export deserializes the unchanged B-Rep stored in cadBreps.
@@ -16,384 +56,223 @@ export function buildCadBody(
   doc: Input,
   evaluated: EvaluatedCurve[],
   removeCaps: boolean,
-  progress: (value: number) => void = () => {},
+  progress: Progress = () => {},
 ): SweepMesh {
-  cad.setOC(oc);
-  const garbage = new Set<{ delete(): void }>();
-  const own = <T extends { delete(): void }>(object: T): T => {
-    garbage.add(object);
-    return object;
-  };
-  const release = (object: { delete(): void }) => {
-    if (garbage.delete(object)) object.delete();
-  };
-  const facesOf = (shape: cad.AnyShape) => shape.faces.map(own);
-  const edgesOf = (shape: cad.AnyShape) => shape.edges.map(own);
-  const valid = (shape: cad.AnyShape, stage: string) => {
-    const checker = own(new oc.BRepCheck_Analyzer(shape.wrapped));
-    const isValid = checker.IsValid();
-    release(checker);
-    if (!isValid)
-      throw new Error(
-        `${stage} produced an invalid B-Rep. Check the centerline, diameters, and junction rounding.`,
-      );
-  };
-  const historyTags = (builder: BRepBuilderAPI_MakeShape, tags: Tag[]) =>
-    tags.flatMap((tag) => {
-      const modifications = own(new oc.NCollection_List_TopoDS_Shape(builder.Modified(tag.face.wrapped)));
-      const result: Tag[] = [];
-      while (!modifications.IsEmpty()) {
-        const face = own(cad.cast(modifications.First()));
-        if (face instanceof cad.Face) result.push({ ...tag, face });
-        modifications.RemoveFirst();
-      }
-      release(modifications);
-      if (!result.length && !builder.IsDeleted(tag.face.wrapped)) result.push(tag);
+  const build = (options: PlanOptions) => {
+    const plan = planCadBody(doc, evaluated, options);
+    if (!plan.tasks.length) return emptyBody(plan.skipped);
+    const results = plan.tasks.map((task, index) => {
+      const result = runCadTask(oc, task);
+      progress(5 + (80 * (index + 1)) / plan.tasks.length);
       return result;
     });
+    return assembleCadBody(oc, plan, results, removeCaps, progress);
+  };
+  let failure: unknown;
+  for (const options of FALLBACKS)
+    try {
+      return build(options);
+    } catch (error) {
+      if (!isPlanFailure(error)) throw error;
+      failure = error;
+    }
+  throw failure;
+}
+
+// The same build with its tasks handed to a runner, which may use a worker
+// pool and a cache. Planning and the final stitching stay on this thread.
+export async function buildCadBodyAsync(
+  oc: OpenCascadeInstance,
+  doc: Input,
+  evaluated: EvaluatedCurve[],
+  removeCaps: boolean,
+  run: TaskRunner,
+  progress: Progress = () => {},
+  planned: (plan: CadPlan) => void = () => {},
+): Promise<SweepMesh> {
+  const build = async (options: PlanOptions) => {
+    const plan = planCadBody(doc, evaluated, options);
+    if (!plan.tasks.length) return emptyBody(plan.skipped);
+    if (options === FALLBACKS[0]) planned(plan);
+    const results = await run(plan.tasks, (completed) => progress(5 + (80 * completed) / plan.tasks.length));
+    return assembleCadBody(oc, plan, results, removeCaps, progress);
+  };
+  let failure: unknown;
+  for (const options of FALLBACKS)
+    try {
+      return await build(options);
+    } catch (error) {
+      if (!isPlanFailure(error)) throw error;
+      failure = error;
+    }
+  throw failure;
+}
+
+export function assembleCadBody(
+  oc: OpenCascadeInstance,
+  plan: CadPlan,
+  results: TaskResult[],
+  removeCaps: boolean,
+  progress: Progress = () => {},
+): SweepMesh {
+  cad.setOC(oc);
+  checkFillets(plan, results);
+  const garbage: { delete(): void }[] = [];
+  const own = <T extends { delete(): void }>(object: T): T => {
+    garbage.push(object);
+    return object;
+  };
+  const hash = (shape: TopoDS_Shape) => oc.ReplicadShapeHasher.HashCode(shape, cad.HASH_CODE_MAX);
+  // Sub-shapes in topological order. A shape shared by two parents is
+  // listed once; a hash keeps this linear on large vascular trees.
+  const explore = (shape: TopoDS_Shape, kind: 'TopAbs_SHELL' | 'TopAbs_FACE', avoid?: 'TopAbs_SHELL') => {
+    const explorer = own(
+      new oc.TopExp_Explorer(shape, oc.TopAbs_ShapeEnum[kind], oc.TopAbs_ShapeEnum[avoid ?? 'TopAbs_SHAPE']),
+    );
+    const seen = new Map<number, TopoDS_Shape[]>();
+    const items: TopoDS_Shape[] = [];
+    for (; explorer.More(); explorer.Next()) {
+      const item = own(explorer.Current());
+      const bucket = seen.get(hash(item));
+      if (bucket?.some((other) => other.IsSame(item))) continue;
+      if (bucket) bucket.push(item);
+      else seen.set(hash(item), [item]);
+      items.push(item);
+    }
+    return items;
+  };
   try {
-    const { paths, skipped } = sweepPaths(doc, evaluated);
-    if (!paths.length)
-      return {
-        positions: new Float32Array(),
-        normals: new Float32Array(),
-        indices: new Uint32Array(),
-        renderPositions: new Float32Array(),
-        renderNormals: new Float32Array(),
-        renderIndices: new Uint32Array(),
-        surfaceIds: new Uint32Array(),
-        endCapTriangles: new Uint8Array(),
-        creases: new Float32Array(),
-        origin: [0, 0, 0],
-        cellSize: 0,
-        bodies: 0,
-        bodyRanges: [],
-        skipped,
-        cadBreps: [],
-      };
-    const tolerance = 1e-4;
-    const resolve = createPointResolver(doc);
-    // Grow connected pieces first. Feeding unrelated vessels to a progressively
-    // larger compound makes every subsequent boolean revisit unrelated topology.
-    const keys = paths.map((path) => {
-      const curve = doc.curves.find((c) => c.id === path.curveId)!;
-      return [path.nodeStart, path.nodeEnd].map((i) => JSON.stringify(curve.nodes[i].point));
-    });
-    const remaining = new Set(paths.map((_, i) => i));
-    const ordered: typeof paths = [];
-    const connected = new Set<string>();
-    while (remaining.size) {
-      let chosen = -1;
-      for (const i of remaining)
-        if (keys[i].some((key) => connected.has(key)) &&
-            (chosen < 0 || paths[i].radii[0] > paths[chosen].radii[0])) chosen = i;
-      if (chosen < 0) chosen = remaining.values().next().value!;
-      remaining.delete(chosen);
-      keys[chosen].forEach((key) => connected.add(key));
-      ordered.push(paths[chosen]);
-    }
-    paths.splice(0, paths.length, ...ordered);
-    const shapes: cad.Shape3D[] = [];
-    let tags: Tag[] = [];
-    for (let pathIndex = 0; pathIndex < paths.length; pathIndex++) {
-      const previousObjects = new Set(garbage);
-      const path = paths[pathIndex];
-      const curve = doc.curves.find((c) => c.id === path.curveId)!;
-      const points = curve.nodes.map((node) => {
-        const p = node.point && resolve(node.point);
-        if (!p) throw new Error(`Missing point in ${curve.name}.`);
-        return [p.x, p.y, p.z] as Point;
+    type Source = { task: number; face: number; shape: TopoDS_Shape };
+    const sources: Source[] = [];
+    const sewing = own(new oc.BRepBuilderAPI_Sewing(STITCH_TOLERANCE, true, true, true, false));
+    results.forEach((result, task) => {
+      const faces = explore(own(readShape(oc, result.brep)), 'TopAbs_FACE');
+      if (faces.length !== result.faces.length)
+        throw new CadPlanError('A vessel piece changed while it was transferred.');
+      faces.forEach((shape, face) => {
+        // Remove takes away only the flat caps of open vessel ends.
+        if (removeCaps && result.faces[face].cap) return;
+        sewing.Add(shape);
+        sources.push({ task, face, shape });
       });
-      const edges: cad.Edge[] = [];
-      const source = curve.sourceNurbs;
-      // Preserve the exact imported NURBS while its sampled point references are
-      // unchanged. Editing points/order/modes intentionally returns to their guide.
-      const useSource =
-        source &&
-        source.samples.length === curve.nodes.length &&
-        source.samples.every(
-          (s, i) =>
-            s.nodeId === curve.nodes[i].id &&
-            curve.nodes[i].connection === 'line' &&
-            s.position.every((v, c) => Math.abs(v - points[i][c]) < 1e-10),
-        );
-      if (source && useSource) {
-        const poles = own(new oc.NCollection_Array1_gp_Pnt(1, source.controls.length));
-        const weights = own(new oc.NCollection_Array1_double(1, source.weights.length));
-        const knots = own(new oc.NCollection_Array1_double(1, source.knots.length));
-        const mults = own(new oc.NCollection_Array1_int(1, source.multiplicities.length));
-        source.controls.forEach((p, i) => poles.SetValue(i + 1, own(new oc.gp_Pnt(...p))));
-        source.weights.forEach((v, i) => weights.SetValue(i + 1, v));
-        source.knots.forEach((v, i) => knots.SetValue(i + 1, v));
-        source.multiplicities.forEach((v, i) => mults.SetValue(i + 1, v));
-        const geometry = own(
-          new oc.Geom_BSplineCurve(poles, weights, knots, mults, source.degree, false, true),
-        );
-        let a = source.samples[path.nodeStart].parameter,
-          b = source.samples[path.nodeEnd].parameter;
-        if (a > b) {
-          a = geometry.ReversedParameter(a);
-          b = geometry.ReversedParameter(b);
-          geometry.Reverse();
-        }
-        const builder = own(new oc.BRepBuilderAPI_MakeEdge(geometry, a, b));
-        if (!builder.IsDone()) throw new Error(`Could not reconstruct the imported guide of ${curve.name}.`);
-        edges.push(own(new cad.Edge(builder.Edge())));
-      } else
-        for (let i = path.nodeStart + 1; i <= path.nodeEnd; i++) {
-          const a = points[i - 1],
-            b = points[i];
-          if (Math.hypot(...a.map((v, c) => v - b[c])) < 1e-7)
-            throw new Error(
-              `${curve.name} contains coincident consecutive points. Separate or remove them before sweeping.`,
-            );
-          if (curve.nodes[i].connection === 'line') edges.push(own(cad.makeLine(a, b)));
-          else {
-            // Exact cubic Hermite -> Bezier conversion matches planes.cpp, including
-            // tangents at spline/straight boundaries and across subcurve junctions.
-            const c1 = a.map(
-              (v, c) =>
-                v +
-                (i > 1 && curve.nodes[i - 1].connection === 'spline'
-                  ? (b[c] - points[i - 2][c]) / 2
-                  : b[c] - v) /
-                  3,
-            ) as Point;
-            const c2 = b.map(
-              (v, c) =>
-                v -
-                (i + 1 < points.length && curve.nodes[i + 1].connection === 'spline'
-                  ? (points[i + 1][c] - a[c]) / 2
-                  : v - a[c]) /
-                  3,
-            ) as Point;
-            edges.push(own(cad.makeBezierCurve([a, c1, c2, b])));
-          }
-        }
-      const spine = own(cad.assembleWire(edges));
-      const tangent = own(edges[0].tangentAt(0));
-      const start = own(edges[0].pointAt(0));
-      const circle = own(cad.makeCircle(path.radii[0], start, tangent));
-      const profile = own(cad.assembleWire([circle]));
-      const pipe = own(new oc.BRepOffsetAPI_MakePipeShell(spine.wrapped));
-      // Circular sections do not require a Frenet frame's axial rotation.
-      // Discrete transport avoids excessive surface knots near inflections.
-      pipe.SetDiscreteMode();
-      pipe.SetTolerance(tolerance, tolerance, 1e-3);
-      pipe.SetTransitionMode(oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RightCorner);
-      if (path.radii.every((radius) => Math.abs(radius - path.radii[0]) < 1e-12)) {
-        pipe.Add(profile.wrapped, false, false);
-      } else {
-        const distances = [0];
-        for (let i = 1; i < path.radii.length; i++)
-          distances.push(
-            distances[i - 1] +
-              Math.hypot(
-                ...[0, 1, 2].map((c) => path.positions[i * 3 + c] - path.positions[(i - 1) * 3 + c]),
-              ),
-          );
-        const samples = own(new oc.NCollection_Array1_gp_Pnt2d(1, distances.length));
-        const length = spine.length;
-        distances.forEach((d, i) => {
-          const point = own(
-            new oc.gp_Pnt2d((d / distances[distances.length - 1]) * length, path.radii[i] / path.radii[0]),
-          );
-          samples.SetValue(i + 1, point);
-        });
-        const law = own(new oc.Law_Interpol());
-        law.Set(samples, 0, 0, false);
-        const trimmed = own(law.Trim(0, length, tolerance));
-        pipe.SetLaw(profile.wrapped, trimmed, false, false);
-      }
-      pipe.Build();
-      if (!pipe.IsDone() || !pipe.MakeSolid())
-        throw new Error(
-          `Could not sweep ${curve.name}. Check for tight bends or a diameter larger than the bend radius.`,
-        );
-      const shape = own(cad.cast(pipe.Shape()).asShape3D());
-      valid(shape, `Sweep of ${curve.name}`);
-      shapes.push(shape);
-      const vesselTags = facesOf(shape).map((face) => ({ face, owner: pathIndex, cap: face.geomType === 'PLANE' }));
-      tags.push(...vesselTags);
-      const retained = new Set<{ delete(): void }>([shape, ...vesselTags.map((tag) => tag.face)]);
-      for (const object of garbage)
-        if (!previousObjects.has(object) && !retained.has(object)) release(object);
-      progress(10 + (35 * (pathIndex + 1)) / paths.length);
-    }
-    type UnionGroup = { shape: cad.Shape3D; tags: Tag[]; center: number[] };
-    const groups: UnionGroup[] = shapes.map((shape, index) => {
-      const points = paths[index].positions;
-      const center = [0, 0, 0];
-      for (let i = 0; i < points.length; i++) center[i % 3] += points[i] / (points.length / 3);
-      return { shape, tags: tags.filter((tag) => tag.owner === index), center };
     });
-    let unions = 0;
-    const combine = (items: UnionGroup[]): UnionGroup => {
-      if (items.length === 1) return items[0];
-      const spans = [0, 1, 2].map((axis) =>
-        Math.max(...items.map((item) => item.center[axis])) -
-        Math.min(...items.map((item) => item.center[axis])),
-      );
-      const axis = spans.indexOf(Math.max(...spans));
-      items.sort((a, b) => a.center[axis] - b.center[axis]);
-      const middle = Math.floor(items.length / 2);
-      const left = combine(items.slice(0, middle));
-      const right = combine(items.slice(middle));
-      const builder = own(new oc.BRepAlgoAPI_Fuse(left.shape.wrapped, right.shape.wrapped));
-      if (!builder.IsDone())
-        throw new Error(
-          'Could not join the vessel bodies. Check for tangent-only or self-intersecting connections.',
-        );
-      const previousTags = [...left.tags, ...right.tags];
-      const nextTags = historyTags(builder, previousTags);
-      const combined = own(cad.cast(builder.Shape()).asShape3D());
-      // Boolean builders retain their complete input and history. Keeping every
-      // stage alive makes vascular unions grow quadratically in WASM memory.
-      // The new shape and retained face wrappers own their topology references.
-      release(builder);
-      release(left.shape);
-      release(right.shape);
-      const retainedFaces = new Set(nextTags.map((tag) => tag.face));
-      for (const tag of previousTags) if (!retainedFaces.has(tag.face)) release(tag.face);
-      valid(combined, 'Vessel union');
-      progress(45 + (20 * ++unions) / Math.max(1, shapes.length - 1));
-      return { shape: combined, tags: nextTags, center: left.center.map((v, i) => (v + right.center[i]) / 2) };
-    };
-    // Spatially balanced unions revisit each vessel O(log N) times rather than
-    // repeatedly intersecting one growing compound with every individual tube.
-    const united = combine(groups);
-    let fused = united.shape;
-    tags = united.tags;
-    // Fillets are explicit, ordered CAD features, never part of Auto Sweep.
-    for (const feature of doc.fillets ?? []) {
-      if (feature.suppressed) continue;
-      const available = new Map(edgesOf(fused).map((edge) => [cadEdgeKey(edge), edge]));
-      const fillet = own(new oc.BRepFilletAPI_MakeFillet(fused.wrapped));
-      for (const key of feature.edges) {
-        const edge = available.get(key);
-        if (!edge)
-          throw new Error(
-            feature.name + ': a selected edge changed. Edit the feature and reselect its edges.',
-          );
-        fillet.Add(feature.radius, edge.wrapped);
-      }
-      fillet.Build();
-      if (!fillet.IsDone())
-        throw new Error(
-          feature.name +
-            ': this radius cannot be built on the selected edges. Reduce the radius or reselect the edges.',
-        );
-      tags = historyTags(fillet, tags);
-      fused = own(cad.cast(fillet.Shape()).asShape3D());
-      valid(fused, feature.name);
+    progress(88);
+    sewing.Perform();
+    const sewn = own(sewing.SewedShape());
+    const origin = new Map<number, { source: Source; shape: TopoDS_Shape }[]>();
+    for (const source of sources) {
+      const shape = sewing.IsModified(source.shape) ? own(sewing.Modified(source.shape)) : source.shape;
+      const key = hash(shape);
+      origin.set(key, [...(origin.get(key) ?? []), { source, shape }]);
     }
-    progress(75);
-    const capIds = new Set(tags.filter((tag) => tag.cap).map((tag) => tag.face.hashCode));
-    const solids = fused.solids.map(own);
-    if (!solids.length) throw new Error('The CAD operation did not produce a solid.');
-    const bodies: cad.Shape3D[] = [];
-    for (const solid of solids) {
-      if (!removeCaps) {
-        bodies.push(solid);
-        continue;
-      }
-      const faces = facesOf(solid);
-      const walls = faces.filter((face) => !capIds.has(face.hashCode));
-      // Sewing a single cylindrical face returns a Face, not a Shell. Build
-      // that shell explicitly so an isolated vessel has the same open topology.
-      let shell: cad.Shape3D;
-      if (walls.length === 1) {
-        const topology = own(new oc.TopoDS_Shell());
-        const builder = own(new oc.TopoDS_Builder());
-        builder.MakeShell(topology);
-        builder.Add(topology, walls[0].wrapped);
-        shell = own(cad.cast(topology).asShape3D());
-      } else shell = own(cad.weldShellsAndFaces(walls));
-      valid(shell, 'Removed end caps');
-      bodies.push(shell);
+    // A body is one connected shell. A lone face (an open straight tube) is
+    // returned bare by the sewing and gets a shell of its own.
+    const shells = explore(sewn, 'TopAbs_SHELL');
+    for (const face of explore(sewn, 'TopAbs_FACE', 'TopAbs_SHELL')) {
+      const shell = own(new oc.TopoDS_Shell());
+      const builder = own(new oc.TopoDS_Builder());
+      builder.MakeShell(shell);
+      builder.Add(shell, face);
+      shells.push(shell);
     }
-    const positions: number[] = [],
-      normals: number[] = [],
-      indices: number[] = [],
-      sources: number[] = [],
-      caps: number[] = [];
-    const cadEdges: NonNullable<SweepMesh['cadEdges']> = [];
+    if (!shells.length) throw new Error('The CAD operation did not produce a solid.');
+    const bodies: cad.AnyShape[] = shells.map((shell) => {
+      if (removeCaps) return own(cad.cast(shell));
+      const maker = own(new oc.BRepBuilderAPI_MakeSolid(oc.TopoDS.Shell(shell)));
+      if (!maker.IsDone()) throw new CadPlanError('The vessel pieces did not close into a solid.');
+      const solid = own(maker.Solid());
+      oc.BRepLib.OrientClosedSolid(solid);
+      return own(cad.cast(solid));
+    });
+    progress(92);
+    for (const body of bodies) {
+      const checker = own(new oc.BRepCheck_Analyzer(body.wrapped));
+      // An open ring or a flipped piece shows up here; the union as one piece is the remedy.
+      if (!checker.IsValid())
+        throw new CadPlanError(
+          (removeCaps ? 'Removed end caps' : 'Vessel union') + ' produced an invalid B-Rep.',
+        );
+    }
+    const counts = { vertices: 0, indices: 0 };
+    const offsets = results.map((result) => {
+      const offset = counts.vertices;
+      counts.vertices += result.positions.length / 3;
+      counts.indices += result.indices.length;
+      return offset;
+    });
+    const positions = new Float32Array(counts.vertices * 3),
+      normals = new Float32Array(counts.vertices * 3);
+    results.forEach((result, task) => {
+      positions.set(result.positions, offsets[task] * 3);
+      normals.set(result.normals, offsets[task] * 3);
+    });
+    const indices = new Uint32Array(counts.indices),
+      surfaceIds = new Uint32Array(counts.indices / 3),
+      endCapTriangles = new Uint8Array(counts.indices / 3);
+    let cursor = 0;
     const cadFaces: NonNullable<SweepMesh['cadFaces']> = [];
-    // Curved tube faces may be NURBS rather than analytic cylinders. Preserve
-    // their known constant circular cross-section, separately from face geometry.
-    const faceDiameters = new Map<number, Set<number>>();
-    for (const tag of tags) {
-      if (tag.cap) continue;
-      const radii = paths[tag.owner].radii;
-      const diameter = radii.every((radius) => Math.abs(radius - radii[0]) < 1e-10) ? radii[0] * 2 : NaN;
-      const values = faceDiameters.get(tag.face.hashCode) ?? new Set<number>();
-      values.add(diameter);
-      faceDiameters.set(tag.face.hashCode, values);
-    }
-    const bodyRanges: SweepMesh['bodyRanges'] = [],
-      breps: string[] = [];
-    const minRadius = Math.min(...paths.map((p) => Math.min(...p.radii)));
-    // Chordal deflection controls only the preview, not the B-Rep or STEP precision.
-    const deflection = paths.length > 128 ? 0.05 : Math.max(1e-5, Math.min(0.05, minRadius / 20));
+    const cadEdges: NonNullable<SweepMesh['cadEdges']> = [];
+    const bodyRanges: SweepMesh['bodyRanges'] = [];
+    const breps: string[] = [];
+    const bodyOfFace = new Map<string, number>();
     bodies.forEach((body, index) => {
-      // Keep display triangulations out of the authoritative B-Rep cache. They
-      // can dwarf the CAD data on long spline vessels and are regenerated anyway.
       breps.push(body.serialize());
-      facesOf(body).forEach((face, faceIndex) => {
-        const measurement = faceMeasurement(oc, face, index, faceIndex);
-        const values = faceDiameters.get(face.hashCode);
-        const diameter = values?.size === 1 ? [...values][0] : undefined;
-        if (measurement.diameter === undefined && diameter !== undefined && Number.isFinite(diameter)) {
-          measurement.diameter = diameter;
-          measurement.sweepDiameter = true;
-        }
-        cadFaces.push(measurement);
+      const start = cursor;
+      explore(body.wrapped, 'TopAbs_FACE').forEach((shape, faceIndex) => {
+        const match = origin.get(hash(shape))?.find((candidate) => candidate.shape.IsSame(shape));
+        if (!match) throw new CadPlanError('A stitched face lost its origin.');
+        const { task, face } = match.source;
+        const result = results[task];
+        const data = result.faces[face];
+        const id = faceIndex + 1;
+        bodyOfFace.set(task + ':' + face, index);
+        cadFaces.push({
+          body: index,
+          id,
+          index: faceIndex,
+          area: data.area,
+          surface: data.surface,
+          ...(data.diameter !== undefined ? { diameter: data.diameter } : {}),
+          ...(data.sweepDiameter ? { sweepDiameter: true } : {}),
+        });
+        const first = result.faceRanges[face * 2],
+          count = result.faceRanges[face * 2 + 1];
+        for (let i = 0; i < count; i++) indices[cursor + i] = result.indices[first + i] + offsets[task];
+        surfaceIds.fill(id, cursor / 3, (cursor + count) / 3);
+        if (data.cap) endCapTriangles.fill(1, cursor / 3, (cursor + count) / 3);
+        cursor += count;
       });
-      const mesh = body.mesh({ tolerance: deflection, angularTolerance: 0.3 });
-      const offset = positions.length / 3,
-        start = indices.length;
-      // Append in loops: large meshes exceed JS argument limits.
-      for (const value of mesh.vertices) positions.push(value);
-      for (const value of mesh.normals) normals.push(value);
-      for (const value of mesh.triangles) indices.push(value + offset);
-      for (const group of mesh.faceGroups)
-        for (let i = 0; i < group.count / 3; i++) {
-          sources.push(group.faceId);
-          caps.push(capIds.has(group.faceId) ? 1 : 0);
-        }
-      bodyRanges.push({ start, count: indices.length - start, creaseStart: 0, creaseCount: 0 });
-      for (const edge of edgesOf(body)) {
-        const key = cadEdgeKey(edge),
-          samples: number[] = [];
-        const steps = Math.max(8, Math.min(256, Math.ceil(edge.length / Math.max(deflection * 5, 0.1))));
-        for (let i = 0; i <= steps; i++) {
-          const p = edge.pointAt(i / steps);
-          samples.push(...p.toTuple());
-          p.delete();
-        }
-        cadEdges.push({ key, positions: new Float32Array(samples), body: index });
-      }
-      progress(75 + (25 * (index + 1)) / bodies.length);
+      bodyRanges.push({ start, count: cursor - start, creaseStart: 0, creaseCount: 0 });
+      progress(92 + (8 * (index + 1)) / bodies.length);
     });
+    results.forEach((result, task) => {
+      for (const edge of result.edges) {
+        const body = bodyOfFace.get(task + ':' + edge.face);
+        if (body !== undefined) cadEdges.push({ key: edge.key, positions: edge.positions, body });
+      }
+    });
+    const used = indices.subarray(0, cursor);
+    const warnings = [...new Set(results.flatMap((result) => result.warnings))];
     return {
-      positions: new Float32Array(positions),
-      normals: new Float32Array(normals),
-      indices: new Uint32Array(indices),
-      renderPositions: new Float32Array(positions),
-      renderNormals: new Float32Array(normals),
-      renderIndices: new Uint32Array(indices),
-      surfaceIds: new Uint32Array(sources),
-      endCapTriangles: new Uint8Array(caps),
+      positions,
+      normals,
+      indices: used,
+      renderPositions: positions,
+      renderNormals: normals,
+      renderIndices: used,
+      surfaceIds: surfaceIds.subarray(0, cursor / 3),
+      endCapTriangles: endCapTriangles.subarray(0, cursor / 3),
       creases: new Float32Array(),
       bodyRanges,
       bodies: bodies.length,
       origin: [0, 0, 0],
-      cellSize: deflection,
-      skipped,
+      cellSize: plan.deflection,
+      skipped: plan.skipped,
       surfaceShell: removeCaps,
       cadBreps: breps,
       cadEdges,
       cadFaces,
+      ...(warnings.length ? { warnings } : {}),
     };
   } catch (error) {
     if (error instanceof Error) throw error;
@@ -401,24 +280,6 @@ export function buildCadBody(
       'The B-Rep kernel rejected the vessel geometry. Check tight bends, overlapping paths, or the fillet radius.',
     );
   } finally {
-    for (const object of [...garbage].reverse()) object.delete();
+    for (const object of garbage.reverse()) object.delete();
   }
-}
-
-// Geometric references survive regeneration/save/load. If the underlying edge
-// changes, fail explicitly rather than filleting an unrelated topological index.
-export function cadEdgeKey(edge: cad.Edge): string {
-  const samples = [0, 0.25, 0.5, 0.75, 1].map((t) => {
-    const point = edge.pointAt(t);
-    const values = point.toTuple();
-    point.delete();
-    return values.map((value) => Math.round(value * 1e5)).join(',');
-  });
-  return (
-    edge.geomType +
-    ':' +
-    Math.round(edge.length * 1e5) +
-    ':' +
-    [samples.join(';'), samples.reverse().join(';')].sort()[0]
-  );
 }

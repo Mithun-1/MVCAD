@@ -1,7 +1,11 @@
 import wasmUrl from '../engine/planes.wasm?url';
 import type { SweepMesh } from './sweep';
 import { getCadKernel } from './cadKernel';
-import { buildCadBody } from './cadBody';
+import { buildCadBodyAsync, type TaskRunner } from './cadBody';
+import { CadCancelled, CadPool, type CadWorkerLike } from './cadPool';
+import { previewBody } from './cadPreview';
+import type { CadTask } from './cadPlan';
+import { runCadTask } from './cadTask';
 import { measureCadDistance } from './cadMeasure';
 import type { MeasureSelection } from './measure';
 import { BASE_PLANES, type EvaluatedPlane, type FilletFeature, type ReferencePlane } from './model';
@@ -32,6 +36,44 @@ const kernel = (async () => {
 let cachedKey = '';
 let cachedBody: SweepMesh | undefined;
 let lastRegeneration = 0;
+let building = 0;
+
+// The exact body is built in pieces on these threads. One core is left for
+// the interface; more than eight kernels cost memory for little gain.
+const pool = new CadPool(
+  () => {
+    const worker = new Worker(new URL('./cadTask.worker.ts', import.meta.url), { type: 'module' });
+    const adapter: CadWorkerLike = {
+      postMessage: (message) => worker.postMessage(message),
+      terminate: () => worker.terminate(),
+      onmessage: null,
+      onerror: null,
+    };
+    worker.onmessage = (event) => adapter.onmessage?.({ data: event.data });
+    worker.onerror = (event) => adapter.onerror?.({ message: event.message });
+    return adapter;
+  },
+  Math.min(8, (self.navigator?.hardwareConcurrency || 4) - 1),
+);
+// A build this small is finished before a worker has loaded its kernel.
+const INLINE_PIECES = 8;
+const isSmall = (tasks: CadTask[]) =>
+  pool.missing(tasks).reduce((sum, task) => sum + task.pieces.length, 0) <= INLINE_PIECES;
+const runTasks: TaskRunner = async (tasks, done) => {
+  if (!pool.unavailable && !isSmall(tasks))
+    try {
+      return await pool.run(tasks, done);
+    } catch (error) {
+      if (!pool.unavailable) throw error;
+    }
+  // Small builds, and any build without worker threads, run here in turn.
+  const kernel = await getCadKernel();
+  return tasks.map((task, index) => {
+    const result = pool.kept(task.key) ?? pool.keep(runCadTask(kernel, task));
+    done(index + 1);
+    return result;
+  });
+};
 
 self.onmessage = async (
   event: MessageEvent<{
@@ -159,21 +201,46 @@ self.onmessage = async (
           lastRegeneration = event.data.regeneration ?? 0;
           cachedKey = '';
           cachedBody = undefined;
+          pool.clear();
         }
-        if (cachedKey !== key || !cachedBody) {
+        // A newer request replaces whatever an older one still has queued.
+        const token = ++building;
+        pool.cancel();
+        const run: TaskRunner = async (tasks, done) => {
+          const results = await runTasks(tasks, done);
+          if (token !== building) throw new CadCancelled('Superseded by a newer build.');
+          return results;
+        };
+        const input = { planes, pointSets: effectiveSets, curves, fillets: event.data.fillets };
+        const draft = event.data.filletPreview;
+        let committed = cachedKey === key ? cachedBody : undefined;
+        if (!committed) {
           cachedBody = undefined;
           cachedKey = '';
-          cachedBody = buildCadBody(
+          committed = await buildCadBodyAsync(
             cad,
-            { planes, pointSets: effectiveSets, curves, fillets: event.data.fillets },
+            input,
             evaluatedCurves,
             !!event.data.removeCaps,
+            run,
             progress,
+            (plan) => {
+              // Show the vessels at once when the exact body will take a while.
+              // Edge picking needs the exact edges, so a fillet edit waits.
+              if (draft || isSmall(plan.tasks)) return;
+              const preview = previewBody(plan.paths, plan.skipped);
+              self.postMessage(
+                { sequence, preview: { geometry, points, curves: evaluatedCurves, sweep: preview } },
+                { transfer: [preview.positions.buffer, preview.normals.buffer, preview.indices.buffer] },
+              );
+            },
           );
-          cachedKey = key;
+          if (token === building) {
+            cachedBody = committed;
+            cachedKey = key;
+          }
         }
-        sweep = cachedBody;
-        const draft = event.data.filletPreview;
+        sweep = committed;
         if (
           draft?.edges.length &&
           Number.isFinite(draft.radius) &&
@@ -182,18 +249,27 @@ self.onmessage = async (
         ) {
           // Keep the unrounded topology available for picking additional edges and
           // removing selections. The preview never replaces the committed cache.
-          const rounded = buildCadBody(
+          const rounded = await buildCadBodyAsync(
             cad,
-            { planes, pointSets: effectiveSets, curves, fillets: [...(event.data.fillets ?? []), draft] },
+            { ...input, fillets: [...(event.data.fillets ?? []), draft] },
             evaluatedCurves,
             !!event.data.removeCaps,
+            run,
             progress,
           );
-          sweep = { ...rounded, cadEdges: cachedBody.cadEdges };
+          // A draft that rounds nothing at one of its junctions is not offered
+          // for Apply. One that rounds only some edges is, with its warning.
+          const refused = rounded.warnings?.find(
+            (warning) => warning.startsWith(draft.name + ':') && warning.includes('cannot be built'),
+          );
+          if (refused) throw new Error(refused);
+          sweep = { ...rounded, cadEdges: committed.cadEdges };
           filletPreviewReady = true;
         }
       } catch (error) {
-        sweepError = error instanceof Error ? error.message : 'Auto Sweep failed.';
+        // A superseded build has nothing to report; its reply is ignored.
+        sweepError =
+          error instanceof CadCancelled ? '' : error instanceof Error ? error.message : 'Auto Sweep failed.';
       }
     }
     self.postMessage(
