@@ -377,8 +377,21 @@ test('a fillet belongs to its junction, survives digit noise in its edges, and w
   const noisy = buildCadBody(oc, doc, curves, false);
   assert.ok(Math.abs(solidVolume(noisy).volume - volume) < 1e-6 * volume);
   // An edge that is nowhere on the body is still reported.
-  doc.fillets[0].edges = [edges[0].replace(/(-?\d+),/, (_, x) => `${Number(x) + 500000},`)];
+  doc.fillets[0].edges = [edges[0].replace(/(-?\d+),(?=-?\d+,)/g, (_, x) => `${Number(x) + 500000},`)];
   assert.throws(() => buildCadBody(oc, doc, curves, false), /selected edge changed/);
+  // A stretch of an edge, as a build that divides the curve elsewhere would
+  // have stored it, still selects the edge it lies on.
+  const whole = sharp.cadEdges.find((edge) => edge.key === edges[0]).positions;
+  const count = whole.length / 3;
+  const stretch = [0.2, 0.3, 0.4, 0.5, 0.6].map((t) => {
+    const i = Math.round(t * (count - 1)) * 3;
+    return [whole[i], whole[i + 1], whole[i + 2]].map((value) => Math.round(value * 1e5)).join(',');
+  });
+  const [type, length] = edges[0].split(':');
+  doc.fillets[0].edges = [`${type}:${Math.round(Number(length) * 0.4)}:${stretch.join(';')}`, edges[1]];
+  const divided = buildCadBody(oc, doc, curves, false);
+  assert.deepEqual(divided.warnings ?? [], []);
+  assert.ok(Math.abs(solidVolume(divided).volume - volume) < 1e-6 * volume);
   // A radius larger than the branch cannot roll along the junction curve.
   doc.fillets[0].edges = edges;
   doc.fillets[0].radius = 30;
@@ -414,4 +427,213 @@ test('preview mesh is closed, outward and follows the centerline diameters', () 
   const expected = prism * (16 * 400 + 9 * 200);
   assert.ok(Math.abs(meshVolume(mesh) / expected - 1) < 1e-3, `${meshVolume(mesh)} vs ${expected}`);
   assert.equal(previewBody([], 0).bodies, 0);
+});
+
+// The tee again, with its trunk drawn as two vessels that meet at the branch.
+const splitTee = (first = 8, second = 8, branch = 6) =>
+  document(
+    [
+      [0, 0, 0],
+      [0, 200, 0],
+      [0, 400, 0],
+      [200, 200, 0],
+    ],
+    [
+      [[0], [1, first]],
+      [[1], [2, second]],
+      [[1], [3, branch]],
+    ],
+  );
+const radiusNear = (path, point) => {
+  let best = 0,
+    least = Infinity;
+  for (let i = 0; i < path.radii.length; i++) {
+    const d = Math.hypot(...point.map((v, c) => path.positions[i * 3 + c] - v));
+    if (d < least) {
+      least = d;
+      best = i;
+    }
+  }
+  return path.radii[best];
+};
+
+test('vessels that continue each other through a junction are swept as one trunk', () => {
+  const whole = buildCadBody(oc, tee(), evaluate(tee()), false);
+  const doc = splitTee(),
+    curves = evaluate(doc);
+  const plan = planCadBody(doc, curves);
+  assert.equal(plan.paths.length, 2, 'the two trunk vessels are one path');
+  const names = plan.tasks.flatMap((task) => task.pieces.map((piece) => piece.name));
+  assert.ok(names.includes('Vessel 1 and Vessel 2'));
+  const joined = plan.tasks.flatMap((task) => task.pieces).filter((piece) => piece.joints.length);
+  assert.equal(joined.length, 1, 'one piece spans the joint');
+  const body = buildCadBody(oc, doc, curves, false);
+  assert.equal(body.bodies, 1);
+  assert.deepEqual(body.warnings ?? [], []);
+  const expected = solidVolume(whole),
+    actual = solidVolume(body);
+  assert.equal(actual.solids, 1);
+  assert.ok(Math.abs(actual.volume - expected.volume) < 1e-6 * expected.volume);
+  // The junction curve is the branch entering one tube, as in the single trunk.
+  const junction = (mesh) => mesh.cadEdges.filter((edge) => edge.key.startsWith('BSPLINE_CURVE:')).length;
+  assert.equal(junction(body), junction(whole));
+  // A fillet builds on it.
+  doc.fillets = [
+    {
+      id: 'fillet',
+      name: 'Fillet 1',
+      radius: 1.5,
+      edges: body.cadEdges.filter((edge) => edge.key.startsWith('BSPLINE_CURVE:')).map((edge) => edge.key),
+    },
+  ];
+  const rounded = buildCadBody(oc, doc, curves, false);
+  assert.deepEqual(rounded.warnings ?? [], []);
+  assert.ok(solidVolume(rounded).volume > actual.volume);
+});
+
+test('a diameter step inside a trunk blends over the cutoffs, and a wider branch holds the trunk open', () => {
+  const line = (first, second) =>
+    document(
+      [
+        [0, 0, 0],
+        [0, 100, 0],
+        [0, 200, 0],
+      ],
+      [
+        [[0], [1, first]],
+        [[1], [2, second]],
+      ],
+    );
+  const doc = line(8, 6),
+    curves = evaluate(doc);
+  const plan = planCadBody(doc, curves);
+  assert.equal(plan.paths.length, 1);
+  assert.ok(Math.abs(radiusNear(plan.paths[0], [0, 100, 0]) - 3.5) < 1e-9, 'half way at the joint');
+  // Radius 4 for 90, a smooth step over the default 10% on each side, radius 3 for 90.
+  const expected = Math.PI * (16 * 90 + 9 * 90 + 20 * (16 - 4 + 9 / 5 - 2 + 4 / 7));
+  const body = buildCadBody(oc, doc, curves, false);
+  const { volume, solids } = solidVolume(body);
+  assert.equal(solids, 1);
+  assert.ok(Math.abs(volume - expected) < 2e-4 * expected, `${volume} against ${expected}`);
+  // With no length to blend over, the vessels stay two tubes with a ledge.
+  doc.curves[0].nodes[1].endCutoff = 0;
+  doc.curves[1].nodes[0].startCutoff = 0;
+  assert.equal(planCadBody(doc, curves).paths.length, 2);
+  const ledge = solidVolume(buildCadBody(oc, doc, curves, false));
+  assert.equal(ledge.solids, 1);
+  assert.ok(Math.abs(ledge.volume - Math.PI * (16 + 9) * 100) < 1e-6 * expected);
+  // A branch narrower than both trunk vessels leaves the blend alone.
+  const narrow = splitTee(8, 5, 4);
+  const trunkOf = (document) =>
+    planCadBody(document, evaluate(document)).paths.find((path) => path.radii.length > 2);
+  assert.ok(Math.abs(radiusNear(trunkOf(narrow), [0, 200, 0]) - 3.25) < 1e-9);
+  // One wider than the narrow vessel keeps the trunk at full width up to the joint.
+  const wide = splitTee(8, 5, 6);
+  assert.ok(Math.abs(radiusNear(trunkOf(wide), [0, 200, 0]) - 4) < 1e-9);
+  const held = buildCadBody(oc, wide, evaluate(wide), false);
+  assert.equal(solidVolume(held).solids, 1);
+  assert.deepEqual(held.warnings ?? [], []);
+});
+
+test('a slight turn between two vessels is rounded into one trunk and a sharp one is not', () => {
+  const bend = (degrees) => {
+    const angle = (degrees * Math.PI) / 180;
+    return document(
+      [
+        [0, 0, 0],
+        [0, 100, 0],
+        [100 * Math.sin(angle), 100 + 100 * Math.cos(angle), 0],
+      ],
+      [
+        [[0], [1, 8]],
+        [[1], [2, 8]],
+      ],
+    );
+  };
+  const slight = bend(10);
+  assert.equal(planCadBody(slight, evaluate(slight)).paths.length, 1);
+  const body = buildCadBody(oc, slight, evaluate(slight), false);
+  const { volume, solids } = solidVolume(body);
+  assert.equal(solids, 1);
+  assert.deepEqual(body.warnings ?? [], []);
+  // The rounded turn is a little shorter than the two straight legs.
+  assert.ok(volume < Math.PI * 16 * 200 && volume > Math.PI * 16 * 199.5, String(volume));
+  const sharp = bend(45);
+  assert.equal(planCadBody(sharp, evaluate(sharp)).paths.length, 2);
+  assert.equal(solidVolume(buildCadBody(oc, sharp, evaluate(sharp), false)).solids, 1);
+});
+
+test('tasks of a planar network carry its normal for the tube seams, and others do not', () => {
+  const flat = planCadBody(tee(), evaluate(tee()));
+  for (const task of flat.tasks) assert.deepEqual(task.up, [0, 0, 1]);
+  const lifted = document(
+    [
+      [0, 0, 0],
+      [0, 200, 0],
+      [0, 400, 0],
+      [200, 200, 0],
+      [0, 300, 150],
+    ],
+    [
+      [[0], [1, 8], [2, 8]],
+      [[1], [3, 6]],
+      [[1], [4, 6]],
+    ],
+  );
+  for (const task of planCadBody(lifted, evaluate(lifted)).tasks) assert.equal(task.up, undefined);
+  const straight = document(
+    [
+      [0, 0, 0],
+      [0, 100, 0],
+    ],
+    [[[0], [1, 8]]],
+  );
+  for (const task of planCadBody(straight, evaluate(straight)).tasks) assert.equal(task.up, undefined);
+  // The seam moves no surface: the body is the same solid either way.
+  const body = buildCadBody(oc, lifted, evaluate(lifted), false);
+  const planar = buildCadBody(oc, tee(), evaluate(tee()), false);
+  assert.equal(solidVolume(body).solids, 1);
+  assert.equal(solidVolume(planar).solids, 1);
+});
+
+test('a fillet that never finishes is stopped and its task built without it, with a warning', async () => {
+  const doc = tee(),
+    curves = evaluate(doc);
+  const sharp = buildCadBody(oc, doc, curves, false);
+  const edges = sharp.cadEdges
+    .filter((edge) => edge.key.startsWith('BSPLINE_CURVE:'))
+    .map((edge) => edge.key);
+  doc.fillets = [{ id: 'fillet', name: 'Fillet 1', radius: 1, edges }];
+  let stopped = 0;
+  // A worker whose kernel hangs on every fillet.
+  const pool = new CadPool(
+    () => {
+      const adapter = {
+        postMessage: ({ id, task }) => {
+          if (task.fillets.length) return;
+          const result = runCadTask(oc, task);
+          setTimeout(() => adapter.onmessage?.({ data: { id, result } }));
+        },
+        terminate: () => void stopped++,
+        onmessage: null,
+        onerror: null,
+      };
+      return adapter;
+    },
+    2,
+    undefined,
+    0.05,
+  );
+  const body = await buildCadBodyAsync(oc, doc, curves, false, (tasks, done) => pool.run(tasks, done));
+  assert.equal(stopped, 1, 'the hung worker was stopped');
+  assert.equal(body.warnings.length, 1);
+  assert.match(body.warnings[0], /^Fillet 1: rounding with radius 1 at .*Vessel 1.* did not finish/);
+  assert.ok(
+    Math.abs(solidVolume(body).volume - solidVolume(sharp).volume) < 1e-6 * solidVolume(sharp).volume,
+  );
+  // The outcome is kept: asking again starts no worker on the fillet.
+  const again = await buildCadBodyAsync(oc, doc, curves, false, (tasks, done) => pool.run(tasks, done));
+  assert.equal(stopped, 1);
+  assert.deepEqual(again.warnings, body.warnings);
+  pool.dispose();
 });

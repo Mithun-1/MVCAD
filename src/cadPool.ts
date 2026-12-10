@@ -1,4 +1,4 @@
-import type { CadTask } from './cadPlan.ts';
+import type { CadTask, TaskFillet } from './cadPlan.ts';
 import type { TaskResult } from './cadTask.ts';
 
 export type CadTaskRequest = { id: number; task: CadTask };
@@ -14,8 +14,10 @@ type Job = {
   id: number;
   resolve: (result: TaskResult) => void;
   reject: (error: Error) => void;
+  // Fillets left out of the task because the kernel never finished them.
+  stalled?: TaskFillet[];
 };
-type Slot = { worker: CadWorkerLike; job?: Job };
+type Slot = { worker: CadWorkerLike; job?: Job; timer?: ReturnType<typeof setTimeout> };
 
 // A build that a newer one replaced. Its unstarted tasks are dropped.
 export class CadCancelled extends Error {
@@ -43,12 +45,22 @@ export class CadPool {
   private factory: () => CadWorkerLike;
   private size: number;
   private limit: number;
+  private patience: number;
   // No worker could be started at all. The caller runs tasks itself.
   unavailable = false;
-  constructor(factory: () => CadWorkerLike, size: number, cacheBytes = 256 * 1024 * 1024) {
+  // The kernel's fillet can run without end on a surface it cannot handle.
+  // A task with fillets that takes longer than `filletSeconds` is stopped and
+  // built again without them, with a warning in their place.
+  constructor(
+    factory: () => CadWorkerLike,
+    size: number,
+    cacheBytes = 256 * 1024 * 1024,
+    filletSeconds = 120,
+  ) {
     this.factory = factory;
     this.size = Math.max(1, size);
     this.limit = cacheBytes;
+    this.patience = filletSeconds * 1000;
   }
   // The tasks that would have to run.
   missing(tasks: CadTask[]) {
@@ -73,6 +85,7 @@ export class CadPool {
     }
   }
   private release(slot: Slot) {
+    clearTimeout(slot.timer);
     slot.worker.onmessage = slot.worker.onerror = null;
     slot.worker.terminate();
     this.slots = this.slots.filter((other) => other !== slot);
@@ -83,9 +96,28 @@ export class CadPool {
       const job = slot.job;
       if (!job || data.id !== job.id) return;
       slot.job = undefined;
+      clearTimeout(slot.timer);
       if (data.result) {
-        this.store(data.result);
-        job.resolve(data.result);
+        const names = [...new Set(job.task.pieces.map((piece) => piece.name))];
+        const where =
+          names.length > 3
+            ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} more`
+            : names.join(', ');
+        const result: TaskResult = job.stalled
+          ? {
+              ...data.result,
+              filleted: job.stalled.flatMap((fillet) => fillet.edges),
+              warnings: [
+                ...data.result.warnings,
+                ...job.stalled.map(
+                  (fillet) =>
+                    `${fillet.name}: rounding with radius ${fillet.radius} at ${where} did not finish and was left out. Reduce the radius or reselect the edges.`,
+                ),
+              ],
+            }
+          : data.result;
+        this.store(result);
+        job.resolve(result);
       } else {
         // A failed task may leave its kernel in an unknown state.
         this.release(slot);
@@ -122,6 +154,20 @@ export class CadPool {
       if (!slot) return;
       const job = this.queue.shift()!;
       slot.job = job;
+      const busy = slot;
+      if (job.task.fillets.length)
+        slot.timer = setTimeout(() => {
+          if (busy.job !== job) return;
+          busy.job = undefined;
+          this.release(busy);
+          this.queue.unshift({
+            ...job,
+            id: ++this.sequence,
+            task: { ...job.task, fillets: [] },
+            stalled: job.task.fillets,
+          });
+          this.dispatch();
+        }, this.patience);
       try {
         slot.worker.postMessage({ id: job.id, task: job.task });
       } catch (error) {

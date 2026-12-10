@@ -48,6 +48,11 @@ export class CadPlanError extends Error {
 }
 
 const SWEEP_TOLERANCE = 1e-4;
+// A turn of the centerline below this angle (radians) is swept as it is.
+const SMOOTH_TURN = 1e-3;
+// How far, in stairs, a taper's law may pass from the middle line of its
+// staircase. Half a stair is as far as the staircase's corners are from it.
+const STAIR_SLACK = 0.75;
 type Disposable = { delete(): void };
 type Tag = { face: cad.Face; cap: boolean; cut: boolean; owner: number; piece: number; diameter?: number };
 
@@ -57,23 +62,42 @@ const isLinear = (piece: RadiusPiece) =>
 
 // Points that pin an interpolating spline onto the radius law. They are dense
 // where a constant run meets a transition, which is where a spline through
-// evenly spaced points would overshoot.
+// evenly spaced points would overshoot. Along a staircase taper they are as
+// few as keep the spline within half a stair of the law: a spline through
+// every stair is wavy, and the kernel cannot roll a fillet over its surface.
 export function lawPoints(law: RadiusPiece[]): [number, number][] {
-  const points: [number, number][] = [[law[0].s0, law[0].v0]];
+  // Position, radius, and how far the spline may pass from the point.
+  const points: [number, number, number][] = [[law[0].s0, law[0].v0, 0]];
   const total = law[law.length - 1].s1 - law[0].s0;
-  const push = (s: number, value: number) => {
-    if (s - points[points.length - 1][0] > 1e-9 * Math.max(1, total)) points.push([s, value]);
-    else points[points.length - 1][1] = value;
+  const push = (s: number, value: number, slack: number) => {
+    const last = points[points.length - 1];
+    if (s - last[0] > 1e-9 * Math.max(1, total)) points.push([s, value, slack]);
+    else {
+      last[1] = value;
+      last[2] = Math.min(last[2], slack);
+    }
   };
-  const minor = (piece: RadiusPiece | undefined) => !!piece && isTaperStep(piece);
+  // A small step blends into its neighbours, except at an end of the law where
+  // it arrives with a slope: the spline is given that slope and has to follow it.
+  const stairs = law.map(
+    (piece, k) =>
+      isTaperStep(piece, law[k - 1], law[k + 1]) &&
+      !(k === 0 && piece.d0 !== 0) &&
+      !(k + 1 === law.length && piece.d1 !== 0),
+  );
+  const minor = (piece: RadiusPiece | undefined) => !!piece && stairs[law.indexOf(piece)];
+  const stair = (piece: RadiusPiece | undefined) =>
+    minor(piece) ? Math.abs(piece!.v1 - piece!.v0) * STAIR_SLACK : 0;
   law.forEach((piece, i) => {
     const h = piece.s1 - piece.s0;
     const last = i + 1 === law.length;
+    const before = law[i - 1],
+      after = law[i + 1];
+    // A stair, and the tread on either side of one, is part of a staircase.
+    const slack = Math.max(stair(piece), stair(before), stair(after));
     let inner: number[] = [];
     if (isFlat(piece)) {
       const fractions = new Set<number>([0.5]);
-      const before = law[i - 1],
-        after = law[i + 1];
       for (const [neighbour, from] of [
         [before, 0],
         [after, 1],
@@ -85,21 +109,85 @@ export function lawPoints(law: RadiusPiece[]): [number, number][] {
         }
       }
       inner = [...fractions].sort((a, b) => a - b);
-      for (const f of inner) push(piece.s0 + f * h, piece.v0);
+      for (const f of inner) push(piece.s0 + f * h, piece.v0, slack);
       // The run's end is pinned only where a real transition starts there.
-      if (last || !minor(after)) push(piece.s1, piece.v1);
+      if (last || !minor(after)) push(piece.s1, piece.v1, slack);
       return;
     }
-    if (minor(piece)) {
-      // A step between two flats is carried by their midpoints alone.
-      if (last || !isFlat(law[i + 1])) push(piece.s1, piece.v1);
+    if (minor(piece) || (minor(before) && minor(after))) {
+      // A stair, or a sloping tread between two, is carried by its middle,
+      // which the smooth line through the staircase passes.
+      push(piece.s0 + h / 2, radiusAt([piece], piece.s0 + h / 2).value, slack);
+      if (last) push(piece.s1, piece.v1, 0);
       return;
     }
     if (!isLinear(piece)) inner = [0.02, 0.08, 0.2, 0.35, 0.5, 0.65, 0.8, 0.92, 0.98];
-    for (const f of inner) push(piece.s0 + f * h, radiusAt([piece], piece.s0 + f * h).value);
-    push(piece.s1, piece.v1);
+    for (const f of inner) push(piece.s0 + f * h, radiusAt([piece], piece.s0 + f * h).value, slack);
+    push(piece.s1, piece.v1, slack);
   });
-  return points;
+  // Both ends meet a neighbouring piece or a cap at their exact radius.
+  points[points.length - 1][2] = 0;
+  const kept = points.map((point) => point[2] === 0);
+  if (kept.every(Boolean)) return points.map(([s, value]) => [s, value]);
+  for (;;) {
+    const chosen = points.filter((_, k) => kept[k]);
+    const spline = clampedSpline(chosen, law[0].d0, law[law.length - 1].d1);
+    // The point furthest outside its slack in each gap between chosen points.
+    let gap = -1,
+      worst = 1,
+      at = -1,
+      added = false;
+    const settle = () => {
+      if (at >= 0) kept[at] = added = true;
+      worst = 1;
+      at = -1;
+    };
+    points.forEach(([s, value, slack], k) => {
+      if (kept[k]) {
+        settle();
+        gap++;
+        return;
+      }
+      const miss = Math.abs(spline(gap, s) - value) / slack;
+      if (miss > worst) {
+        worst = miss;
+        at = k;
+      }
+    });
+    settle();
+    if (!added) return chosen.map(([s, value]) => [s, value]);
+  }
+}
+
+// The cubic spline with continuous curvature through the points that leaves
+// and arrives with the given slopes: the curve the kernel's interpolated law
+// draws. Returns its value in the span after point `span`.
+function clampedSpline(points: number[][], from: number, to: number) {
+  const n = points.length - 1;
+  const h = Array.from({ length: n }, (_, i) => points[i + 1][0] - points[i][0]);
+  const rise = h.map((width, i) => (points[i + 1][1] - points[i][1]) / width);
+  const diagonal = points.map((_, i) => 2 * ((h[i - 1] ?? 0) + (h[i] ?? 0)));
+  const right = points.map((_, i) => 6 * ((i < n ? rise[i] : to) - (i ? rise[i - 1] : from)));
+  // Second derivatives at the points, from the tridiagonal system.
+  const upper: number[] = [],
+    bend: number[] = [];
+  for (let i = 0; i <= n; i++) {
+    const lower = i ? h[i - 1] : 0;
+    const pivot = diagonal[i] - (i ? lower * upper[i - 1] : 0);
+    upper[i] = i < n ? h[i] / pivot : 0;
+    bend[i] = (right[i] - (i ? lower * bend[i - 1] : 0)) / pivot;
+  }
+  for (let i = n - 1; i >= 0; i--) bend[i] -= upper[i] * bend[i + 1];
+  return (span: number, s: number) => {
+    const i = Math.min(n - 1, Math.max(0, span));
+    const a = points[i + 1][0] - s,
+      b = s - points[i][0];
+    return (
+      (bend[i] * a ** 3 + bend[i + 1] * b ** 3) / (6 * h[i]) +
+      (points[i][1] / h[i] - (bend[i] * h[i]) / 6) * a +
+      (points[i + 1][1] / h[i] - (bend[i + 1] * h[i]) / 6) * b
+    );
+  };
 }
 
 // Exact volume of a tube with circular sections normal to its centerline.
@@ -157,20 +245,29 @@ export function runCadTask(oc: OpenCascadeInstance, task: CadTask): TaskResult {
     });
 
   const sweep = (piece: PieceSpec, index: number): { shape: cad.Shape3D; tags: Tag[] } => {
-    const edges: cad.Edge[] = [];
+    let edges: cad.Edge[] = [];
+    // Rebuilds the part of an edge between two fractions of its parameter range.
+    const trims: ((from: number, to: number) => cad.Edge)[] = [];
     const curves = new Map<object, { geometry: Geom_BSplineCurve; reversed: boolean }>();
     for (const element of piece.spine) {
-      if (element.type === 'line') edges.push(own(cad.makeLine(element.a, element.b)));
-      else if (element.type === 'bezier') {
+      if (element.type === 'line') {
+        edges.push(own(cad.makeLine(element.a, element.b)));
+        const at = (t: number) =>
+          element.a.map((v, c) => v + (element.b[c] - v) * t) as [number, number, number];
+        trims.push((from, to) => own(cad.makeLine(at(from), at(to))));
+      } else if (element.type === 'bezier') {
         const whole = own(cad.makeBezierCurve(element.points));
-        if (element.a <= 1e-12 && element.b >= 1 - 1e-12) edges.push(whole);
-        else {
+        const part = (a: number, b: number) => {
           const adaptor = own(new oc.BRepAdaptor_Curve(whole.wrapped));
           const bezier = own(adaptor.Bezier());
-          const builder = own(new oc.BRepBuilderAPI_MakeEdge(bezier, element.a, element.b));
+          const builder = own(new oc.BRepBuilderAPI_MakeEdge(bezier, a, b));
           if (!builder.IsDone()) throw new Error(`Could not reconstruct the guide of ${piece.name}.`);
-          edges.push(own(new cad.Edge(builder.Edge())));
-        }
+          return own(new cad.Edge(builder.Edge()));
+        };
+        edges.push(element.a <= 1e-12 && element.b >= 1 - 1e-12 ? whole : part(element.a, element.b));
+        trims.push((from, to) =>
+          part(element.a + (element.b - element.a) * from, element.a + (element.b - element.a) * to),
+        );
       } else {
         let entry = curves.get(element.nurbs);
         if (!entry) {
@@ -196,18 +293,118 @@ export function runCadTask(oc: OpenCascadeInstance, task: CadTask): TaskResult {
         const span = element.nurbs.knots[0] + element.nurbs.knots[element.nurbs.knots.length - 1];
         const a = reversed ? span - element.a : element.a,
           b = reversed ? span - element.b : element.b;
-        const builder = own(new oc.BRepBuilderAPI_MakeEdge(geometry, a, b));
-        if (!builder.IsDone()) throw new Error(`Could not reconstruct the imported guide of ${piece.name}.`);
-        edges.push(own(new cad.Edge(builder.Edge())));
+        const part = (from: number, to: number) => {
+          const builder = own(new oc.BRepBuilderAPI_MakeEdge(geometry, from, to));
+          if (!builder.IsDone())
+            throw new Error(`Could not reconstruct the imported guide of ${piece.name}.`);
+          return own(new cad.Edge(builder.Edge()));
+        };
+        edges.push(part(a, b));
+        trims.push((from, to) => part(a + (b - a) * from, a + (b - a) * to));
       }
     }
     if (!edges.length) throw new Error(`${piece.name} has no centerline to sweep.`);
+    // Where the next vessel of a trunk turns away from this one, round the
+    // turn. The kernel cannot mitre a pipe reliably at a small angle, and a
+    // vessel has no corner there anyway.
+    if (piece.joints.length) {
+      const kept = edges.map(() => [0, 1]);
+      const blends = new Map<number, cad.Edge>();
+      const along = edges.map((edge) => edge.length);
+      const scale = piece.length / along.reduce((sum, value) => sum + value, 0);
+      const point = (edge: cad.Edge, t: number) => own(edge.pointAt(t)).toTuple();
+      const distance = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+      const tangent = (edge: cad.Edge, t: number) => {
+        const v = own(edge.tangentAt(t)).toTuple();
+        const length = Math.hypot(...v) || 1;
+        return v.map((value) => value / length);
+      };
+      for (const joint of piece.joints) {
+        const before = edges[joint - 1],
+          after = edges[joint];
+        const incoming = tangent(before, 1),
+          outgoing = tangent(after, 0);
+        const turn = Math.acos(
+          Math.min(
+            1,
+            Math.max(-1, incoming[0] * outgoing[0] + incoming[1] * outgoing[1] + incoming[2] * outgoing[2]),
+          ),
+        );
+        if (turn < SMOOTH_TURN) continue;
+        const corner = point(after, 0);
+        const radius = radiusAt(
+          piece.law,
+          along.slice(0, joint).reduce((sum, value) => sum + value, 0) * scale,
+        ).value;
+        // The rounding takes one radius of each vessel, or less of a short one.
+        const reach = Math.min(
+          radius,
+          0.4 * distance(point(before, 0), corner),
+          0.4 * distance(point(after, 1), corner),
+        );
+        // Fraction of an edge at which it is `reach` away from the corner.
+        const fraction = (edge: cad.Edge, fromEnd: boolean) => {
+          let near = fromEnd ? 1 : 0,
+            far = fromEnd ? 0 : 1;
+          for (let i = 0; i < 40; i++) {
+            const middle = (near + far) / 2;
+            if (distance(point(edge, middle), corner) < reach) near = middle;
+            else far = middle;
+          }
+          return (near + far) / 2;
+        };
+        const leave = fraction(before, true),
+          enter = fraction(after, false);
+        const start = point(before, leave),
+          end = point(after, enter);
+        const startTangent = tangent(before, leave),
+          endTangent = tangent(after, enter);
+        const handle = distance(start, end) / 3;
+        blends.set(
+          joint,
+          own(
+            cad.makeBezierCurve([
+              start,
+              start.map((v, c) => v + startTangent[c] * handle) as [number, number, number],
+              end.map((v, c) => v - endTangent[c] * handle) as [number, number, number],
+              end,
+            ]),
+          ),
+        );
+        kept[joint - 1][1] = leave;
+        kept[joint][0] = enter;
+      }
+      if (blends.size)
+        edges = edges.flatMap((edge, i) => {
+          const trimmed = kept[i][0] === 0 && kept[i][1] === 1 ? edge : trims[i](kept[i][0], kept[i][1]);
+          const blend = blends.get(i);
+          return blend ? [blend, trimmed] : [trimmed];
+        });
+    }
     const spine = own(cad.assembleWire(edges));
     const tangent = own(edges[0].tangentAt(0));
     const start = own(edges[0].pointAt(0));
     const end = own(edges[edges.length - 1].pointAt(1));
     const radius = piece.law[0].v0;
-    const circle = own(cad.makeCircle(radius, start, tangent));
+    // The seam of the tube starts where the circle does. Out of the plane of
+    // the network it meets no branch, so a junction curve stays in few edges.
+    const circle = (() => {
+      const along = tangent.toTuple();
+      const size = Math.hypot(...along) || 1;
+      const t = along.map((v) => v / size);
+      const lift = task.up ? task.up[0] * t[0] + task.up[1] * t[1] + task.up[2] * t[2] : 1;
+      const seam = task.up?.map((v, c) => v - lift * t[c]);
+      if (!seam || Math.hypot(...seam) < 0.2) return own(cad.makeCircle(radius, start, tangent));
+      const axis = own(
+        new oc.gp_Ax2(
+          own(new oc.gp_Pnt(...start.toTuple())),
+          own(new oc.gp_Dir(t[0], t[1], t[2])),
+          own(new oc.gp_Dir(seam[0], seam[1], seam[2])),
+        ),
+      );
+      const builder = own(new oc.BRepBuilderAPI_MakeEdge(own(new oc.gp_Circ(axis, radius))));
+      return own(new cad.Edge(builder.Edge()));
+    })();
     const profile = own(cad.assembleWire([circle]));
     const length = spine.length;
     const constant = piece.law.every((p) => isFlat(p) && Math.abs(p.v0 - radius) < 1e-12);
@@ -215,7 +412,10 @@ export function runCadTask(oc: OpenCascadeInstance, task: CadTask): TaskResult {
       const pipe = own(new oc.BRepOffsetAPI_MakePipeShell(spine.wrapped));
       // Circular sections do not require a Frenet frame's axial rotation.
       // Discrete transport avoids excessive surface knots near inflections.
-      pipe.SetDiscreteMode();
+      // In a flat network the frame is fixed to its normal, which gives the
+      // smoothest surface and the same seam on every piece.
+      if (task.up) pipe.SetMode(own(new oc.gp_Dir(task.up[0], task.up[1], task.up[2])));
+      else pipe.SetDiscreteMode();
       pipe.SetTolerance(SWEEP_TOLERANCE, SWEEP_TOLERANCE, 1e-3);
       if (segments) pipe.SetMaxSegments(segments);
       pipe.SetTransitionMode(oc.BRepBuilderAPI_TransitionMode.BRepBuilderAPI_RightCorner);
@@ -380,89 +580,147 @@ export function runCadTask(oc: OpenCascadeInstance, task: CadTask): TaskResult {
     }
     lap('union');
     const filleted: string[] = [];
+    const united = shape;
     for (const feature of task.fillets) {
-      const candidates = edgesOf(shape).map((edge) => ({ edge, key: cadEdgeKey(edge) }));
-      const edges: cad.Edge[] = [];
-      const take = (key: string, match: (typeof candidates)[number] | undefined) => {
-        if (!match) return false;
-        candidates.splice(candidates.indexOf(match), 1);
-        edges.push(match.edge);
+      const candidates: EdgeCandidate[] = edgesOf(shape).map((edge) => ({ edge, key: cadEdgeKey(edge) }));
+      const chosen = new Set<EdgeCandidate>();
+      for (const key of new Set(feature.edges)) {
+        const exact = candidates.find((candidate) => candidate.key === key);
+        // The same junction curve computed from other piece lengths, or by an
+        // earlier version, differs in its last digits or is divided at other
+        // points. Accept the edges it is.
+        const matches = exact ? [exact] : sameEdges(key, candidates);
+        if (!matches.length) continue;
+        for (const match of matches) chosen.add(match);
         filleted.push(key);
-        return true;
-      };
-      const loose: string[] = [];
-      for (const key of new Set(feature.edges))
-        if (
-          !take(
-            key,
-            candidates.find((candidate) => candidate.key === key),
-          )
-        )
-          loose.push(key);
-      // The same junction curve computed from other piece lengths, or by an
-      // earlier version, differs in its last digits. Accept the edge it is.
-      for (const key of loose) take(key, sameEdge(key, candidates));
-      if (!edges.length) continue;
-      const cuts = tags.filter((tag) => tag.cut);
-      const base = shape;
-      // One fillet operation over a set of edges of the union. `reach` tells
-      // a fillet that ran into a cut ring from one the kernel could not build.
-      const round = (subset: cad.Edge[]) => {
-        const builder = own(new oc.BRepFilletAPI_MakeFillet(base.wrapped));
-        for (const edge of subset) builder.Add(feature.radius, edge.wrapped);
-        try {
-          builder.Build();
-          if (!builder.IsDone()) return undefined;
-          const result = own(cad.cast(builder.Shape()));
-          const checker = own(new oc.BRepCheck_Analyzer(result.wrapped));
-          const sound = checker.IsValid();
-          release(checker);
-          if (!sound) return undefined;
-          const history = historyTags(builder, tags);
-          const reach = cuts.find((cut) => !history.some((tag) => tag.face === cut.face));
-          return { result, history, reach };
-        } catch {
-          return undefined;
+      }
+      if (!chosen.size) continue;
+      // Edges that share an end point are one junction curve. Each curve is
+      // rounded on its own, so a junction the kernel cannot round costs no
+      // other junction its rounding.
+      const groups: EdgeCandidate[][] = [];
+      const groupAt = new Map<string, EdgeCandidate[]>();
+      const endsOf = (candidate: EdgeCandidate) =>
+        [0, 1].map((t) => {
+          const point = candidate.edge.pointAt(t);
+          const key = point
+            .toTuple()
+            .map((value) => Math.round(value * 1e4))
+            .join(',');
+          point.delete();
+          return key;
+        });
+      for (const candidate of chosen) {
+        const ends = endsOf(candidate);
+        const joined = [...new Set(ends.flatMap((end) => (groupAt.has(end) ? [groupAt.get(end)!] : [])))];
+        const group = joined[0] ?? [];
+        if (!joined.length) groups.push(group);
+        for (const other of joined.slice(1)) {
+          group.push(...other);
+          groups.splice(groups.indexOf(other), 1);
+          for (const [end, owner] of groupAt) if (owner === other) groupAt.set(end, group);
         }
-      };
-      let built = round(edges);
-      if (built?.reach)
-        throw new CadPlanError(
-          `${feature.name} reaches a cut ring of ${task.pieces[built.reach.piece].name}.`,
-        );
-      if (!built && edges.length > 1) {
-        // The kernel builds a fillet over all its edges or not at all. Keep
-        // every edge that can be rounded together, longest first, so one
-        // difficult corner does not cost the whole junction its rounding.
-        const order = [...edges].sort((a, b) => b.length - a.length);
-        let accepted: cad.Edge[] = [];
-        for (const edge of order) {
-          const candidate = round([...accepted, edge]);
-          if (candidate && !candidate.reach) {
-            accepted = [...accepted, edge];
-            built = candidate;
+        group.push(candidate);
+        for (const end of ends) groupAt.set(end, group);
+      }
+      let lost = 0,
+        rounded = 0;
+      for (const group of groups) {
+        // An earlier rounding rebuilt the faces around it: find this curve's
+        // edges again. It may also have taken one of them with it.
+        let edges = group.map((candidate) => candidate.edge);
+        if (shape !== united) {
+          const current: EdgeCandidate[] = edgesOf(shape).map((edge) => ({ edge, key: cadEdgeKey(edge) }));
+          const found = new Set<EdgeCandidate>();
+          for (const { key } of group) {
+            const exact = current.find((candidate) => candidate.key === key);
+            const matches = exact ? [exact] : sameEdges(key, current);
+            if (!matches.length) lost++;
+            for (const match of matches) found.add(match);
           }
+          edges = [...found].map((candidate) => candidate.edge);
         }
-        if (built)
-          warnings.push(
-            `${feature.name}: ${edges.length - accepted.length} of ${edges.length} selected edges at ${label} could not be rounded with radius ${feature.radius}. Reduce the radius or reselect those edges.`,
+        if (!edges.length) continue;
+        const cuts = tags.filter((tag) => tag.cut);
+        const base = shape,
+          before = tags;
+        // One fillet operation over a set of edges of the union. `reach` tells
+        // a fillet that ran into a cut ring from one the kernel could not build.
+        // The kernel has several ways to write the arc of a fillet surface, and
+        // one of them often builds where another does not.
+        const arcs = [oc.ChFi3d_FilletShape.ChFi3d_Rational, oc.ChFi3d_FilletShape.ChFi3d_QuasiAngular];
+        const round = (subset: cad.Edge[], kinds = arcs) => {
+          for (const arc of kinds) {
+            const builder = own(new oc.BRepFilletAPI_MakeFillet(base.wrapped, arc));
+            for (const edge of subset) builder.Add(feature.radius, edge.wrapped);
+            try {
+              builder.Build();
+              if (!builder.IsDone()) continue;
+              const result = own(cad.cast(builder.Shape()));
+              const checker = own(new oc.BRepCheck_Analyzer(result.wrapped));
+              const sound = checker.IsValid();
+              release(checker);
+              if (!sound) continue;
+              const history = historyTags(builder, before);
+              const reach = cuts.find((cut) => !history.some((tag) => tag.face === cut.face));
+              return { result, history, reach };
+            } catch {
+              continue;
+            }
+          }
+          return undefined;
+        };
+        let built = round(edges);
+        if (built?.reach)
+          throw new CadPlanError(
+            `${feature.name} reaches a cut ring of ${task.pieces[built.reach.piece].name}.`,
           );
+        let kept = edges.length;
+        // A closed junction curve is rounded whole or not at all: a fillet
+        // that stops part of the way round is no rounding of the junction.
+        const meets = new Map<string, number>();
+        for (const candidate of group)
+          for (const end of endsOf(candidate)) meets.set(end, (meets.get(end) ?? 0) + 1);
+        const closed = [...meets.values()].every((count) => count === 2);
+        if (!built && edges.length > 1 && !closed) {
+          // The kernel builds a fillet over all its edges or not at all. Keep
+          // every edge that can be rounded together, longest first, so one
+          // difficult corner does not cost the whole junction its rounding.
+          const order = [...edges].sort((a, b) => b.length - a.length);
+          let accepted: cad.Edge[] = [];
+          for (const edge of order) {
+            const candidate = round([...accepted, edge], arcs.slice(0, 1));
+            if (candidate && !candidate.reach) {
+              accepted = [...accepted, edge];
+              built = candidate;
+            }
+          }
+          kept = accepted.length;
+        }
+        if (!built) {
+          lost += edges.length;
+          continue;
+        }
+        lost += edges.length - kept;
+        rounded += kept;
+        const next = built.history;
+        shape = built.result;
+        // Faces the fillet created have no history from a swept face.
+        const known = new Map<number, Tag[]>();
+        for (const tag of next) known.set(tag.face.hashCode, [...(known.get(tag.face.hashCode) ?? []), tag]);
+        for (const face of facesOf(shape))
+          if (!(known.get(face.hashCode) ?? []).some((tag) => tag.face.isSame(face)))
+            next.push({ face, cap: false, cut: false, owner: -1, piece: -1 });
+        tags = next;
       }
-      if (!built) {
+      if (lost && rounded)
         warnings.push(
-          `${feature.name}: radius ${feature.radius} cannot be built on the selected ${edges.length > 1 ? 'edges' : 'edge'} at ${label}. Reduce the radius or reselect the edges.`,
+          `${feature.name}: ${lost} of ${chosen.size} selected edges at ${label} could not be rounded with radius ${feature.radius}. Reduce the radius or reselect those edges.`,
         );
-        continue;
-      }
-      const next = built.history;
-      shape = built.result;
-      // Faces the fillet created have no history from a swept face.
-      const known = new Map<number, Tag[]>();
-      for (const tag of next) known.set(tag.face.hashCode, [...(known.get(tag.face.hashCode) ?? []), tag]);
-      for (const face of facesOf(shape))
-        if (!(known.get(face.hashCode) ?? []).some((tag) => tag.face.isSame(face)))
-          next.push({ face, cap: false, cut: false, owner: -1, piece: -1 });
-      tags = next;
+      else if (lost)
+        warnings.push(
+          `${feature.name}: radius ${feature.radius} cannot be built on the selected ${chosen.size > 1 ? 'edges' : 'edge'} at ${label}. Reduce the radius or reselect the edges.`,
+        );
     }
 
     lap('fillet');
@@ -579,31 +837,44 @@ export function runCadTask(oc: OpenCascadeInstance, task: CadTask): TaskResult {
   }
 }
 
-// The edge a stored key describes, when no key matches it digit for digit:
-// same curve type and length, same end points, and the stored middle point on
-// the edge. Tolerances are far below the size of any edge worth selecting.
-function sameEdge<T extends { edge: cad.Edge; key: string }>(key: string, candidates: T[]): T | undefined {
+type EdgeCandidate = { edge: cad.Edge; key: string; line?: number[][] };
+
+// The edges a stored key describes, when no key matches it digit for digit.
+// First the one edge of the same curve type and length with the same end
+// points and the stored middle point on it. Failing that, the curve is
+// divided at other points than when it was selected: then every edge that
+// one of the stored inner points lies on. Tolerances are far below the size
+// of any edge worth selecting.
+function sameEdges(key: string, candidates: EdgeCandidate[]): EdgeCandidate[] {
   const wanted = parseEdgeKey(key);
-  if (!wanted) return undefined;
+  if (!wanted) return [];
   const tolerance = Math.max(2e-3, Math.min(0.05, 0.05 * wanted.length));
+  // Two builds of one junction curve can lie this far apart where the tubes
+  // meet at a shallow angle, which is also where its shortest edges are.
+  const loose = 0.05;
   const distance = (a: number[], b: number[]) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-  let best: T | undefined,
+  const line = (candidate: EdgeCandidate) =>
+    (candidate.line ??= Array.from({ length: 65 }, (_, i) => {
+      const point = candidate.edge.pointAt(i / 64);
+      const values = point.toTuple();
+      point.delete();
+      return values;
+    }));
+  let best: EdgeCandidate | undefined,
     least = Infinity;
-  for (const candidate of candidates) {
-    const found = parseEdgeKey(candidate.key);
-    if (!found || found.type !== wanted.type) continue;
+  const typed = candidates.filter((candidate) => parseEdgeKey(candidate.key)?.type === wanted.type);
+  for (const candidate of typed) {
+    const found = parseEdgeKey(candidate.key)!;
     if (Math.abs(found.length - wanted.length) > Math.max(2e-3, 0.02 * wanted.length)) continue;
     const ends = Math.min(
       Math.max(distance(found.points[0], wanted.points[0]), distance(found.points[4], wanted.points[4])),
       Math.max(distance(found.points[0], wanted.points[4]), distance(found.points[4], wanted.points[0])),
     );
     if (ends > tolerance) continue;
-    let middle = Infinity;
-    for (let i = 0; i <= 64; i++) {
-      const point = candidate.edge.pointAt(i / 64);
-      middle = Math.min(middle, distance(point.toTuple(), wanted.points[2]));
-      point.delete();
-    }
+    const middle = line(candidate).reduce(
+      (least, point) => Math.min(least, distance(point, wanted.points[2])),
+      Infinity,
+    );
     // Samples are up to 1/128 of the edge apart from the stored point.
     if (middle > 2 * tolerance + wanted.length / 100) continue;
     if (ends + middle < least) {
@@ -611,7 +882,50 @@ function sameEdge<T extends { edge: cad.Edge; key: string }>(key: string, candid
       best = candidate;
     }
   }
-  return best;
+  if (best) return [best];
+  // Whether the candidate runs through the point, in the stored edge's
+  // direction there: an edge that only crosses the stored one does not count.
+  const heading = [1, 2, 3].map((i) => wanted.points[i + 1].map((v, c) => v - wanted.points[i - 1][c]));
+  const covers = (candidate: EdgeCandidate, index: number) => {
+    const point = wanted.points[index],
+      samples = line(candidate);
+    let nearest = 0,
+      least = Infinity;
+    samples.forEach((sample, i) => {
+      const d = distance(point, sample);
+      if (d < least) {
+        least = d;
+        nearest = i;
+      }
+    });
+    const at = (t: number) => {
+      const position = candidate.edge.pointAt(t);
+      const values = position.toTuple();
+      position.delete();
+      return values;
+    };
+    // The curve between samples, to well below the tolerance.
+    let low = Math.max(0, nearest - 1) / 64,
+      high = Math.min(64, nearest + 1) / 64;
+    for (let i = 0; i < 40; i++) {
+      const a = low + (high - low) / 3,
+        b = high - (high - low) / 3;
+      if (distance(point, at(a)) < distance(point, at(b))) high = b;
+      else low = a;
+    }
+    const t = (low + high) / 2;
+    if (distance(point, at(t)) > loose) return false;
+    const from = at(Math.max(0, t - 1 / 256)),
+      to = at(Math.min(1, t + 1 / 256));
+    const along = to.map((v, c) => v - from[c]),
+      want = heading[index - 1];
+    const cosine =
+      (along[0] * want[0] + along[1] * want[1] + along[2] * want[2]) /
+      (Math.hypot(...along) * Math.hypot(...want) || 1);
+    return Math.abs(cosine) > 0.9;
+  };
+  // End points are shared with neighbouring edges, so only inner points count.
+  return candidates.filter((candidate) => [1, 2, 3].some((index) => covers(candidate, index)));
 }
 
 // Geometric references survive regeneration/save/load. If the underlying edge
