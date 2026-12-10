@@ -205,6 +205,8 @@ export function App({ initial }: { initial: InitialWorkspace }) {
   const selectedFillet = doc.fillets?.find((feature) => feature.id === selected);
   const [sweep, setSweep] = useState<SweepMesh>();
   const [sweepError, setSweepError] = useState('');
+  // A warning stays dismissed until the body reports a different one.
+  const [dismissedWarning, setDismissedWarning] = useState('');
   const [viewTool, setViewTool] = useState<ViewTool>(null);
   const [measureActive, setMeasureActive] = useState(false);
   const [measureSelections, setMeasureSelections] = useState<MeasureSelection[]>([]);
@@ -261,6 +263,12 @@ export function App({ initial }: { initial: InitialWorkspace }) {
   const [engineError, setEngineError] = useState('');
   const [engineReady, setEngineReady] = useState(false);
   const [busy, setBusy] = useState(true);
+  const firstWarning = (!busy && doc.autoSweep && sweep?.warnings?.[0]) || '';
+  const sweepWarning =
+    firstWarning && firstWarning !== dismissedWarning
+      ? firstWarning +
+        ((sweep?.warnings?.length ?? 0) > 1 ? ` (and ${sweep!.warnings!.length - 1} more)` : '')
+      : '';
   useEffect(() => {
     // Removing a reference plane removes its display-only cuts as well.
     const ids = new Set(['front', 'top', 'right', ...doc.planes.map((p) => p.id)]);
@@ -427,6 +435,12 @@ export function App({ initial }: { initial: InitialWorkspace }) {
         sweep?: SweepMesh;
         sweepError?: string;
         progress?: number;
+        preview?: {
+          geometry: EvaluatedPlane[];
+          points: EvaluatedPointSet[];
+          curves: EvaluatedCurve[];
+          sweep: SweepMesh;
+        };
         filletPreviewReady?: boolean;
         measureRequest?: number;
         result?: MeasureResult;
@@ -444,6 +458,17 @@ export function App({ initial }: { initial: InitialWorkspace }) {
       if (event.data.sequence !== sequence.current) return;
       if (event.data.progress !== undefined) {
         setGenerationProgress(event.data.progress);
+        return;
+      }
+      if (event.data.preview) {
+        // Tubes straight from the centerlines, shown while the exact body builds.
+        setEngineError('');
+        setEngineReady(true);
+        setGeometry(event.data.preview.geometry);
+        setPointGeometry(event.data.preview.points);
+        setCurveGeometry(event.data.preview.curves);
+        setSweep(event.data.preview.sweep);
+        setSweepError('');
         return;
       }
       setBusy(false);
@@ -1948,7 +1973,7 @@ export function App({ initial }: { initial: InitialWorkspace }) {
               />
             </>
           }
-          sweep={doc.autoSweep && !busy ? sweep : undefined}
+          sweep={doc.autoSweep && (!busy || sweep?.preview) ? sweep : undefined}
           referenceDraft={referenceForm ?? undefined}
           referenceSizing={referenceSizing}
           onReferenceSize={(size) =>
@@ -2142,6 +2167,12 @@ export function App({ initial }: { initial: InitialWorkspace }) {
                         ? 'Surface shell · end caps removed'
                         : 'Circular sweeps with smooth transitions'}
                   </p>
+                  {!busy &&
+                    sweep?.warnings?.map((warning) => (
+                      <p key={warning} className="form-error" role="alert">
+                        {warning}
+                      </p>
+                    ))}
                   {sweepError ? (
                     <p role="alert">{sweepError}</p>
                   ) : (
@@ -2528,14 +2559,15 @@ export function App({ initial }: { initial: InitialWorkspace }) {
           </button>
         </div>
       </footer>
-      {(notice || engineError || (sweepError && selectedBody === undefined)) && (
+      {(notice || engineError || ((sweepError || sweepWarning) && selectedBody === undefined)) && (
         <div className="notice" role="alert">
-          <span>{engineError || sweepError || notice}</span>
+          <span>{engineError || sweepError || sweepWarning || notice}</span>
           <button
             aria-label="Dismiss notification"
             onClick={() => {
               setNotice('');
               setSweepError('');
+              setDismissedWarning(firstWarning);
             }}
             disabled={!!engineError}
           >

@@ -29,6 +29,10 @@ export type SweepMesh = {
   bodies: number;
   bodyRanges: { start: number; count: number; creaseStart: number; creaseCount: number }[];
   skipped: number;
+  // Branches the build could not include, named for the user.
+  warnings?: string[];
+  // Tubes drawn straight from the centerlines while the exact body is built.
+  preview?: boolean;
 };
 export type SweepKernel = {
   memory: WebAssembly.Memory;
@@ -68,7 +72,21 @@ export type SweepKernel = {
   build_sweep_slice: (count: number, first: number, last: number) => number;
   assemble_sweep: (count: number, sourceCount: number) => number;
 };
-type Path = { positions: number[]; radii: number[]; curveId: string; nodeStart: number; nodeEnd: number };
+// One cubic piece of a path's radius along its arc length: value and slope at
+// both ends. A constant run has equal values and zero slopes; a diameter
+// transition is the exact smoothstep between its two radii.
+export type RadiusPiece = { s0: number; s1: number; v0: number; d0: number; v1: number; d1: number };
+export type SweepPath = {
+  positions: number[];
+  radii: number[];
+  curveId: string;
+  nodeStart: number;
+  nodeEnd: number;
+  // Exact radius law of the path. Absent only where overlapping transitions
+  // make the radius discontinuous and the samples are the best description.
+  law?: RadiusPiece[];
+};
+type Path = SweepPath;
 type Rounding = { a: number; b: number; center: number[]; radius: number; support: number };
 
 // Transition distances are measured along the evaluated master, not along a chord.
@@ -111,6 +129,7 @@ export function sweepPaths(
       });
     }
     let path: Path | undefined;
+    const lawTransitions = new Map<RadiusPiece, (typeof transitions)[number]>();
     for (let node = 1; node < curve.nodes.length; node++) {
       const diameter = curve.nodes[node].diameter;
       if (!diameter) {
@@ -120,18 +139,69 @@ export function sweepPaths(
       if (transitions.some((t) => t.start === t.end && t.start === distance[nodeOffsets[node - 1]]))
         path = undefined;
       if (!path) {
-        path = { positions: [], radii: [], curveId: curve.id, nodeStart: node - 1, nodeEnd: node };
+        path = { positions: [], radii: [], curveId: curve.id, nodeStart: node - 1, nodeEnd: node, law: [] };
         paths.push(path);
       }
       path.nodeEnd = node;
+      const transitionAt = (s: number) =>
+        transitions.find((t) => s >= t.start && s <= t.end && t.end > t.start);
       const radiusAt = (s: number) => {
-        const transition = transitions.find((t) => s >= t.start && s <= t.end && t.end > t.start);
+        const transition = transitionAt(s);
         if (!transition) return diameter / 2;
         const t = (s - transition.start) / (transition.end - transition.start);
         return transition.a + (transition.b - transition.a) * t * t * (3 - 2 * t);
       };
       const first = nodeOffsets[node - 1],
         last = nodeOffsets[node];
+      if (path.law && distance[last] > distance[first]) {
+        const base = distance[nodeOffsets[path.nodeStart]];
+        const breaks = [distance[first], distance[last]];
+        for (const t of transitions)
+          for (const boundary of [t.start, t.end])
+            if (boundary > distance[first] && boundary < distance[last]) breaks.push(boundary);
+        breaks.sort((a, b) => a - b);
+        for (let i = 1; i < breaks.length && path.law; i++) {
+          const s0 = breaks[i - 1],
+            s1 = breaks[i];
+          if (s1 - s0 < 1e-12) continue;
+          const transition = transitionAt((s0 + s1) / 2);
+          const slopeAt = (s: number) => {
+            if (!transition) return 0;
+            const span = transition.end - transition.start,
+              t = Math.min(1, Math.max(0, (s - transition.start) / span));
+            return ((transition.b - transition.a) * 6 * t * (1 - t)) / span;
+          };
+          const valueAt = (s: number) => {
+            if (!transition) return diameter / 2;
+            const t = Math.min(1, Math.max(0, (s - transition.start) / (transition.end - transition.start)));
+            return transition.a + (transition.b - transition.a) * t * t * (3 - 2 * t);
+          };
+          const piece = {
+            s0: s0 - base,
+            s1: s1 - base,
+            v0: valueAt(s0),
+            d0: slopeAt(s0),
+            v1: valueAt(s1),
+            d1: slopeAt(s1),
+          };
+          const previous = path.law[path.law.length - 1];
+          if (previous && Math.abs(previous.v1 - piece.v0) > 1e-9 * Math.max(1, piece.v0)) {
+            // Overlapping transitions: the radius jumps, so no exact law exists.
+            path.law = undefined;
+            break;
+          }
+          const flat = (p: RadiusPiece) => p.d0 === 0 && p.d1 === 0 && p.v0 === p.v1;
+          if (previous && flat(previous) && flat(piece) && previous.v1 === piece.v0) previous.s1 = piece.s1;
+          else if (previous && lawTransitions.get(previous) === transition && transition) {
+            previous.s1 = piece.s1;
+            previous.v1 = piece.v1;
+            previous.d1 = piece.d1;
+          } else {
+            path.law.push(piece);
+            if (transition) lawTransitions.set(piece, transition);
+          }
+        }
+      }
       if (!path.radii.length) {
         path.positions.push(p[first * 3], p[first * 3 + 1], p[first * 3 + 2]);
         path.radii.push(radiusAt(distance[first]));
