@@ -1,4 +1,4 @@
-import { createPointResolver, pointReferenceKey, type EvaluatedCurve } from './curves.ts';
+import { createPointResolver, curveSections, pointReferenceKey, type EvaluatedCurve } from './curves.ts';
 import type { Document, FilletFeature } from './model.ts';
 import { sweepPaths, type RadiusPiece, type SweepPath } from './sweep.ts';
 
@@ -30,6 +30,9 @@ export type PieceSpec = {
   path: number;
   name: string;
   spine: SpineElement[];
+  // Elements that begin the next vessel of a trunk. The centerline may turn a
+  // little there, and the builder rounds that turn.
+  joints: number[];
   // Radius along the piece, over [0, length] of the evaluated centerline.
   length: number;
   law: RadiusPiece[];
@@ -42,6 +45,9 @@ export type CadTask = {
   fillets: TaskFillet[];
   deflection: number;
   angular: number;
+  // Normal of the plane the whole network lies in, when it lies in one. Every
+  // tube's seam is put on that side, clear of the branches that enter it.
+  up?: Vec3;
 };
 export type CadPlan = {
   paths: SweepPath[];
@@ -70,6 +76,9 @@ export function radiusAt(law: RadiusPiece[], s: number): { value: number; slope:
   }
   const h = piece.s1 - piece.s0;
   if (h <= 0) return { value: piece.v0, slope: piece.d0 };
+  // A constant run stays exactly constant, so no rounding error in the sums
+  // below can pass for a change of radius.
+  if (piece.v0 === piece.v1 && piece.d0 === 0 && piece.d1 === 0) return { value: piece.v0, slope: 0 };
   const t = Math.min(1, Math.max(0, (s - piece.s0) / h)),
     t2 = t * t,
     t3 = t2 * t;
@@ -88,13 +97,22 @@ export function radiusAt(law: RadiusPiece[], s: number): { value: number; slope:
   };
 }
 
-// A radius that changes by no more than this fraction from one node to the
-// next is a taper drawn as a staircase. Its steps blend into one smooth law,
-// which needs far fewer surface knots than the staircase itself. The blended
-// radius stays within half a step of the staircase.
-const TAPER_STEP = 0.005;
-export const isTaperStep = (piece: RadiusPiece) =>
-  piece.v0 !== piece.v1 && Math.abs(piece.v1 - piece.v0) <= TAPER_STEP * Math.min(piece.v0, piece.v1);
+// A radius that changes by a small fraction from one node to the next is a
+// taper drawn as a staircase. Its stairs blend into one smooth law, which
+// needs far fewer surface knots than the staircase itself and stays within a
+// stair of it. Up to TAPER_STEP a step always counts as a stair; up to
+// TAPER_STAIR it does where the treads on both sides are short, as they are
+// in a staircase and are not between two sections of a vessel.
+const TAPER_STEP = 0.005,
+  TAPER_STAIR = 0.02;
+export const isTaperStep = (piece: RadiusPiece, before?: RadiusPiece, after?: RadiusPiece) => {
+  const least = Math.min(piece.v0, piece.v1),
+    step = Math.abs(piece.v1 - piece.v0);
+  if (step <= 1e-9 * least || step > TAPER_STAIR * least) return false;
+  if (step <= TAPER_STEP * least) return true;
+  const short = (tread?: RadiusPiece) => !tread || tread.s1 - tread.s0 <= least;
+  return short(before) && short(after);
+};
 
 function clipLaw(law: RadiusPiece[], from: number, to: number): RadiusPiece[] {
   const result: RadiusPiece[] = [];
@@ -113,6 +131,197 @@ function clipLaw(law: RadiusPiece[], from: number, to: number): RadiusPiece[] {
   result[0].s0 = 0;
   result[result.length - 1].s1 = to - from;
   return result;
+}
+
+// Vessels that continue each other through a shared end point are swept as one
+// trunk, so a junction is a branch entering a continuous wall instead of three
+// capped tubes meeting at a point. Two ends continue each other when their
+// directions differ by no more than this angle.
+const MAX_KINK = (30 * Math.PI) / 180;
+type Member = { path: number; reversed: boolean };
+type PathEnd = { path: number; end: 0 | 1; key: string; direction: Vec3; radius: number; blend: number };
+
+// Chains of paths, each traversed from its first sample or (reversed) its last.
+function chainPaths(
+  count: number,
+  ends: PathEnd[],
+  keys: Set<string>[],
+  blendOf: (a: PathEnd, b: PathEnd) => [number, number],
+): Member[][] {
+  const groups = new Map<string, PathEnd[]>();
+  for (const end of ends) {
+    const group = groups.get(end.key);
+    if (group) group.push(end);
+    else groups.set(end.key, [end]);
+  }
+  const candidates: { a: PathEnd; b: PathEnd; kink: number }[] = [];
+  for (const group of groups.values())
+    for (let i = 0; i < group.length; i++)
+      for (let j = i + 1; j < group.length; j++) {
+        const a = group[i],
+          b = group[j];
+        if (a.path === b.path) continue;
+        const dot = -(
+          a.direction[0] * b.direction[0] +
+          a.direction[1] * b.direction[1] +
+          a.direction[2] * b.direction[2]
+        );
+        const kink = Math.acos(Math.min(1, Math.max(-1, dot)));
+        if (kink > MAX_KINK) continue;
+        // A diameter step with no length to blend over stays a sharp, capped step.
+        const lengths = blendOf(a, b);
+        if (
+          Math.abs(a.radius - b.radius) > 1e-9 * Math.max(a.radius, b.radius) &&
+          lengths[0] + lengths[1] <= 1e-9
+        )
+          continue;
+        candidates.push({ a, b, kink });
+      }
+  candidates.sort((x, y) => x.kink - y.kink || x.a.path - y.a.path || x.b.path - y.b.path);
+  const chain = Array.from({ length: count }, (_, i) => i);
+  const find = (i: number): number => (chain[i] === i ? i : (chain[i] = find(chain[i])));
+  const visited = keys.map((set) => new Set(set));
+  const links: (PathEnd | undefined)[][] = Array.from({ length: count }, () => [undefined, undefined]);
+  for (const { a, b } of candidates) {
+    if (links[a.path][a.end] || links[b.path][b.end]) continue;
+    const x = find(a.path),
+      y = find(b.path);
+    // A trunk never closes on itself or passes one point twice: it would have
+    // to be united with its own wall.
+    if (x === y) continue;
+    const [small, large] =
+      visited[x].size < visited[y].size ? [visited[x], visited[y]] : [visited[y], visited[x]];
+    let shared = 0;
+    for (const key of small) if (large.has(key)) shared++;
+    if (shared !== 1) continue;
+    links[a.path][a.end] = b;
+    links[b.path][b.end] = a;
+    for (const key of small) large.add(key);
+    chain[x] = y;
+    visited[y] = large;
+  }
+  const strands: Member[][] = [];
+  const done = new Uint8Array(count);
+  for (let path = 0; path < count; path++) {
+    if (done[path]) continue;
+    // Walk back from the path's start to the free end of its chain.
+    let at = path,
+      from: 0 | 1 = 0;
+    for (let link = links[at][from]; link; link = links[at][from]) {
+      at = link.path;
+      from = (1 - link.end) as 0 | 1;
+    }
+    const members: Member[] = [];
+    for (;;) {
+      members.push({ path: at, reversed: from === 1 });
+      done[at] = 1;
+      const link = links[at][1 - from];
+      if (!link) break;
+      at = link.path;
+      from = link.end;
+    }
+    strands.push(members);
+  }
+  return strands;
+}
+
+// Add a smooth step to a radius law over [from, to], which lies around the
+// joint `at` of two vessels whose radii differ by `step` there. The sum of the
+// law and the smoothstep stays cubic, so the result is exact.
+function blendStep(law: RadiusPiece[], from: number, at: number, to: number, step: number): RadiusPiece[] {
+  const span = to - from,
+    tiny = 1e-9 * Math.max(1, span);
+  const result: RadiusPiece[] = [];
+  for (const piece of law) {
+    if (piece.s1 <= from + tiny || piece.s0 >= to - tiny) {
+      result.push(piece);
+      continue;
+    }
+    const cuts = [
+      piece.s0,
+      ...[from, to].filter((v) => v > piece.s0 + tiny && v < piece.s1 - tiny),
+      piece.s1,
+    ];
+    for (let i = 1; i < cuts.length; i++) {
+      const s0 = cuts[i - 1],
+        s1 = cuts[i],
+        middle = (s0 + s1) / 2;
+      const a = s0 === piece.s0 ? { value: piece.v0, slope: piece.d0 } : radiusAt([piece], s0);
+      const b = s1 === piece.s1 ? { value: piece.v1, slope: piece.d1 } : radiusAt([piece], s1);
+      const inside = middle > from && middle < to;
+      const correction = (s: number) => {
+        if (!inside) return { value: 0, slope: 0 };
+        const t = Math.min(1, Math.max(0, (s - from) / span));
+        const weight = t * t * (3 - 2 * t) - (middle < at ? 0 : 1);
+        return { value: step * weight, slope: (step * 6 * t * (1 - t)) / span };
+      };
+      const c0 = correction(s0),
+        c1 = correction(s1);
+      result.push({
+        s0,
+        s1,
+        v0: a.value + c0.value,
+        d0: a.slope + c0.slope,
+        v1: b.value + c1.value,
+        d1: b.slope + c1.slope,
+      });
+    }
+  }
+  return result;
+}
+
+// The normal of the plane that holds every centerline, if there is one.
+function planeNormal(paths: SweepPath[]): Vec3 | undefined {
+  const at = (path: SweepPath, i: number): Vec3 => [
+    path.positions[i * 3],
+    path.positions[i * 3 + 1],
+    path.positions[i * 3 + 2],
+  ];
+  const each = (visit: (point: Vec3) => void) =>
+    paths.forEach((path) => {
+      for (let i = 0; i < path.radii.length; i++) visit(at(path, i));
+    });
+  const origin = at(paths[0], 0);
+  const from = (point: Vec3): Vec3 => [point[0] - origin[0], point[1] - origin[1], point[2] - origin[2]];
+  let far: Vec3 = [0, 0, 0],
+    extent = 0;
+  each((point) => {
+    const d = from(point),
+      length = Math.hypot(...d);
+    if (length > extent) {
+      extent = length;
+      far = d;
+    }
+  });
+  let normal: Vec3 = [0, 0, 0],
+    area = 0;
+  each((point) => {
+    const d = from(point);
+    const cross: Vec3 = [
+      far[1] * d[2] - far[2] * d[1],
+      far[2] * d[0] - far[0] * d[2],
+      far[0] * d[1] - far[1] * d[0],
+    ];
+    const size = Math.hypot(...cross);
+    if (size > area) {
+      area = size;
+      normal = cross;
+    }
+  });
+  // A straight line lies in every plane through it.
+  if (!(area > 1e-9 * extent * extent)) return undefined;
+  // Rounded, so that an edit inside the plane leaves every task's key alone.
+  let unit = normal.map((v) => Math.round((v / area) * 1e9) / 1e9) as Vec3;
+  const length = Math.hypot(...unit);
+  unit = unit.map((v) => v / length || 0) as Vec3;
+  const lead = unit.reduce((most, v) => (Math.abs(v) > Math.abs(most) ? v : most), 0);
+  if (lead < 0) unit = unit.map((v) => -v || 0) as Vec3;
+  let flat = true;
+  each((point) => {
+    const d = from(point);
+    if (Math.abs(d[0] * unit[0] + d[1] * unit[1] + d[2] * unit[2]) > 1e-6 * Math.max(1, extent)) flat = false;
+  });
+  return flat ? unit : undefined;
 }
 
 // Fast non-cryptographic digest of a task, used only as a cache key.
@@ -154,22 +363,22 @@ export function planCadBody(
   evaluated: EvaluatedCurve[],
   options: { whole?: boolean; spacious?: boolean } = {},
 ): CadPlan {
-  const { paths, skipped } = sweepPaths(doc, evaluated);
+  const { paths: sources, skipped } = sweepPaths(doc, evaluated);
   const fillets: TaskFillet[] = (doc.fillets ?? [])
     .filter((feature) => !feature.suppressed)
     .map((feature) => ({ name: feature.name, radius: feature.radius, edges: [...feature.edges] }));
-  const minRadius = paths.reduce((m, p) => p.radii.reduce((n, r) => Math.min(n, r), m), Infinity);
+  const minRadius = sources.reduce((m, p) => p.radii.reduce((n, r) => Math.min(n, r), m), Infinity);
   // Chordal deflection controls only the preview, not the B-Rep or STEP precision.
-  const deflection = paths.length > 128 ? 0.05 : Math.max(1e-5, Math.min(0.05, minRadius / 20));
-  const plan: CadPlan = { paths, skipped, tasks: [], links: [], fillets, deflection };
-  if (!paths.length) return plan;
+  const deflection = sources.length > 128 ? 0.05 : Math.max(1e-5, Math.min(0.05, minRadius / 20));
+  const plan: CadPlan = { paths: sources, skipped, tasks: [], links: [], fillets, deflection };
+  if (!sources.length) return plan;
   const resolve = createPointResolver(doc);
   const curves = new Map(doc.curves.map((curve) => [curve.id, curve]));
   const geometry = new Map(evaluated.map((curve) => [curve.id, curve]));
 
   // Arc length of every path sample, and of the evaluated vertices that carry
   // an exact spine parameter.
-  const info = paths.map((path) => {
+  const single = sources.map((path) => {
     const curve = curves.get(path.curveId)!;
     const count = path.radii.length;
     const s = new Float64Array(count);
@@ -232,8 +441,151 @@ export function planCadBody(
             const slope = (path.radii[i + 1] - path.radii[i]) / Math.max(1e-12, s[i + 1] - s[i]);
             return { s0: s[i], s1: s[i + 1], v0: path.radii[i], d0: slope, v1: path.radii[i + 1], d1: slope };
           });
-    return { curve, s, total, stations, points, useSource, source, law };
+    // Arc length at every node of the path.
+    const nodeS = [0];
+    for (const station of stations) if (station.u === 1) nodeS[station.node - path.nodeStart] = station.s;
+    return { curve, s, total, stations, points, useSource, source, law, nodeS };
   });
+
+  // Join the paths that continue each other into strands. From here on a
+  // "path" is a strand: one vessel wall, swept without a break.
+  const up = planeNormal(sources);
+  const sections = curveSections(doc);
+  const ends: PathEnd[] = [];
+  sources.forEach((path, index) => {
+    const { curve, nodeS, law } = single[index];
+    const count = path.radii.length;
+    for (const end of [0, 1] as const) {
+      const node = end ? path.nodeEnd : path.nodeStart;
+      const point = curve.nodes[node].point;
+      if (!point) continue;
+      const i = end ? count - 1 : 0,
+        j = end ? count - 2 : 1;
+      const d = [0, 1, 2].map((c) => path.positions[j * 3 + c] - path.positions[i * 3 + c]);
+      const length = Math.hypot(...d);
+      if (!length) continue;
+      // A diameter step at the joint blends over the cutoff share of the
+      // subcurve on each side, like a step inside one curve.
+      const section = sections.find(
+        (item) => item.curveId === curve.id && (end ? item.end === node : item.start === node),
+      );
+      const cutoff = section
+        ? ((end ? curve.nodes[node].endCutoff : curve.nodes[node].startCutoff) ?? 10)
+        : 10;
+      const far = end
+        ? Math.max(path.nodeStart, section?.start ?? node - 1)
+        : Math.min(path.nodeEnd, section?.end ?? node + 1);
+      const reach = Math.abs(nodeS[node - path.nodeStart] - nodeS[far - path.nodeStart]);
+      ends.push({
+        path: index,
+        end,
+        key: pointReferenceKey(point),
+        direction: d.map((v) => v / length) as Vec3,
+        radius: end ? law[law.length - 1].v1 : law[0].v0,
+        blend: (reach * cutoff) / 100,
+      });
+    }
+  });
+  // A diameter step between two vessels of a trunk blends over both of them.
+  // Where a third vessel wider than the narrower of the two joins them, the
+  // wider one keeps its diameter up to the joint and the narrower one widens
+  // to meet it, so that the third vessel ends inside the trunk.
+  const joining = new Map<string, number[]>();
+  for (const end of ends) joining.set(end.key, [...(joining.get(end.key) ?? []), end.radius]);
+  sources.forEach((path, index) => {
+    // A vessel that runs on through the joint is taken to be the widest.
+    for (const node of single[index].curve.nodes.slice(path.nodeStart + 1, path.nodeEnd))
+      if (node.point) {
+        const key = pointReferenceKey(node.point);
+        joining.set(key, [...(joining.get(key) ?? []), Infinity]);
+      }
+  });
+  const blendOf = (a: PathEnd, b: PathEnd): [number, number] => {
+    const others = [...(joining.get(a.key) ?? [])];
+    for (const radius of [a.radius, b.radius]) others.splice(others.indexOf(radius), 1);
+    const narrow = Math.min(a.radius, b.radius);
+    if (!others.some((radius) => radius > narrow * (1 + 1e-9))) return [a.blend, b.blend];
+    return a.radius > b.radius ? [0, b.blend] : [a.blend, 0];
+  };
+  const strands = chainPaths(
+    sources.length,
+    ends,
+    sources.map(
+      (path, index) =>
+        new Set(
+          single[index].curve.nodes
+            .slice(path.nodeStart, path.nodeEnd + 1)
+            .flatMap((node) => (node.point ? [pointReferenceKey(node.point)] : [])),
+        ),
+    ),
+    blendOf,
+  );
+  const info = strands.map((members) => {
+    const positions: number[] = [],
+      radii: number[] = [],
+      arc: number[] = [];
+    let law: RadiusPiece[] = [];
+    const parts: (Member & { from: number; total: number })[] = [];
+    const joints: { at: number; before: number; after: number; step: number }[] = [];
+    let offset = 0;
+    members.forEach((member, m) => {
+      const path = sources[member.path],
+        one = single[member.path];
+      const count = path.radii.length;
+      for (let k = m ? 1 : 0; k < count; k++) {
+        const i = member.reversed ? count - 1 - k : k;
+        positions.push(path.positions[i * 3], path.positions[i * 3 + 1], path.positions[i * 3 + 2]);
+        radii.push(path.radii[i]);
+        arc.push(offset + (member.reversed ? one.total - one.s[i] : one.s[i]));
+      }
+      const pieces = member.reversed
+        ? [...one.law].reverse().map((piece) => ({
+            s0: offset + one.total - piece.s1,
+            s1: offset + one.total - piece.s0,
+            v0: piece.v1,
+            d0: -piece.d1,
+            v1: piece.v0,
+            d1: -piece.d0,
+          }))
+        : one.law.map((piece) => ({ ...piece, s0: offset + piece.s0, s1: offset + piece.s1 }));
+      if (m) {
+        const previous = members[m - 1];
+        const end = (which: Member, leaving: boolean) =>
+          ends.find((end) => end.path === which.path && end.end === (leaving !== which.reversed ? 1 : 0))!;
+        const step = pieces[0].v0 - law[law.length - 1].v1;
+        if (Math.abs(step) > 1e-9 * pieces[0].v0) {
+          const [before, after] = blendOf(end(previous, true), end(member, false));
+          joints.push({ at: offset, before, after, step });
+        }
+      }
+      law.push(...pieces);
+      parts.push({ ...member, from: offset, total: one.total });
+      offset += one.total;
+    });
+    for (const joint of joints) {
+      const from = joint.at - joint.before,
+        to = joint.at + joint.after;
+      law = blendStep(law, from, joint.at, to, joint.step);
+      for (let i = 0; i < radii.length; i++)
+        if (arc[i] >= from && arc[i] <= to) radii[i] = radiusAt(law, arc[i]).value;
+    }
+    const first = sources[members[0].path];
+    const path: SweepPath = { ...first, positions, radii, law };
+    return { path, s: Float64Array.from(arc), total: offset, law, parts };
+  });
+  const paths = info.map((strand) => strand.path);
+  plan.paths = paths;
+  // The curves a stretch of a strand runs along, for messages.
+  const nameOf = (index: number, from: number, to: number) => {
+    const names = [
+      ...new Set(
+        info[index].parts
+          .filter((part) => part.from < to - 1e-9 && part.from + part.total > from + 1e-9)
+          .map((part) => single[part.path].curve.name),
+      ),
+    ];
+    return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
+  };
 
   // Where each selected fillet edge lies along the paths whose wall it is on.
   const filletSites: { feature: number; key: string; radius: number; path: number; s: number }[] = [];
@@ -265,7 +617,7 @@ export function planCadBody(
   });
 
   const locate = (index: number, at: number) => {
-    const { stations } = info[index];
+    const { stations } = single[index];
     let low = 0,
       high = stations.length - 1;
     while (high - low > 1) {
@@ -280,8 +632,8 @@ export function planCadBody(
     const ua = a.node === b.node ? a.u : 0;
     return { node: b.node, u: ua + (b.u - ua) * t };
   };
-  const spine = (index: number, from: number, to: number, splits: number[]): SpineElement[] => {
-    const { curve, points, useSource, source } = info[index];
+  const pathSpine = (index: number, from: number, to: number, splits: number[]): SpineElement[] => {
+    const { curve, points, useSource, source } = single[index];
     const marks = [from, ...splits.filter((v) => v > from + 1e-9 && v < to - 1e-9), to];
     const elements: SpineElement[] = [];
     for (let m = 1; m < marks.length; m++) {
@@ -338,22 +690,53 @@ export function planCadBody(
     }
     return elements;
   };
+  const flip = (element: SpineElement): SpineElement =>
+    element.type === 'line'
+      ? { type: 'line', a: element.b, b: element.a }
+      : element.type === 'nurbs'
+        ? { ...element, a: element.b, b: element.a }
+        : {
+            type: 'bezier',
+            points: [element.points[3], element.points[2], element.points[1], element.points[0]],
+            a: 1 - element.b,
+            b: 1 - element.a,
+          };
+  const spine = (index: number, from: number, to: number, splits: number[]) => {
+    const elements: SpineElement[] = [],
+      joints: number[] = [];
+    for (const part of info[index].parts) {
+      const a = Math.max(from, part.from),
+        b = Math.min(to, part.from + part.total);
+      // A sliver of a neighbouring vessel is not worth an edge of its own.
+      if (b - a <= 1e-7 * Math.max(1, part.total)) continue;
+      const local = (v: number) => (part.reversed ? part.from + part.total - v : v - part.from);
+      const marks = splits.map(local).sort((x, y) => x - y);
+      const piece = pathSpine(part.path, Math.min(local(a), local(b)), Math.max(local(a), local(b)), marks);
+      if (elements.length && piece.length) joints.push(elements.length);
+      elements.push(...(part.reversed ? piece.reverse().map(flip) : piece));
+    }
+    return { elements, joints };
+  };
   const endKind = (index: number, end: 0 | 1): PieceEnd => {
-    const path = paths[index],
-      curve = info[index].curve;
-    const last = path.radii.length - 1;
+    const strand = paths[index];
+    const last = strand.radii.length - 1;
     // A closed path has no free end.
-    if ([0, 1, 2].every((c) => path.positions[c] === path.positions[last * 3 + c])) return 'joined';
-    const endpoint = curve.nodes[end === 0 ? path.nodeStart : path.nodeEnd].point;
+    if ([0, 1, 2].every((c) => strand.positions[c] === strand.positions[last * 3 + c])) return 'joined';
+    const { parts } = info[index];
+    const part = end === 0 ? parts[0] : parts[parts.length - 1];
+    const path = sources[part.path],
+      curve = single[part.path].curve;
+    const atStart = (end === 0) !== part.reversed;
+    const endpoint = curve.nodes[atStart ? path.nodeStart : path.nodeEnd].point;
     const key = endpoint && pointReferenceKey(endpoint);
-    for (let other = 0; other < paths.length; other++) {
-      if (other === index) continue;
-      const p = paths[other];
+    for (let other = 0; other < sources.length; other++) {
+      if (other === part.path) continue;
+      const p = sources[other];
       if (p.curveId === path.curveId) {
-        if (end === 0 ? p.nodeEnd === path.nodeStart : p.nodeStart === path.nodeEnd) return 'joined';
+        if (atStart ? p.nodeEnd === path.nodeStart : p.nodeStart === path.nodeEnd) return 'joined';
       } else if (
         key &&
-        info[other].curve.nodes
+        single[other].curve.nodes
           .slice(p.nodeStart, p.nodeEnd + 1)
           .some((node) => node.point && pointReferenceKey(node.point) === key)
       )
@@ -620,7 +1003,7 @@ export function planCadBody(
   const pieceTasks: number[][] = ranges.map((list) => list.map(() => -1));
   const specs: PieceSpec[][] = [];
   paths.forEach((_, index) => {
-    const { law, curve } = info[index];
+    const { law } = info[index];
     ranges[index].forEach((range, i) => {
       const root = ids[index][i];
       if (!taskOf.has(root)) {
@@ -633,15 +1016,18 @@ export function planCadBody(
       // Keep each swept face to a few diameter changes.
       const splits: number[] = [];
       let changes = 0;
-      for (const piece of clipped) {
-        if (piece.v0 === piece.v1 || isTaperStep(piece)) continue;
+      const stair = clipped.map((piece, k) => isTaperStep(piece, clipped[k - 1], clipped[k + 1]));
+      for (const [k, piece] of clipped.entries()) {
+        if (piece.v0 === piece.v1 || stair[k]) continue;
         if (++changes % FACE_STEPS === 0 && piece.s1 < range.to - range.from - 1e-6)
           splits.push(range.from + piece.s1);
       }
       // A sharp diameter step gets a face of its own. One surface across the
       // step needs so many knots that the kernel can no longer measure it.
-      for (const piece of clipped) {
+      // A stair of a taper is no such step: it blends into its neighbours.
+      for (const [k, piece] of clipped.entries()) {
         const span = piece.s1 - piece.s0;
+        if (stair[k]) continue;
         if (span > 0 && (1.5 * Math.abs(piece.v1 - piece.v0)) / span > STEEP_SLOPE)
           splits.push(range.from + piece.s0, range.from + piece.s1);
       }
@@ -649,8 +1035,10 @@ export function planCadBody(
       const marks = splits.filter((v, k) => k === 0 || v - splits[k - 1] > 1e-6);
       specs[task].push({
         path: index,
-        name: curve.name,
-        spine: spine(index, range.from, range.to, marks),
+        name: nameOf(index, range.from, range.to),
+        ...(({ elements, joints }) => ({ spine: elements, joints }))(
+          spine(index, range.from, range.to, marks),
+        ),
         length: range.to - range.from,
         law: clipped,
         ends: [
@@ -686,7 +1074,7 @@ export function planCadBody(
         edges: feature.edges.filter((key) => claimed[task][index].has(key)),
       }))
       .filter((feature) => feature.edges.length);
-    const body = { pieces, fillets: taskFillets, deflection, angular: 0.3 };
+    const body = { pieces, fillets: taskFillets, deflection, angular: 0.3, ...(up ? { up } : {}) };
     return { key: digest(JSON.stringify(body)), ...body };
   });
   return plan;
