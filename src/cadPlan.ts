@@ -55,6 +55,9 @@ export type CadPlan = {
   tasks: CadTask[];
   // Tasks that share a cut ring, as index pairs. Connected tasks form one body.
   links: [number, number][];
+  // A point on the centerline of every task, which places it in a region of
+  // the body that is stitched on its own. Not part of the task's key.
+  anchors: Vec3[];
   fillets: TaskFillet[];
   deflection: number;
 };
@@ -325,7 +328,7 @@ function planeNormal(paths: SweepPath[]): Vec3 | undefined {
 }
 
 // Fast non-cryptographic digest of a task, used only as a cache key.
-function digest(text: string): string {
+export function digest(text: string): string {
   let a = 0xdeadbeef ^ text.length,
     b = 0x41c6ce57 ^ text.length,
     c = 0x9e3779b9,
@@ -344,6 +347,54 @@ function digest(text: string): string {
   return [a, b, c, d].map((v) => (v >>> 0).toString(16).padStart(8, '0')).join('') + text.length.toString(16);
 }
 
+// Fast digest of lists of numbers, by their exact bits.
+const bits = new Float64Array(1),
+  words = new Uint32Array(bits.buffer);
+function hashNumbers(...lists: ArrayLike<number>[]): string {
+  let a = 0x9e3779b9,
+    b = 0x85ebca6b,
+    c = 0xc2b2ae35,
+    d = 0x27d4eb2f;
+  for (const list of lists) {
+    a ^= list.length;
+    for (let i = 0; i < list.length; i++) {
+      bits[0] = list[i];
+      a = Math.imul(a ^ words[0], 2654435761);
+      b = Math.imul(b ^ words[1], 1597334677);
+      c = Math.imul(c ^ words[0] ^ (b >>> 7), 2246822507);
+      d = Math.imul(d ^ words[1] ^ (a >>> 11), 3266489909);
+    }
+  }
+  return [a, b, c, d].map((v) => (v >>> 0).toString(16).padStart(8, '0')).join('');
+}
+
+// What the proximity pass of a plan found along one path: the samples with
+// another vessel near, and each such find as [sample, other, other's sample]
+// with `other` an index into `others`, the keys of the paths found.
+type Proximity = { busy: Uint8Array; hits: number[]; others: string[] };
+// Proximity results kept from one plan to the next. A path that an edit did
+// not reach, and whose neighbours it did not reach, is not tested again.
+export class PlanCache {
+  private entries = new Map<string, { value: Proximity; plan: number }>();
+  private plan = 0;
+  get(key: string) {
+    const entry = this.entries.get(key);
+    if (entry) entry.plan = this.plan;
+    return entry?.value;
+  }
+  set(key: string, value: Proximity) {
+    this.entries.set(key, { value, plan: this.plan });
+  }
+  // Keep what this plan and the one before it used, so undo finds it too.
+  sweep() {
+    for (const [key, entry] of this.entries) if (entry.plan < this.plan - 1) this.entries.delete(key);
+    this.plan++;
+  }
+  clear() {
+    this.entries.clear();
+  }
+}
+
 // A fillet edge is stored as its curve type, length and five points along it,
 // all in units of 1e-5. See cadEdgeKey.
 export function parseEdgeKey(key: string) {
@@ -357,11 +408,14 @@ export function parseEdgeKey(key: string) {
 }
 
 // `spacious` leaves more tube around every junction, for a fillet that ran
-// into a cut ring. `whole` unites every vessel of the body in one task.
+// into a cut ring. `whole` unites every vessel of the body in one task. A
+// cache kept between plans spares an edit the proximity tests of every path
+// it did not reach.
 export function planCadBody(
   doc: Input,
   evaluated: EvaluatedCurve[],
   options: { whole?: boolean; spacious?: boolean } = {},
+  cache?: PlanCache,
 ): CadPlan {
   const { paths: sources, skipped } = sweepPaths(doc, evaluated);
   const fillets: TaskFillet[] = (doc.fillets ?? [])
@@ -370,7 +424,7 @@ export function planCadBody(
   const minRadius = sources.reduce((m, p) => p.radii.reduce((n, r) => Math.min(n, r), m), Infinity);
   // Chordal deflection controls only the preview, not the B-Rep or STEP precision.
   const deflection = sources.length > 128 ? 0.05 : Math.max(1e-5, Math.min(0.05, minRadius / 20));
-  const plan: CadPlan = { paths: sources, skipped, tasks: [], links: [], fillets, deflection };
+  const plan: CadPlan = { paths: sources, skipped, tasks: [], links: [], anchors: [], fillets, deflection };
   if (!sources.length) return plan;
   const resolve = createPointResolver(doc);
   const curves = new Map(doc.curves.map((curve) => [curve.id, curve]));
@@ -717,6 +771,18 @@ export function planCadBody(
     }
     return { elements, joints };
   };
+  // The paths that pass through or end at each point, so that finding what
+  // meets a strand end does not scan every node of a large network.
+  const pathsAt = new Map<string, number[]>();
+  sources.forEach((path, index) => {
+    for (const node of single[index].curve.nodes.slice(path.nodeStart, path.nodeEnd + 1))
+      if (node.point) {
+        const key = pointReferenceKey(node.point);
+        const list = pathsAt.get(key);
+        if (!list) pathsAt.set(key, [index]);
+        else if (list[list.length - 1] !== index) list.push(index);
+      }
+  });
   const endKind = (index: number, end: 0 | 1): PieceEnd => {
     const strand = paths[index];
     const last = strand.radii.length - 1;
@@ -732,16 +798,14 @@ export function planCadBody(
     for (let other = 0; other < sources.length; other++) {
       if (other === part.path) continue;
       const p = sources[other];
-      if (p.curveId === path.curveId) {
-        if (atStart ? p.nodeEnd === path.nodeStart : p.nodeStart === path.nodeEnd) return 'joined';
-      } else if (
-        key &&
-        single[other].curve.nodes
-          .slice(p.nodeStart, p.nodeEnd + 1)
-          .some((node) => node.point && pointReferenceKey(node.point) === key)
+      if (
+        p.curveId === path.curveId &&
+        (atStart ? p.nodeEnd === path.nodeStart : p.nodeStart === path.nodeEnd)
       )
         return 'joined';
     }
+    if (key && (pathsAt.get(key) ?? []).some((other) => sources[other].curveId !== path.curveId))
+      return 'joined';
     return 'open';
   };
 
@@ -751,11 +815,20 @@ export function planCadBody(
   const near: [number, number, number, number][] = [];
   if (!options.whole) {
     const radii = paths.flatMap((path) => path.radii).sort((a, b) => a - b);
-    const cell = Math.max(1e-9, radii[radii.length >> 1] * 4);
+    // A power of two, so that an edit that moves the median radius a little
+    // keeps the grid, and with it what was kept of the tests below.
+    const cell = 2 ** Math.round(Math.log2(Math.max(1e-9, radii[radii.length >> 1] * 4)));
     const reach = 1.5;
-    const grid = new Map<string, number[]>();
+    // Cells are found by a hash of their indices. Two cells that share a hash
+    // only add candidates, which the exact test below turns away.
+    const cellKey = (i: number, j: number, k: number) =>
+      Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ Math.imul(k, 83492791);
+    const grid = new Map<number, number[]>();
     const large: number[] = [];
     const entries: [number, number][] = [];
+    // The first entry of every path, and the cells its samples reach.
+    const offsets: number[] = [];
+    const cellsOf = paths.map(() => new Set<number>());
     const box = (path: number, sample: number) => {
       const r = paths[path].radii[sample] * reach;
       const p = paths[path].positions;
@@ -765,6 +838,7 @@ export function planCadBody(
       ]);
     };
     paths.forEach((path, index) => {
+      offsets.push(entries.length);
       for (let sample = 0; sample < path.radii.length; sample++) {
         const id = entries.push([index, sample]) - 1;
         const [x, y, z] = box(index, sample);
@@ -775,15 +849,54 @@ export function planCadBody(
         for (let i = x[0]; i <= x[1]; i++)
           for (let j = y[0]; j <= y[1]; j++)
             for (let k = z[0]; k <= z[1]; k++) {
-              const key = i + ',' + j + ',' + k;
+              const key = cellKey(i, j, k);
+              cellsOf[index].add(key);
               const list = grid.get(key);
               if (list) list.push(id);
               else grid.set(key, [id]);
             }
       }
     });
-    const busy = paths.map((path) => new Uint8Array(path.radii.length));
-    const seen = new Set<string>();
+    const busy: Uint8Array[] = paths.map((path) => new Uint8Array(path.radii.length));
+    // Where each path's discs found another vessel: sample, other path, its sample.
+    const hits: number[][] = paths.map(() => []);
+    // A path's findings depend only on its own samples and those of the
+    // paths in the cells it reaches. Paths whose findings were kept by an
+    // earlier plan with the same neighbours are not tested again.
+    const strandKey = paths.map((path) => hashNumbers(path.positions, path.radii));
+    const sharedKey = new Map<string, number>();
+    for (const key of strandKey) sharedKey.set(key, (sharedKey.get(key) ?? 0) + 1);
+    const pathOf = new Map(strandKey.map((key, index) => [key, index]));
+    const largePaths = new Set(large.map((id) => entries[id][0]));
+    const proximityKey = paths.map((_, index) => {
+      if (!cache) return undefined;
+      const neighbours = new Set<number>(largePaths);
+      if (largePaths.has(index)) paths.forEach((_, other) => neighbours.add(other));
+      for (const key of cellsOf[index]) {
+        // A cell lists its entries in path order, so each path is a run.
+        let previous = -1;
+        for (const id of grid.get(key)!) {
+          const other = entries[id][0];
+          if (other === previous) continue;
+          neighbours.add(other);
+          previous = other;
+        }
+      }
+      neighbours.delete(index);
+      const keys = [strandKey[index], ...[...neighbours].map((other) => strandKey[other]).sort()];
+      // Two identical vessels could not be told apart in what was kept.
+      if (keys.some((key) => sharedKey.get(key)! > 1)) return undefined;
+      return digest(JSON.stringify([cell, keys]));
+    });
+    const kept = new Set<number>();
+    paths.forEach((_, index) => {
+      const found = proximityKey[index] && cache?.get(proximityKey[index]);
+      if (!found) return;
+      busy[index] = found.busy;
+      for (let h = 0; h < found.hits.length; h += 3)
+        hits[index].push(found.hits[h], pathOf.get(found.others[found.hits[h + 1]])!, found.hits[h + 2]);
+      kept.add(index);
+    });
     // Unit tangent of every sample, for the cross-section disc it carries.
     const tangents = paths.map((path) => {
       const count = path.radii.length,
@@ -861,25 +974,52 @@ export function planCadBody(
       // Half a radius covers the gap between this disc and the next sample's.
       if (distance >= reachOther * 1.15 + radius * 0.5) return;
       busy[index][sample] = 1;
-      // Two walls can only cut each other where each centerline is near the
-      // other's disc, so only such mutual pairs join pieces into one task.
-      const reverse = other + ':' + otherSample + ':' + index + ':' + sample;
-      if (seen.has(reverse)) near.push([index, sample, other, otherSample]);
-      else seen.add(index + ':' + sample + ':' + other + ':' + otherSample);
+      hits[index].push(sample, other, otherSample);
     };
+    // The sample last tested against each entry, so a candidate in several
+    // cells is tested once.
+    const visited = new Int32Array(entries.length).fill(-1);
     paths.forEach((path, index) => {
+      if (kept.has(index)) return;
       for (let sample = 0; sample < path.radii.length; sample++) {
+        const self = offsets[index] + sample;
         const [x, y, z] = box(index, sample);
-        const visited = new Set<number>();
         for (let i = x[0]; i <= x[1]; i++)
           for (let j = y[0]; j <= y[1]; j++)
             for (let k = z[0]; k <= z[1]; k++)
-              for (const id of grid.get(i + ',' + j + ',' + k) ?? [])
-                if (!visited.has(id)) {
-                  visited.add(id);
+              for (const id of grid.get(cellKey(i, j, k)) ?? [])
+                if (visited[id] !== self) {
+                  visited[id] = self;
                   test(index, sample, id);
                 }
         for (const id of large) test(index, sample, id);
+      }
+      const key = proximityKey[index];
+      if (!cache || !key) return;
+      const others: string[] = [],
+        slot = new Map<number, number>(),
+        found: number[] = [];
+      for (let h = 0; h < hits[index].length; h += 3) {
+        const other = hits[index][h + 1];
+        if (!slot.has(other)) slot.set(other, others.push(strandKey[other]) - 1);
+        found.push(hits[index][h], slot.get(other)!, hits[index][h + 2]);
+      }
+      cache.set(key, { busy: busy[index], hits: found, others });
+    });
+    cache?.sweep();
+    // Two walls can only cut each other where each centerline is near the
+    // other's disc, so only such mutual pairs join pieces into one task.
+    const found = new Set<number>();
+    hits.forEach((list, index) => {
+      for (let h = 0; h < list.length; h += 3)
+        found.add((offsets[index] + list[h]) * entries.length + offsets[list[h + 1]] + list[h + 2]);
+    });
+    hits.forEach((list, index) => {
+      for (let h = 0; h < list.length; h += 3) {
+        const self = offsets[index] + list[h],
+          id = offsets[list[h + 1]] + list[h + 2];
+        if (self < id && found.has(id * entries.length + self))
+          near.push([index, list[h], list[h + 1], list[h + 2]]);
       }
     });
     paths.forEach((path, index) => {
@@ -1002,13 +1142,25 @@ export function planCadBody(
   const taskOf = new Map<number, number>();
   const pieceTasks: number[][] = ranges.map((list) => list.map(() => -1));
   const specs: PieceSpec[][] = [];
-  paths.forEach((_, index) => {
-    const { law } = info[index];
+  const anchors: Vec3[] = [];
+  paths.forEach((path, index) => {
+    const { law, s } = info[index];
     ranges[index].forEach((range, i) => {
       const root = ids[index][i];
       if (!taskOf.has(root)) {
         taskOf.set(root, specs.length);
         specs.push([]);
+        // The centerline sample nearest the middle of the task's first piece.
+        const middle = (range.from + range.to) / 2;
+        let low = 0,
+          high = s.length - 1;
+        while (high - low > 1) {
+          const half = (low + high) >> 1;
+          if (s[half] <= middle) low = half;
+          else high = half;
+        }
+        const at = middle - s[low] < s[high] - middle ? low : high;
+        anchors.push([path.positions[at * 3], path.positions[at * 3 + 1], path.positions[at * 3 + 2]]);
       }
       const task = taskOf.get(root)!;
       pieceTasks[index][i] = task;
@@ -1055,6 +1207,7 @@ export function planCadBody(
         links.add(Math.min(list[i], list[i - 1]) + ':' + Math.max(list[i], list[i - 1]));
   });
   plan.links = [...links].map((link) => link.split(':').map(Number) as [number, number]);
+  plan.anchors = anchors;
   // A task gets only the fillet edges that lie on its own pieces, so editing a
   // fillet rebuilds the junction it is on and no other.
   const claimed: Set<string>[][] = specs.map(() => fillets.map(() => new Set<string>()));
@@ -1067,14 +1220,34 @@ export function planCadBody(
           claimed[task][site.feature].add(site.key);
     }),
   );
-  plan.tasks = specs.map((pieces, task) => {
+  // A task's key holds only what shapes the task, so an edit leaves every task
+  // it does not reach with the key it had. Paths are numbered within the task,
+  // because adding a vessel or splitting a trunk renumbers the strands of the
+  // whole network. A small network meshes each task finely enough for its own
+  // narrowest vessel, not for the narrowest vessel anywhere.
+  plan.tasks = specs.map((global, task) => {
+    const local = new Map<number, number>();
+    const pieces = global.map((piece) => {
+      if (!local.has(piece.path)) local.set(piece.path, local.size);
+      return { ...piece, path: local.get(piece.path)! };
+    });
     const taskFillets = fillets
       .map((feature, index) => ({
         ...feature,
         edges: feature.edges.filter((key) => claimed[task][index].has(key)),
       }))
       .filter((feature) => feature.edges.length);
-    const body = { pieces, fillets: taskFillets, deflection, angular: 0.3, ...(up ? { up } : {}) };
+    const narrowest = pieces.reduce(
+      (m, piece) => piece.law.reduce((n, p) => Math.min(n, p.v0, p.v1), m),
+      Infinity,
+    );
+    const body = {
+      pieces,
+      fillets: taskFillets,
+      deflection: sources.length > 128 ? deflection : Math.max(1e-5, Math.min(0.05, narrowest / 20)),
+      angular: 0.3,
+      ...(up ? { up } : {}),
+    };
     return { key: digest(JSON.stringify(body)), ...body };
   });
   return plan;
