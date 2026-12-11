@@ -1,7 +1,7 @@
 import wasmUrl from '../engine/planes.wasm?url';
 import type { SweepMesh } from './sweep';
 import { getCadKernel } from './cadKernel';
-import { buildCadBodyAsync, type TaskRunner } from './cadBody';
+import { CadAssembler, buildCadBodyAsync, type TaskRunner } from './cadBody';
 import { CadCancelled, CadPool, type CadWorkerLike } from './cadPool';
 import { previewBody } from './cadPreview';
 import type { CadTask } from './cadPlan';
@@ -37,6 +37,8 @@ let cachedKey = '';
 let cachedBody: SweepMesh | undefined;
 let lastRegeneration = 0;
 let building = 0;
+// Sewn regions of the body, kept so that an edit sews again only its own.
+let assembler: CadAssembler | undefined;
 
 // The exact body is built in pieces on these threads. One core is left for
 // the interface; more than eight kernels cost memory for little gain.
@@ -54,6 +56,9 @@ const pool = new CadPool(
     return adapter;
   },
   Math.min(8, (self.navigator?.hardwareConcurrency || 4) - 1),
+  // Every task of a network of about 1,400 vessels takes some 225 MB. An
+  // edit rebuilds only its own tasks while all the others are still kept.
+  768 * 1024 * 1024,
 );
 // A build this small is finished before a worker has loaded its kernel.
 const INLINE_PIECES = 8;
@@ -191,6 +196,7 @@ self.onmessage = async (
         const progress = (value: number) => self.postMessage({ sequence, progress: value });
         progress(0);
         const cad = await getCadKernel();
+        assembler ??= new CadAssembler(cad);
         const key = JSON.stringify([
           curves,
           event.data.fillets,
@@ -202,6 +208,7 @@ self.onmessage = async (
           cachedKey = '';
           cachedBody = undefined;
           pool.clear();
+          assembler.clear();
         }
         // A newer request replaces whatever an older one still has queued.
         const token = ++building;
@@ -234,6 +241,7 @@ self.onmessage = async (
                 { transfer: [preview.positions.buffer, preview.normals.buffer, preview.indices.buffer] },
               );
             },
+            assembler,
           );
           if (token === building) {
             cachedBody = committed;
@@ -256,6 +264,8 @@ self.onmessage = async (
             !!event.data.removeCaps,
             run,
             progress,
+            undefined,
+            assembler,
           );
           // A draft that rounds nothing at one of its junctions is not offered
           // for Apply. One that rounds only some edges is, with its warning.
