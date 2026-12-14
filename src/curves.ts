@@ -14,6 +14,10 @@ export type CurveNode = {
   endCutoff?: number;
   // Shared junction setting, synchronized across occurrences of the datum point.
   roundingDiameter?: number;
+  // Diameter read from the source image for the incoming span, kept as a reference next to `diameter`.
+  measuredDiameter?: number;
+  // Place of the incoming span in the flow tree, for example A3, C or V1.
+  vessel?: string;
 };
 export type CurveFeature = {
   id: string;

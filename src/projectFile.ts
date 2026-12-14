@@ -8,20 +8,31 @@ import {
   type StoredProject,
 } from './projectAssets.ts';
 
+import { COMPACT_MAGIC, packCompact, unpackCompact } from './compactProject.ts';
+
 const MAGIC = 'MVCAD2\r\n';
 const MAX_METADATA = 50_000_000;
+// Small projects stay readable JSON; larger ones are stored as compressed columns.
+const COMPACT_POINTS = 5000;
+type Descriptor = { id: string; encoding: AssetData['encoding']; size: number; type: string };
+const describe = (asset: AssetData): Descriptor => ({
+  id: asset.id,
+  encoding: asset.encoding,
+  size: assetSize(asset),
+  type: assetType(asset),
+});
 export async function exportProjectFile(doc: Document): Promise<Blob> {
+  if (doc.pointSets.reduce((sum, set) => sum + set.points.length, 0) >= COMPACT_POINTS) {
+    const { project, assets } = await packProject(doc);
+    const parts = await packCompact(project, assets.map(describe), MAX_METADATA);
+    return new Blob([...parts, ...assets.map((asset) => asset.data)], { type: 'application/octet-stream' });
+  }
   if (!doc.references?.length) return new Blob([JSON.stringify(doc, null, 2)], { type: 'application/json' });
   const { project, assets } = await packProject(doc);
   const metadata = new TextEncoder().encode(
     JSON.stringify({
       project,
-      assets: assets.map((asset) => ({
-        id: asset.id,
-        encoding: asset.encoding,
-        size: assetSize(asset),
-        type: assetType(asset),
-      })),
+      assets: assets.map(describe),
     }),
   );
   if (metadata.byteLength > MAX_METADATA) throw new Error('Project metadata exceeds 50 MB.');
@@ -34,7 +45,12 @@ export async function exportProjectFile(doc: Document): Promise<Blob> {
 }
 export async function importProjectFile(file: Blob): Promise<Document> {
   const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
-  if (new TextDecoder().decode(header.subarray(0, 8)) !== MAGIC) {
+  const magic = new TextDecoder().decode(header.subarray(0, 8));
+  if (magic === COMPACT_MAGIC) {
+    const { project, assets, offset } = await unpackCompact<Descriptor>(file, MAX_METADATA);
+    return readAssets(file, project, assets, offset);
+  }
+  if (magic !== MAGIC) {
     if (file.size > MAX_METADATA)
       throw new Error(
         'Legacy JSON projects must be 50 MB or smaller. Use the compact MVCAD format for large references.',
@@ -47,12 +63,14 @@ export async function importProjectFile(file: Blob): Promise<Document> {
     throw new Error('Invalid MVCAD file header.');
   const { project, assets: descriptors } = JSON.parse(await file.slice(12, 12 + length).text()) as {
     project: StoredProject;
-    assets: { id: string; encoding: AssetData['encoding']; size: number; type: string }[];
+    assets: Descriptor[];
   };
+  return readAssets(file, project, descriptors, 12 + length);
+}
+async function readAssets(file: Blob, project: StoredProject, descriptors: Descriptor[], offset: number) {
   if (!project || !Array.isArray(descriptors) || descriptors.length > 10000)
     throw new Error('Invalid MVCAD project.');
   const assets = new Map<string, AssetData>();
-  let offset = 12 + length;
   for (const item of descriptors) {
     if (
       !item ||
