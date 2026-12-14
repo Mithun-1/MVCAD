@@ -242,6 +242,12 @@ export function validateDocument(value: unknown, validatedPrevious?: Document): 
         !['spline', 'line'].includes(node.connection) ||
         (node.diameter !== undefined &&
           (typeof node.diameter !== 'number' || !Number.isFinite(node.diameter) || node.diameter <= 0)) ||
+        (node.measuredDiameter !== undefined &&
+          (typeof node.measuredDiameter !== 'number' ||
+            !Number.isFinite(node.measuredDiameter) ||
+            node.measuredDiameter <= 0)) ||
+        (node.vessel !== undefined &&
+          (typeof node.vessel !== 'string' || !node.vessel || node.vessel.length > 20)) ||
         (['startCutoff', 'endCutoff', 'roundingDiameter'] as const).some(
           (key) =>
             node[key] !== undefined &&
@@ -264,6 +270,8 @@ export function validateDocument(value: unknown, validatedPrevious?: Document): 
         ...(node.startCutoff !== undefined ? { startCutoff: node.startCutoff } : {}),
         ...(node.endCutoff !== undefined ? { endCutoff: node.endCutoff } : {}),
         ...(node.roundingDiameter !== undefined ? { roundingDiameter: node.roundingDiameter } : {}),
+        ...(node.measuredDiameter !== undefined ? { measuredDiameter: node.measuredDiameter } : {}),
+        ...(node.vessel !== undefined ? { vessel: node.vessel } : {}),
       };
     });
     return {
