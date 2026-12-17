@@ -8,4 +8,10 @@ Image (left) and vessel graph (right), same view, unless noted. Array axes: s = 
   through a pial vein, a8 mask on deep capillaries.
 - 17 Dec 2026, review (b) in progress: b0 pial layer before, b1 after the wide pial vessels got one clean centerline each
   (red = wide vessels). The flat structure with straight section-cut ends above the main vein (lower left, bands) is
-  treated as an image artifact and left out.
+  treated as an image artifact and left out. b1 updated after the A/B confluence clean-up (one centreline along vein B).
+- 17 Dec 2026, report (b), review, audits and diameters (15,359 segments, 1,458 openings, 0 interior ends):
+  b2 crossing audit: 6 examples in 44 um boxes, three thin projections each (cyan = graph after the audit, red = the
+  vessel split off and passed by, + = the old junction); the middle column is the sharp plane, the others include the
+  blurred z axis. b3 arteriole (red) / venule (blue) labels: pial vessels in the top view, penetrating trunks in the
+  side view. b4 small-loop audit: 4 loops found to be one lumen (doubled path removed) and 2 kept as two vessels.
+  b5 fitted diameters, one per segment, top view of the pial layer and side view of the whole box.
