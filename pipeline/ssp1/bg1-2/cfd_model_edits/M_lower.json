@@ -1,0 +1,86 @@
+[
+ {
+  "op": "delete",
+  "at": [
+   306,
+   254,
+   209
+  ],
+  "why": "tail from wide branch (z292) down to z326 crossing dark gap; no vessel in image, separate deeper vessel"
+ },
+ {
+  "op": "delete",
+  "at": [
+   310,
+   257,
+   197
+  ],
+  "why": "second tail of same kind (z292 to z326), dark gap between wide branch and deeper vessel"
+ },
+ {
+  "op": "delete",
+  "at": [
+   302,
+   247,
+   251
+  ],
+  "why": "link from wide branch (z285) down to z316 capillary through dark gap; different slices, not joined"
+ },
+ {
+  "op": "delete",
+  "at": [
+   257,
+   35,
+   446
+  ],
+  "why": "parallel loop inside wide descending vessel (y43 x463); direct short segment already there"
+ },
+ {
+  "op": "delete",
+  "at": [
+   228,
+   139,
+   482
+  ],
+  "why": "duplicate chord across dark interior of capillary arc; arc already covered by other path"
+ },
+ {
+  "op": "delete",
+  "at": [
+   272,
+   324,
+   514
+  ],
+  "why": "rung between horizontal vessel (z262 at x505, continues shallower) and vertical vessel (z284+ at x520) through dark gap; different depths"
+ },
+ {
+  "op": "delete",
+  "at": [
+   200,
+   480,
+   271
+  ],
+  "why": "rung from shallow arch top (z189) to horizontal vessel (z215) through dark gap z200-212; passing vessels"
+ },
+ {
+  "op": "trace",
+  "pts": [
+   [
+    183,
+    552,
+    181
+   ],
+   [
+    179,
+    555,
+    172
+   ],
+   [
+    181,
+    556,
+    164
+   ]
+  ],
+  "why": "branch along y face (z183,x175-200) merges visibly with the vertical vessel at x160; gap of ~15 um was left"
+ }
+]

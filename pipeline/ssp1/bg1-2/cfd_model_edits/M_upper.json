@@ -1,0 +1,7 @@
+[
+ {"op":"delete","at":[105,469,549],"why":"false little exit: short dim stub off the descending trunk at x face near z105 (vessel intensity fades by x~548); the real exit of this vessel is the z58-70 one"},
+ {"op":"delete","at":[112,160,223],"why":"false rung: thin descending vessel (z100->125) passes beneath the wide horizontal vessel at (y163,x226,z108); rung joined them though image dips between (min/ref 0.32). Thin vessel stays continuous"},
+ {"op":"delete","at":[151,274,502],"why":"duplicate fork: branch from above meets the wide diagonal vessel by two short legs forming a small loop; keep the one at z148 x508, delete the deeper one at z153 x502"},
+ {"op":"delete","at":[103,457,492],"why":"false vertical rung: thin vessel at z95-97 passes over the trunk at z108-115 (dark gap between); pass-close, not a junction"},
+ {"op":"delete","at":[183.8,280.8,468.8],"why":"parallel detour in wide vessel at (y280,x455-480): detour via z182-185 has no image support, the direct path at z178-171 follows the vessel"}
+]

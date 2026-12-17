@@ -1,0 +1,1513 @@
+[
+{
+"op": "delete",
+"at": [
+6.2,
+32.2,
+395.2
+],
+"why": "false web: thin surface vessel (z 5) joined down into wide vessel (z 25)"
+},
+{
+"op": "delete",
+"at": [
+15.2,
+11.2,
+418.2
+],
+"why": "same web"
+},
+{
+"op": "delete",
+"at": [
+0.2,
+10.8,
+428.8
+],
+"why": "thin surface vessel exits top edge, not joined to the one at x 428"
+},
+{
+"op": "delete",
+"at": [
+6.8,
+18.2,
+439.2
+],
+"why": "web"
+},
+{
+"op": "delete",
+"at": [
+9.2,
+6.2,
+455.8
+],
+"why": "web"
+},
+{
+"op": "delete",
+"at": [
+16.8,
+9.8,
+446.8
+],
+"why": "web"
+},
+{
+"op": "delete",
+"at": [
+12.2,
+38.8,
+410.2
+],
+"why": "web"
+},
+{
+"op": "delete",
+"at": [
+5.2,
+51.2,
+389.2
+],
+"why": "web, false z0 exit"
+},
+{
+"op": "delete",
+"at": [
+9.8,
+60.2,
+348.2
+],
+"why": "web"
+},
+{
+"op": "delete",
+"at": [
+4.8,
+66.2,
+366.2
+],
+"why": "web"
+},
+{
+"op": "delete",
+"at": [
+0.2,
+57.8,
+431.2
+],
+"why": "retraced: crossing capillary at z 17 was joined"
+},
+{
+"op": "delete",
+"at": [
+11.8,
+87.8,
+412.8
+],
+"why": "retraced"
+},
+{
+"op": "delete",
+"at": [
+17.8,
+72.8,
+395.2
+],
+"why": "retraced at its own depth"
+},
+{
+"op": "delete",
+"at": [
+34.8,
+121.8,
+413.2
+],
+"why": "retraced"
+},
+{
+"op": "delete",
+"at": [
+20.2,
+118.8,
+448.8
+],
+"why": "retraced"
+},
+{
+"op": "delete",
+"at": [
+40.8,
+23.2,
+462.8
+],
+"why": "loop: vessel dives under the main vessel, does not return into it"
+},
+{
+"op": "delete",
+"at": [
+62.8,
+38.8,
+440.8
+],
+"why": "capillary passes under the main vessel, not joined to it"
+},
+{
+"op": "delete",
+"at": [
+26.8,
+21.8,
+551.8
+],
+"why": "retraced to the face"
+},
+{
+"op": "delete",
+"at": [
+23.8,
+78.2,
+533.8
+],
+"why": "wide branch redrawn on its axis"
+},
+{
+"op": "delete",
+"at": [
+17.2,
+109.8,
+481.8
+],
+"why": "start ran parallel inside the wide vessel"
+},
+{
+"op": "delete",
+"at": [
+42.8,
+164.2,
+499.8
+],
+"why": "took the wrong start"
+},
+{
+"op": "delete",
+"at": [
+0.8,
+149.8,
+524.2
+],
+"why": "false join surface band to pial branch"
+},
+{
+"op": "delete",
+"at": [
+8.8,
+161.2,
+511.2
+],
+"why": "false join"
+},
+{
+"op": "delete",
+"at": [
+15.8,
+149.2,
+538.8
+],
+"why": "redrawn"
+},
+{
+"op": "delete",
+"at": [
+15.8,
+154.2,
+546.2
+],
+"why": "redrawn"
+},
+{
+"op": "delete",
+"at": [
+29.8,
+150.2,
+550.2
+],
+"why": "false exit at z 30"
+},
+{
+"op": "delete",
+"at": [
+0.8,
+166.2,
+543.8
+],
+"why": "redrawn; surface vein exits right"
+},
+{
+"op": "delete",
+"at": [
+13.8,
+165.2,
+531.8
+],
+"why": "redrawn"
+},
+{
+"op": "delete",
+"at": [
+0.2,
+113.2,
+500.8
+],
+"why": "false vessel to z0"
+},
+{
+"op": "delete",
+"at": [
+15.8,
+194.8,
+487.2
+],
+"why": "false exit"
+},
+{
+"op": "delete",
+"at": [
+0.2,
+129.8,
+404.2
+],
+"why": "false exit at z0"
+},
+{
+"op": "delete",
+"at": [
+6.8,
+205.8,
+525.8
+],
+"why": "false join"
+},
+{
+"op": "delete",
+"at": [
+1.8,
+209.8,
+534.2
+],
+"why": "tangle"
+},
+{
+"op": "delete",
+"at": [
+4.8,
+212.2,
+527.2
+],
+"why": "tangle"
+},
+{
+"op": "delete",
+"at": [
+8.8,
+235.8,
+547.8
+],
+"why": "false link to bright cells"
+},
+{
+"op": "delete",
+"at": [
+0.2,
+253.8,
+509.8
+],
+"why": "string of bright cells"
+},
+{
+"op": "delete",
+"at": [
+0.2,
+292.2,
+528.8
+],
+"why": "string of bright cells"
+},
+{
+"op": "delete",
+"at": [
+0.2,
+321.8,
+537.8
+],
+"why": "false exit"
+},
+{
+"op": "delete",
+"at": [
+0.8,
+309.2,
+437.8
+],
+"why": "redrawn: surface vein crosses over the pial vessels"
+},
+{
+"op": "delete",
+"at": [
+0.8,
+489.8,
+370.2
+],
+"why": "redrawn"
+},
+{
+"op": "delete",
+"at": [
+3.8,
+524.2,
+365.2
+],
+"why": "false join"
+},
+{
+"op": "delete",
+"at": [
+0.2,
+534.8,
+365.8
+],
+"why": "redrawn"
+},
+{
+"op": "delete",
+"at": [
+1.2,
+428.8,
+393.2
+],
+"why": "web"
+},
+{
+"op": "delete",
+"at": [
+0.8,
+443.8,
+382.2
+],
+"why": "web"
+},
+{
+"op": "delete",
+"at": [
+0.2,
+409.2,
+384.8
+],
+"why": "web"
+},
+{
+"op": "delete",
+"at": [
+8.8,
+318.2,
+365.8
+],
+"why": "shortcut across a hairpin 6 um apart in depth"
+},
+{
+"op": "delete",
+"at": [
+7.2,
+458.8,
+538.2
+],
+"why": "redrawn: joins the wide vessel at y 518, not the surface vein"
+},
+{
+"op": "delete",
+"at": [
+0.2,
+428.2,
+542.8
+],
+"why": "false exit"
+},
+{
+"op": "delete",
+"at": [
+42.2,
+449.8,
+528.2
+],
+"why": "three vessels had been merged"
+},
+{
+"op": "delete",
+"at": [
+3.8,
+494.8,
+508.8
+],
+"why": "false join"
+},
+{
+"op": "delete",
+"at": [
+5.2,
+518.8,
+557.2
+],
+"why": "end drifted to z 5"
+},
+{
+"op": "delete",
+"at": [
+24.2,
+88.8,
+499.2
+],
+"why": "false exit inside the wide vessel"
+},
+{
+"op": "delete",
+"at": [
+0.8,
+208.6,
+523.8
+],
+"why": "tangle"
+},
+{
+"op": "delete",
+"at": [
+9.8,
+211.8,
+530.8
+],
+"why": "tangle"
+},
+{
+"op": "line",
+"pts": [
+[
+3,
+76,
+341
+],
+[
+4,
+66,
+344
+],
+[
+5,
+56,
+356
+],
+[
+5,
+42,
+375
+],
+[
+6,
+28,
+399
+],
+[
+6,
+12,
+418
+],
+[
+7,
+5,
+427
+],
+[
+8,
+0,
+435
+]
+],
+"why": "surface vessel, upper branch, leaves top edge"
+},
+{
+"op": "line",
+"pts": [
+[
+3,
+76,
+341
+],
+[
+5,
+67,
+362
+],
+[
+6,
+51,
+388
+],
+[
+6,
+35,
+413
+],
+[
+7,
+18,
+438
+],
+[
+8,
+7,
+455
+],
+[
+8,
+1,
+466
+]
+],
+"why": "surface vessel, lower branch, leaves top edge"
+},
+{
+"op": "trace",
+"pts": [
+[
+12,
+93,
+405
+],
+[
+11,
+87,
+413
+],
+[
+10,
+81,
+423
+],
+[
+8,
+75,
+429
+],
+[
+5,
+69,
+429
+],
+[
+2,
+62,
+428
+],
+[
+1,
+40,
+427
+],
+[
+1,
+20,
+428
+],
+[
+0,
+1,
+426
+]
+],
+"why": "upper crossing capillary, rises to z 1 and leaves top edge"
+},
+{
+"op": "trace",
+"pts": [
+[
+20,
+70,
+376
+],
+[
+18,
+74,
+396
+],
+[
+18,
+80,
+414
+],
+[
+18,
+82,
+425
+],
+[
+17,
+87,
+435
+],
+[
+17,
+100,
+442
+],
+[
+18,
+113,
+448
+],
+[
+23,
+125,
+454
+],
+[
+30,
+131,
+456
+],
+[
+38,
+136,
+460
+],
+[
+46,
+137,
+475
+],
+[
+48,
+138,
+490
+],
+[
+54,
+142,
+494
+]
+],
+"why": "lower crossing capillary"
+},
+{
+"op": "trace",
+"pts": [
+[
+18,
+80,
+415
+],
+[
+20,
+91,
+421
+],
+[
+18,
+103,
+423
+],
+[
+23,
+115,
+422
+],
+[
+31,
+120,
+417
+],
+[
+38,
+123,
+411
+],
+[
+45,
+123,
+404
+],
+[
+55,
+120,
+396
+]
+],
+"why": "its branch"
+},
+{
+"op": "line",
+"pts": [
+[
+25,
+63,
+482
+],
+[
+24,
+70,
+512
+],
+[
+24,
+80,
+540
+],
+[
+24,
+87,
+558
+]
+],
+"why": "wide right branch on its axis"
+},
+{
+"op": "line",
+"pts": [
+[
+16,
+145,
+535
+],
+[
+17,
+153,
+546
+],
+[
+17,
+161,
+558
+]
+],
+"why": "surface branch to the right face"
+},
+{
+"op": "trace",
+"pts": [
+[
+24,
+95,
+503
+],
+[
+18,
+98,
+491
+],
+[
+17,
+107,
+483
+],
+[
+18,
+118,
+480
+],
+[
+17,
+134,
+481
+]
+],
+"why": "capillary from surface branch"
+},
+{
+"op": "trace",
+"pts": [
+[
+19,
+117,
+481
+],
+[
+20,
+125,
+471
+],
+[
+20,
+132,
+467
+],
+[
+22,
+145,
+467
+],
+[
+25,
+155,
+470
+],
+[
+29,
+163,
+475
+],
+[
+36,
+167,
+481
+],
+[
+40,
+166,
+493
+],
+[
+44,
+158,
+505
+],
+[
+49,
+153,
+509
+],
+[
+54,
+142,
+494
+]
+],
+"why": "its side branch"
+},
+{
+"op": "trace",
+"pts": [
+[
+36,
+14,
+538
+],
+[
+29,
+17,
+546
+],
+[
+28,
+22,
+552
+],
+[
+28,
+27,
+558
+]
+],
+"why": "thin branch leaving right"
+},
+{
+"op": "trace",
+"pts": [
+[
+28,
+50,
+460
+],
+[
+20,
+42,
+459
+],
+[
+19,
+30,
+457
+],
+[
+24,
+22,
+455
+],
+[
+32,
+22,
+457
+],
+[
+38,
+22,
+462
+],
+[
+43,
+27,
+465
+],
+[
+50,
+32,
+466
+],
+[
+58,
+40,
+464
+],
+[
+65,
+46,
+460
+],
+[
+68,
+53,
+453
+],
+[
+68,
+62,
+453
+],
+[
+65,
+70,
+453
+],
+[
+64,
+80,
+461
+],
+[
+64,
+90,
+467
+],
+[
+65,
+99,
+466
+]
+],
+"why": "side vessel, passes under the main vessel"
+},
+{
+"op": "trace",
+"pts": [
+[
+46,
+1,
+413
+],
+[
+49,
+8,
+412
+],
+[
+52,
+10,
+418
+],
+[
+56,
+17,
+427
+],
+[
+61,
+27,
+436
+],
+[
+65,
+38,
+441
+],
+[
+67,
+47,
+445
+],
+[
+68,
+53,
+452
+]
+],
+"why": "capillary from top edge joins it under the main vessel"
+},
+{
+"op": "trace",
+"pts": [
+[
+35,
+1,
+449
+],
+[
+35,
+10,
+450
+],
+[
+33,
+18,
+454
+],
+[
+32,
+22,
+457
+]
+],
+"why": "small branch to top edge"
+},
+{
+"op": "line",
+"pts": [
+[
+2,
+195,
+527
+],
+[
+3,
+180,
+534
+],
+[
+3,
+165,
+544
+],
+[
+3,
+150,
+554
+],
+[
+3,
+143,
+559
+]
+],
+"why": "surface vein leaving right"
+},
+{
+"op": "line",
+"pts": [
+[
+2,
+162,
+510
+],
+[
+3,
+152,
+528
+],
+[
+3,
+147,
+545
+],
+[
+3,
+148,
+555
+]
+],
+"why": "wide surface band joins it"
+},
+{
+"op": "trace",
+"pts": [
+[
+15,
+155,
+542
+],
+[
+14,
+170,
+532
+],
+[
+13,
+185,
+529
+],
+[
+12,
+200,
+526
+],
+[
+11,
+212,
+530
+],
+[
+11,
+225,
+541
+],
+[
+11,
+238,
+553
+],
+[
+12,
+245,
+559
+]
+],
+"why": "branch of the pial vessel, runs under the surface vein, leaves right"
+},
+{
+"op": "trace",
+"pts": [
+[
+33,
+248,
+530
+],
+[
+35,
+262,
+537
+],
+[
+36,
+268,
+543
+],
+[
+38,
+285,
+559
+]
+],
+"why": "missed capillary to right face"
+},
+{
+"op": "trace",
+"pts": [
+[
+29,
+303,
+551
+],
+[
+28,
+312,
+555
+],
+[
+28,
+321,
+556
+]
+],
+"why": "gap in vessel running along the right face"
+},
+{
+"op": "line",
+"pts": [
+[
+1,
+248,
+468
+],
+[
+1,
+270,
+457
+],
+[
+1,
+300,
+448
+],
+[
+1,
+325,
+430
+],
+[
+1,
+345,
+417
+],
+[
+1,
+370,
+407
+],
+[
+0,
+395,
+391
+],
+[
+0,
+420,
+385
+],
+[
+0,
+445,
+382
+],
+[
+0,
+458,
+376
+],
+[
+0,
+480,
+371
+],
+[
+0,
+500,
+365
+],
+[
+0,
+520,
+364
+],
+[
+0,
+558,
+365
+]
+],
+"why": "surface vein z 0-2, crosses over, leaves bottom edge"
+},
+{
+"op": "line",
+"pts": [
+[
+12,
+526,
+520
+],
+[
+14,
+522,
+532
+],
+[
+14,
+521,
+558
+]
+],
+"why": "wide vessel to right face"
+},
+{
+"op": "trace",
+"pts": [
+[
+9,
+409,
+558
+],
+[
+9,
+425,
+554
+],
+[
+8,
+440,
+545
+],
+[
+8,
+465,
+536
+],
+[
+9,
+482,
+531
+],
+[
+12,
+500,
+531
+],
+[
+14,
+512,
+531
+],
+[
+14,
+522,
+532
+]
+],
+"why": "vessel from right face to wide vessel"
+},
+{
+"op": "trace",
+"pts": [
+[
+30,
+415,
+552
+],
+[
+25,
+425,
+553
+],
+[
+22,
+440,
+544
+],
+[
+21,
+455,
+530
+],
+[
+21,
+468,
+515
+],
+[
+20,
+469,
+508
+]
+],
+"why": "second vessel"
+},
+{
+"op": "trace",
+"pts": [
+[
+45,
+464,
+497
+],
+[
+40,
+455,
+520
+],
+[
+40,
+447,
+533
+],
+[
+43,
+437,
+548
+],
+[
+43,
+436,
+558
+]
+],
+"why": "third vessel, leaves right"
+},
+{
+"op": "trace",
+"pts": [
+[
+37,
+537,
+392
+],
+[
+35,
+541,
+394
+],
+[
+33,
+546,
+400
+],
+[
+30,
+552,
+409
+],
+[
+30,
+559,
+418
+]
+],
+"why": "capillary to bottom edge"
+},
+{
+"op": "trace",
+"pts": [
+[
+10,
+372,
+468
+],
+[
+9,
+350,
+456
+],
+[
+8,
+340,
+443
+],
+[
+8,
+350,
+431
+],
+[
+9,
+365,
+432
+],
+[
+9,
+384,
+435
+],
+[
+6,
+410,
+436
+],
+[
+5,
+440,
+434
+],
+[
+4,
+465,
+434
+],
+[
+6,
+482,
+430
+]
+],
+"why": "missed thin loop between two pial vessels"
+}
+]

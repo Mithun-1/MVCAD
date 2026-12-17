@@ -1,0 +1,54 @@
+--- a/PostProcess.cu
++++ b/PostProcess.cu
+@@ -851,6 +851,7 @@
+ struct WallSegment {
+   double ax, ay, az, bx, by, bz;
+   double lo[3], hi[3];
++  double limit2 = 0.0;
+   int branch;
+ };
+ 
+@@ -952,7 +953,7 @@
+       if (!inside_branch_planes(planes[(size_t)segment.branch], x, y, z))
+         continue;
+       const double d2 = segment_distance2(segment, x, y, z);
+-      if (d2 < best) {
++      if (d2 < best && d2 <= segment.limit2) {
+         best = d2;
+         best_branch = segment.branch;
+       }
+@@ -1011,6 +1012,7 @@
+   const std::vector<std::vector<int> > trimmed = post_trimmed_branch_elems(data);
+   std::vector<WallSegment> segments;
+   std::vector<BranchPlanes> planes((size_t)data.branch_count);
++  double max_limit2 = 0.0;
+   for (int b = 0; b < data.branch_count; ++b) {
+     const std::vector<int> &elems = trimmed[(size_t)b];
+     if (elems.empty())
+@@ -1032,6 +1034,9 @@
+       y.push_back((double)data.node_y[(size_t)n1]);
+       z.push_back((double)data.node_z[(size_t)n1]);
+     }
++    // Wall farther than 1.5 radii from the branch belongs to a trimmed junction: no branch.
++    const double limit = 0.75 * (double)post_branch_diameter(data, elems);
++    max_limit2 = std::max(max_limit2, limit * limit);
+     BranchPlanes &p = planes[(size_t)b];
+     p.sx = x.front(); p.sy = y.front(); p.sz = z.front();
+     p.ex = x.back(); p.ey = y.back(); p.ez = z.back();
+@@ -1043,6 +1048,7 @@
+       WallSegment s;
+       s.ax = x[i - 1]; s.ay = y[i - 1]; s.az = z[i - 1];
+       s.bx = x[i]; s.by = y[i]; s.bz = z[i]; s.branch = b;
++      s.limit2 = limit * limit;
+       const double a[3] = {s.ax, s.ay, s.az};
+       const double q[3] = {s.bx, s.by, s.bz};
+       for (int d = 0; d < 3; ++d) {
+@@ -1062,7 +1068,7 @@
+   data.wall_branch.assign(nvert, 0);
+   data.wall_centerline_distance.assign(nvert, (Real)0);
+   for (size_t i = 0; i < nvert; ++i) {
+-    double best = std::numeric_limits<double>::infinity();
++    double best = max_limit2 * (1.0 + 1.0e-12);
+     int branch = -1;
+     nearest_segment(segments, nodes, planes, 0, (double)gn.h_mesh_x[i],
+                     (double)gn.h_mesh_y[i], (double)gn.h_mesh_z[i], best,

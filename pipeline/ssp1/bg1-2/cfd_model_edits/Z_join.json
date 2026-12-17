@@ -1,0 +1,237 @@
+[
+{
+"op": "line",
+"pts": [
+[
+15,
+0,
+6
+],
+[
+17,
+50,
+4
+],
+[
+22,
+92,
+8
+],
+[
+34,
+108,
+12
+],
+[
+60,
+114,
+14
+],
+[
+100,
+124,
+12
+],
+[
+150,
+137,
+10
+],
+[
+200,
+141,
+4
+],
+[
+235,
+144,
+0
+]
+],
+"why": "missed 25 um vessel: along left face, then penetrates, leaves x=0"
+},
+{
+"op": "trace",
+"pts": [
+[
+168,
+143,
+12
+],
+[
+185,
+180,
+14
+],
+[
+206,
+220,
+22
+],
+[
+238,
+255,
+33
+],
+[
+246,
+300,
+53
+],
+[
+254,
+345,
+86
+]
+],
+"why": "missed 12 um branch joining the left 25 um vessel to the network"
+},
+{
+"op": "line",
+"pts": [
+[
+49,
+371,
+71
+],
+[
+56,
+372,
+65
+],
+[
+64,
+373,
+59
+],
+[
+72,
+377,
+54
+],
+[
+80,
+380,
+53
+],
+[
+95,
+383,
+52
+],
+[
+108,
+388,
+52
+],
+[
+118,
+398,
+56
+],
+[
+123,
+411,
+58
+]
+],
+"why": "penetrating vessel continues to the existing deep one"
+},
+{
+"op": "trace",
+"pts": [
+[
+36,
+73,
+255
+],
+[
+45,
+72,
+256
+],
+[
+57,
+70,
+261
+],
+[
+63,
+69,
+264
+],
+[
+70,
+72,
+273
+],
+[
+77,
+77,
+296
+]
+],
+"why": "closes a capillary gap"
+},
+{
+"op": "uncross",
+"at": [
+2,
+250,
+290
+],
+"keep": [
+[
+1,
+240,
+284
+],
+[
+0,
+268,
+291
+]
+],
+"shift": [
+-1.5,
+0,
+0
+],
+"why": "surface capillary crosses over the deeper vessel"
+},
+{
+"op": "uncross",
+"at": [
+2,
+284,
+291
+],
+"keep": [
+[
+0,
+268,
+291
+],
+[
+0,
+295,
+289
+]
+],
+"shift": [
+-1.5,
+0,
+0
+],
+"why": "surface capillary crosses over the deeper vessel"
+},
+{
+"op": "delete",
+"at": [
+6,
+250,
+292
+],
+"why": "stub left by the uncrossing"
+}
+]
