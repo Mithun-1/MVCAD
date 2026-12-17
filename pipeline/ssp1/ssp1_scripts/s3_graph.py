@@ -157,7 +157,10 @@ if __name__=='__main__':
     import sys,glob; a=sys.argv; files=a[a.index('--edits')+1].split(',') if '--edits' in a else sorted(glob.glob(O+r'\..\edits\*.json')); dst=a[a.index('--out')+1] if '--out' in a else O+r'\net.pkl'
     nodes,edges=pickle.load(open(a[a.index('--in')+1] if '--in' in a else O+r'\skel_raw.pkl','rb')); edt=np.load(O+r'\edt.npy',mmap_mode='r')
     G=Net(nodes,edges); G=simplify(G,edt)
-    import glob,edits; G=edits.apply(G,files,edt); G=simplify(G,edt); G,ex,cuts=prune(G,edt)
+    import glob,edits; G=edits.apply(G,files,edt); G=simplify(G,edt)
+    if '--nobridge' not in a:  # join interior dead ends where the image supports it
+        import bridge; G=bridge.bridge(G,edt); G=simplify(G,edt)
+    G,ex,cuts=prune(G,edt)
     H=nx.Graph((a,b) for a,b,_ in G.E.values())
     print('nodes',len(G.N),'edges',len(G.E),'mm',round(sum(plen(P) for *_,P in G.E.values())/1000,1),'deg',Counter(G.deg(n) for n in G.N)); print('exits',Counter(ex.values()),'components',[len(c) for c in nx.connected_components(H)])
     print('short <6um',sum(plen(P)<6 for *_,P in G.E.values()))

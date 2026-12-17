@@ -36,8 +36,19 @@ Not settled yet.
 `chunks.py` has the slab helpers (labels across slabs with union-find). `view.py` = BG1-2 review viewer on this volume.
 `look_vol.py`, `look_mask.py`, `try_hm.py` make check pictures in `pictures/`.
 
+8. `bridge.py` (called from `s3_graph.py`, skip with `--nobridge`): each interior dead end is joined along the cheapest
+   bright path through `norm.npy` to a vessel within 20 um ahead of it, only if the 10th percentile of the signal along
+   the path is >= 0.2 (mask level 0.3, background 0.06-0.1) and the path is at most 1.6x the straight distance. Then
+   `prune` removes every end still inside the box, repeatedly. Mithun's rule (17 Dec): no vessel ends inside the geometry.
+   `python s3_graph.py --edits ../edits/empty.json --out ../work/net1.pkl`: 2,657 interior ends, 1,065 joined
+   (path median 14 um, max 31), 51 mm of dead branches removed in 1,182 pieces.
+   Result `work/net1.pkl`: 11,814 nodes, 16,311 segments, 1,006 mm, 1,634 openings, 67 separate pieces
+   (one of 11,633 nodes, the rest small pieces of 2-8 openings near the faces), 16 self-loops, 311 segments under 6 um.
+9. `check_ends.py NET.pkl`: fails if any vessel ends inside the box. net1: 0 interior ends.
+`bridge_gallery.py OUT.png SEED` draws 12 random joins on the image (`pictures/bridges_sample.png`).
+`overview.py NET.pkl OUT.png 0|2` draws the whole box, image beside graph.
+
 ## Next
-- `bridge.py` (written, not yet run): join dead ends across short gaps only where the image has signal all along the gap.
 - Recentre paths on the image and drop unsupported ones (BG1-2 s1/s2), missed-vessel search, review by eye with edits
   in `edits/*.json`, openings, diameters (measure.py/diam.py with directions from vessel type and topology), centerlines,
   model file, MVCAD build, checks.
