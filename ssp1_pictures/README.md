@@ -23,3 +23,6 @@ Image (left) and vessel graph (right), same view, unless noted. Array axes: s = 
   network touched, before (left 3) and after (right 3): vessels running through are kept, vessels that only met inside
   the blob are cut and pruned back. c2 six of the 102 '+' junctions split (43 branch pairs on opposite sides of a
   mother vessel, 59 four-way nodes); magenta is the vessel that now passes over or under the mother.
+- 18 Dec 2026, doubled paths: c3 five of the 13 places where a thinner path ran inside a wider vessel's lumen (a second
+  track through one vessel), before (left 3) and after (right 3): the thinner path is removed and anything it carried
+  is reattached to the wider vessel. One of these made the mesh fail ("not a clean sheet") at s252 r372 c541.
