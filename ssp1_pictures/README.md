@@ -19,3 +19,7 @@ Image (left) and vessel graph (right), same view, unless noted. Array axes: s = 
   others: vessels that open into a pial vein, kept as possible shunts; the E-B link was split by hand from the top
   view). b7 the B/D/E area after the fix (red artery, blue vein, orange unlabelled > 6 um): D and E are joined to each
   other above vein B and no longer touch it.
+- 18 Dec 2026, bright blobs and '+' junctions: c1 six of the 37 bright compact blobs (gel clumps / debris) that the
+  network touched, before (left 3) and after (right 3): vessels running through are kept, vessels that only met inside
+  the blob are cut and pruned back. c2 six of the 102 '+' junctions split (43 branch pairs on opposite sides of a
+  mother vessel, 59 four-way nodes); magenta is the vessel that now passes over or under the mother.
