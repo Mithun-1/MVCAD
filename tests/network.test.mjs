@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { newDocument, validateDocument } from '../src/model.ts';
 import { exportProjectFile, importProjectFile } from '../src/projectFile.ts';
 import { networkInput } from '../src/networkInput.ts';
-import { buildNetwork } from '../scripts/network.mjs';
+import { buildNetwork, thinnestSpan } from '../scripts/network.mjs';
 
 // A trunk along x that steps from 12 to 10 where a 7 wide branch leaves towards +z, in a 60 x 40 x 60 box.
 function bifurcation({ rounding = 6, spacing = 3, spare = 0 } = {}) {
@@ -120,6 +120,18 @@ test('shared points become joints and named ends keep their opening number', () 
   const open = bifurcation();
   delete open.boundingBox;
   assert.throws(() => networkInput(open), /bounding box/);
+});
+
+test('the thinnest span is found in networks with more spans than the call stack allows', () => {
+  // About 160,000 spans, like the 1 mm³ SSp1 cortex block; Math.min(...spans) overflows the stack.
+  const curves = Array.from({ length: 160 }, (_, c) => ({
+    nodes: Array.from({ length: 1001 }, (_, k) => ({
+      diameter: k ? 3.6 + ((c * 1000 + k) % 50) / 10 : undefined,
+    })),
+  }));
+  curves[97].nodes[400].diameter = 3.2;
+  assert.equal(thinnestSpan({ curves }), 3.2);
+  assert.equal(thinnestSpan({ curves: [{ nodes: [{}, {}] }] }), Infinity);
 });
 
 const zig =

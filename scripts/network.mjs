@@ -49,6 +49,15 @@ export async function openProject(path) {
 export async function saveProject(doc, path) {
   await writeFile(path, Buffer.from(await (await exportProjectFile(doc)).arrayBuffer()));
 }
+// The smallest span diameter. A loop, not Math.min(...spans): a 1 mm³ capillary
+// network has more spans than the call stack allows as arguments.
+export function thinnestSpan(doc) {
+  let thinnest = Infinity;
+  for (const c of doc.curves)
+    for (let i = 1; i < c.nodes.length; i++) thinnest = Math.min(thinnest, c.nodes[i].diameter ?? Infinity);
+  return thinnest;
+}
+
 export async function buildNetwork(doc, out, { size = 0.4, inp, dat, surf, spots, threads, quiet } = {}) {
   if (!(size > 0)) throw new Error('The triangle size must be positive.');
   const input = networkInput(doc),
@@ -67,9 +76,7 @@ export async function buildNetwork(doc, out, { size = 0.4, inp, dat, surf, spots
       `${out}_openings.csv`,
     ];
     // Splitting a coarser mesh is much faster, but it has to resolve the smallest vessel first.
-    const thinnest = Math.min(
-      ...doc.curves.flatMap((c) => c.nodes.slice(1).map((n) => n.diameter ?? Infinity)),
-    );
+    const thinnest = thinnestSpan(doc);
     if (size * 2 < thinnest / 3) args.push('--refine');
     if (inp) args.push('--inp', `${out}.inp`);
     if (dat) args.push('--dat', `${out}.dat`);
