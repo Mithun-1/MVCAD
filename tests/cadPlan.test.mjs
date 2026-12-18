@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { Worker } from 'node:worker_threads';
 import init from 'replicad-opencascadejs';
 import * as cad from 'replicad';
-import { assembleCadBody, buildCadBody, buildCadBodyAsync } from '../src/cadBody.ts';
+import { CadAssembler, assembleCadBody, buildCadBody, buildCadBodyAsync } from '../src/cadBody.ts';
 import { planCadBody, radiusAt } from '../src/cadPlan.ts';
 import { CadPool } from '../src/cadPool.ts';
 import { previewBody } from '../src/cadPreview.ts';
@@ -164,6 +164,119 @@ test('Remove leaves an open shell of a multi-task junction body with every wall 
   assert.ok(Math.abs(cad.measureArea(solid) - cad.measureArea(shape) - caps) < 1e-3);
   shape.delete();
   solid.delete();
+});
+
+test('adding a vessel elsewhere keeps the key of every other task', () => {
+  const doc = tee();
+  const keys = planCadBody(doc, evaluate(doc)).tasks.map((task) => task.key);
+  // A thinner vessel listed first renumbers every strand of the network and
+  // becomes its narrowest vessel. Neither touches the tee's own tasks.
+  const grown = tee();
+  grown.pointSets[0].points.push(
+    { id: '4', name: 'P4', x: 1000, y: 0, z: 0 },
+    { id: '5', name: 'P5', x: 1000, y: 100, z: 0 },
+  );
+  grown.curves.unshift({
+    id: 'far',
+    name: 'Far vessel',
+    visible: true,
+    nodes: [
+      { id: 'n0', point: { setId: 'points', pointId: '4' }, connection: 'line' },
+      { id: 'n1', point: { setId: 'points', pointId: '5' }, connection: 'line', diameter: 2 },
+    ],
+  });
+  const plan = planCadBody(grown, evaluate(grown));
+  const kept = new Set(plan.tasks.map((task) => task.key));
+  assert.ok(plan.tasks.length > keys.length);
+  assert.ok(
+    keys.every((key) => kept.has(key)),
+    'the tee is built from the tasks it had',
+  );
+});
+
+test('an edit sews again only the regions that hold a changed task', async () => {
+  const doc = tee(),
+    curves = evaluate(doc);
+  const kept = new Map();
+  const run = async (tasks, done) =>
+    tasks.map((task, index) => {
+      if (!kept.has(task.key)) kept.set(task.key, runCadTask(oc, task));
+      done(index + 1);
+      return kept.get(task.key);
+    });
+  const assembler = new CadAssembler(oc, { perRegion: 1 });
+  try {
+    const first = await buildCadBodyAsync(
+      oc,
+      doc,
+      curves,
+      false,
+      run,
+      () => {},
+      () => {},
+      assembler,
+    );
+    const { regions, sewn } = assembler.stats;
+    assert.ok(regions > 1, `${regions} regions`);
+    assert.equal(sewn, regions);
+    const whole = buildCadBody(oc, doc, curves, false);
+    assert.equal(first.bodies, 1);
+    assert.equal(solidVolume(first).solids, 1);
+    assert.ok(Math.abs(solidVolume(first).volume - solidVolume(whole).volume) < 1e-6);
+    assert.equal(first.cadFaces.length, whole.cadFaces.length);
+    assert.ok(Math.abs(meshVolume(first) - solidVolume(first).volume) < 0.01 * solidVolume(first).volume);
+    // Narrow the side branch: its junction and its own run change.
+    const edited = tee();
+    edited.curves[1].nodes[1].diameter = 5;
+    const second = await buildCadBodyAsync(
+      oc,
+      edited,
+      evaluate(edited),
+      false,
+      run,
+      () => {},
+      () => {},
+      assembler,
+    );
+    assert.ok(
+      assembler.stats.sewn > 0 && assembler.stats.sewn < assembler.stats.regions,
+      'some regions kept',
+    );
+    const fresh = buildCadBody(oc, edited, evaluate(edited), false);
+    assert.equal(solidVolume(second).solids, 1);
+    assert.ok(Math.abs(solidVolume(second).volume - solidVolume(fresh).volume) < 1e-6);
+    assert.equal(assembler.stats.made, 1);
+    // Undo finds every region it had, and the body they made.
+    const undone = await buildCadBodyAsync(
+      oc,
+      doc,
+      curves,
+      false,
+      run,
+      () => {},
+      () => {},
+      assembler,
+    );
+    assert.equal(assembler.stats.sewn, 0);
+    assert.equal(assembler.stats.made, 0);
+    assert.deepEqual(undone.cadBreps, first.cadBreps);
+    assert.deepEqual(undone.cadFaces, first.cadFaces);
+    // Without end caps the regions are sewn again, as open shells.
+    const open = await buildCadBodyAsync(
+      oc,
+      doc,
+      curves,
+      true,
+      run,
+      () => {},
+      () => {},
+      assembler,
+    );
+    assert.equal(open.surfaceShell, true);
+    assert.equal(assembler.stats.sewn, assembler.stats.regions);
+  } finally {
+    assembler.clear();
+  }
 });
 
 test('worker pool builds the same body, keeps finished tasks and drops superseded ones', async () => {

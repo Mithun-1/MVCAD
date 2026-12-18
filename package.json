@@ -16,6 +16,7 @@
     "network": "node scripts/network.mjs",
     "bench:sweep": "node scripts/bench-sweep.mjs",
     "bench:cad": "node scripts/bench-cad.mjs",
+    "bench:edit": "node scripts/bench-edit.mjs",
     "desktop": "npm run build && electron .",
     "desktop:pack": "npm run build && electron-builder --dir --publish never",
     "desktop:win": "npm run build && electron-builder --win --x64 --publish never",
