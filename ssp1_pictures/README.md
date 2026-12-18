@@ -31,3 +31,6 @@ Image (left) and vessel graph (right), same view, unless noted. Array axes: s = 
 - 18 Dec 2026, final mesh: d1 the SSp1 model seen along z (arterial red, venous blue, width ~ diameter) and two 60 um
   close-ups of SSp1_Mesh (--size 0.39, 141.5M triangles): a big-vein junction cluster and the capillary crotch that
   gave slivers at --size 0.38.
+- 18 Dec 2026, blur artifacts removed: d1 redrawn. 17 wide short "vessels" along the blurred axis inside a crossing
+  vessel (dark beyond it in the image) are gone; at the big-vein cluster (middle) the vein is one path and the
+  capillaries it carried meet it at their own 3-way junctions. SSp1_Mesh rebuilt at 0.39: 141.3M triangles, 0 under 20 deg.
