@@ -26,3 +26,8 @@ Image (left) and vessel graph (right), same view, unless noted. Array axes: s = 
 - 18 Dec 2026, doubled paths: c3 five of the 13 places where a thinner path ran inside a wider vessel's lumen (a second
   track through one vessel), before (left 3) and after (right 3): the thinner path is removed and anything it carried
   is reattached to the wider vessel. One of these made the mesh fail ("not a clean sheet") at s252 r372 c541.
+- 18 Dec 2026, small loops: c4 three loops with a hole under 3.5 um and no gap in the image (a link dropped) and two
+  with a gap (kept, bowed open to >= 2.25 um), before (left 3) and after (right 3). 105 dropped, 50 kept in all.
+- 18 Dec 2026, final mesh: d1 the SSp1 model seen along z (arterial red, venous blue, width ~ diameter) and two 60 um
+  close-ups of SSp1_Mesh (--size 0.39, 141.5M triangles): a big-vein junction cluster and the capillary crotch that
+  gave slivers at --size 0.38.
