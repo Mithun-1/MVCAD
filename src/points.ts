@@ -1,4 +1,7 @@
-export const MAX_POINTS = 100_000;
+// Document-wide point budget. The Wasm validator works in chunks of
+// ENGINE_POINT_CHUNK, so this can exceed its buffer.
+export const MAX_POINTS = 1_000_000;
+export const ENGINE_POINT_CHUNK = 100_000;
 export const COORDINATE_LIMIT = 1_000_000;
 export type DatumPoint = { id: string; name: string; x: number; y: number; z: number };
 export type PointSet = {

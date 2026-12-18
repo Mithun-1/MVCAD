@@ -51,3 +51,38 @@ test('project files accept legacy JSON and reject incomplete or invalid binary d
   const bad = project(new Float32Array([NaN, 0, 0, 1, 0, 0, 0, 1, 0]));
   await assert.rejects(importProjectFile(await exportProjectFile(bad)), /Invalid reference/);
 });
+
+test('a 1 mm³ capillary network (thousands of vessels, 150k points) saves and opens', async () => {
+  // Sized like the SSp1 cortex block: 5,655 vessels and about 150,000 centerline points.
+  const vessels = 6000,
+    perVessel = 26;
+  const points = [];
+  for (let i = 0; i < vessels * perVessel; i++)
+    points.push({
+      id: `p${i}`,
+      name: `P${i}`,
+      x: (i % 1000) + 0.5,
+      y: Math.floor(i / 1000) * 0.25,
+      z: i % 7,
+    });
+  const curves = Array.from({ length: vessels }, (_, c) => ({
+    id: `c${c}`,
+    name: `Vessel ${c}`,
+    visible: true,
+    nodes: Array.from({ length: perVessel }, (_, k) => ({
+      id: `c${c}n${k}`,
+      point: { setId: 'net', pointId: `p${c * perVessel + k}` },
+      connection: 'spline',
+      ...(k ? { diameter: 3.6 } : {}),
+    })),
+  }));
+  const doc = {
+    ...newDocument(),
+    pointSets: [{ id: 'net', name: 'Network', visible: true, points, sourceFiles: [] }],
+    curves,
+  };
+  const restored = await importProjectFile(await exportProjectFile(doc));
+  assert.equal(restored.curves.length, vessels);
+  assert.equal(restored.pointSets[0].points.length, vessels * perVessel);
+  assert.equal(restored.curves.at(-1).nodes.at(-1).diameter, 3.6);
+});
