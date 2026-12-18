@@ -15,3 +15,7 @@ Image (left) and vessel graph (right), same view, unless noted. Array axes: s = 
   blurred z axis. b3 arteriole (red) / venule (blue) labels: pial vessels in the top view, penetrating trunks in the
   side view. b4 small-loop audit: 4 loops found to be one lumen (doubled path removed) and 2 kept as two vessels.
   b5 fitted diameters, one per segment, top view of the pial layer and side view of the whole box.
+- 18 Dec 2026, artery-vein audit: b6 every artery-vein case (row 1 pial artery D on vein B: wall seen, split; the
+  others: vessels that open into a pial vein, kept as possible shunts; the E-B link was split by hand from the top
+  view). b7 the B/D/E area after the fix (red artery, blue vein, orange unlabelled > 6 um): D and E are joined to each
+  other above vein B and no longer touch it.
