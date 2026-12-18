@@ -31,7 +31,7 @@ test('point display skipping survives file validation without removing source or
   const restored = validateDocument(JSON.parse(JSON.stringify(doc)));
   assert.deepEqual(restored.pointSets, doc.pointSets);
   assert.deepEqual(restored.curves, doc.curves);
-  for (const invalid of [-1, 1.5, '2', null, Infinity, 100001]) {
+  for (const invalid of [-1, 1.5, '2', null, Infinity, 1000001]) {
     doc.pointSets[0].skipPoints = invalid;
     assert.throws(() => validateDocument(doc), /Invalid point set/);
   }

@@ -9,7 +9,7 @@ import { runCadTask } from './cadTask';
 import { measureCadDistance } from './cadMeasure';
 import type { MeasureSelection } from './measure';
 import { BASE_PLANES, type EvaluatedPlane, type FilletFeature, type ReferencePlane } from './model';
-import { MAX_POINTS, type PointSet, type EvaluatedPointSet } from './points';
+import { ENGINE_POINT_CHUNK, MAX_POINTS, type PointSet, type EvaluatedPointSet } from './points';
 import { suppressedFeatures, type CurveFeature, type EvaluatedCurve } from './curves';
 
 type Kernel = {
@@ -140,15 +140,20 @@ self.onmessage = async (
     for (const set of effectiveSets) {
       if (suppressed.has(set.id)) continue;
       if (set.points.length > MAX_POINTS) throw new Error('Too many points.');
-      const packed = new Float64Array(api.memory.buffer, api.point_buffer(), set.points.length * 3);
-      set.points.forEach((p, i) => {
-        packed[i * 3] = p.x;
-        packed[i * 3 + 1] = p.y;
-        packed[i * 3 + 2] = p.z;
-      });
-      if (api.validate_points(set.points.length) !== 0)
-        throw new Error(`Invalid coordinates in ${set.name}.`);
-      points.push({ id: set.id, positions: packed.slice() });
+      const positions = new Float64Array(set.points.length * 3);
+      for (let start = 0; start < set.points.length; start += ENGINE_POINT_CHUNK) {
+        const count = Math.min(ENGINE_POINT_CHUNK, set.points.length - start);
+        const packed = new Float64Array(api.memory.buffer, api.point_buffer(), count * 3);
+        for (let i = 0; i < count; i++) {
+          const p = set.points[start + i];
+          packed[i * 3] = p.x;
+          packed[i * 3 + 1] = p.y;
+          packed[i * 3 + 2] = p.z;
+        }
+        if (api.validate_points(count) !== 0) throw new Error(`Invalid coordinates in ${set.name}.`);
+        positions.set(packed, start * 3);
+      }
+      points.push({ id: set.id, positions });
     }
     const pointLookup = new Map(
       effectiveSets.map((set) => [set.id, new Map(set.points.map((p) => [p.id, p]))]),
