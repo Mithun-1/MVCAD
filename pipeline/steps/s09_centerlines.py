@@ -1,0 +1,688 @@
+"""Step 7 (guide step 6, "final centerlines"): through-vessels, constant diameter per segment, smoothing in the model frame.
+
+    python -m pipeline.steps.s09_centerlines CASE [--iter 140] [--anchor 100]
+
+geom:   which vessels run straight through each junction (best aligned, widest), one curve each; one radius per
+        segment (junction points take the wider); faired (bend limit), relaxed (walls 1.3 um apart, points held within
+        4 + 0.3 r of the image axis, more near faces) and respaced in rounds; last close pairs pushed apart.
+export: to the model frame; links listed in edits/drop_links.json are cut out (loops too small for the image).
+smooth: all vessels together, one sparse least-squares problem solved again and again: stay on the image axis
+        (across the vessel only), little bending and much stiffer where the bend radius < 2 x vessel radius (1.55 near
+        faces for wide vessels), walls 1.3 um apart, walls inside the box, open ends meeting their face squarely.
+        Each point is matched to its own place along the vessel (no hairpin swaps) and junctions stay near the image.
+Writes work/model.npz (P, off, runs, D, J, open, ...; model frame) and stage 09_centerlines.
+Ported from v2/geom.py, v2/export.py and v2/smooth.py.
+"""
+from __future__ import annotations
+
+import json
+import time
+from collections import Counter
+
+import numpy as np
+import scipy.ndimage as ndi
+import scipy.sparse as sp
+from scipy.ndimage import gaussian_filter1d, maximum_filter1d
+from scipy.sparse.linalg import splu
+from scipy.spatial import cKDTree
+
+from .. import geometry_core as gc
+from ..common import Case, Log, arc, load, mc, njit, save, step_main
+from ..geometry_core import Geo
+from ..segnet import SegNet
+from ..stageio import model_polylines
+
+ID, TITLE = '09_centerlines', 'Final centerlines (smoothed, model frame)'
+GAP = 1.3
+
+
+def add_args(ap):
+    ap.add_argument('--iter', type=int, default=140, help='smoothing rounds (guide: 140)')
+    ap.add_argument('--anchor', type=float, default=100., help='hold of open ends on their place on the face (guide: 100)')
+
+
+# ----------------------------------------------------------------------------------------------- geom
+def through_vessels(g0, sn, D, log):
+    S, at = sn.S, sn.at
+    deg = Counter()
+    for c in g0.C:
+        for a, b in zip(c[:-1], c[1:]):
+            deg[a] += 1
+            deg[b] += 1
+    key = {i for i in deg if deg[i] != 2}
+    I = []
+    for c in g0.C:
+        cut = [0] + [q for q in range(1, len(c) - 1) if c[q] in key] + [len(c) - 1]
+        I += [np.array(c[a:b + 1]) for a, b in zip(cut[:-1], cut[1:])]
+    assert len(I) == len(S) and all(np.allclose(g0.X[i[0]], s['P'][0]) for i, s in zip(I, S)), 'segment graph and geometry differ: rerun 04_geometry'
+    X, X0 = g0.X.copy(), g0.X0.copy()
+    Lq = np.array([s['L'] for s in S])
+
+    def tan(q, v):
+        P = X[I[q]] if S[q]['a'] == v else X[I[q]][::-1]
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        r = max(6, 1.2 * D[q])
+        t = np.array([np.interp(min(r, s[-1]), s, P[:, k]) for k in range(3)]) - P[0]
+        return t / max(np.linalg.norm(t), 1e-9)
+    nxt = {}
+    kk = []
+    for v, E in at.items():
+        if len(E) < 3:
+            continue
+        t = [tan(q, v) for q in E]
+        best = min((np.degrees(np.arccos(np.clip(-t[i] @ t[j], -1, 1))) + 150 * (2 - (D[E[i]] + D[E[j]]) / max(D[E])), i, j)
+                   for i in range(len(E)) for j in range(i) if E[i] != E[j])
+        i, j = best[1:]
+        a, b = E[i], E[j]
+        nxt[a, v] = b
+        nxt[b, v] = a
+        kk.append(np.degrees(np.arccos(np.clip(-t[i] @ t[j], -1, 1))))
+    used = set()
+    CH = []
+    other = lambda q, v: S[q]['b'] if S[q]['a'] == v else S[q]['a']
+    for q in np.argsort(-D * np.sqrt(Lq)):
+        q = int(q)
+        if q in used:
+            continue
+        used.add(q)
+        ends = [S[q]['a'], S[q]['b']]
+        ch = [(q, 0)]
+        seen = set(ends)
+        for side in (1, 0):
+            v = ends[side]
+            e = q
+            while (e, v) in nxt:
+                f = nxt[e, v]
+                w = other(f, v)
+                if f in used or w in seen:
+                    break
+                used.add(f)
+                seen.add(w)
+                if side:
+                    ch.append((f, 0 if S[f]['a'] == v else 1))
+                else:
+                    ch.insert(0, (f, 0 if S[f]['b'] == v else 1))
+                e, v = f, w
+        CH.append(ch)
+    log('curves', len(CH), 'first geometry had', len(g0.C), '| kink at through-vessels pct 50/90/99',
+        np.percentile(kk, [50, 90, 99]).round().tolist() if kk else '-')
+    g = Geo()
+    g.X = X.copy()
+    g.X0 = X0.copy()
+    g.R = np.zeros(len(X))
+    g.own = np.full(len(X), -1)
+    g.C = []
+    g.ename = []
+    g.exits = []
+    for q, i in enumerate(I):
+        g.R[i[1:-1]] = D[q] / 2
+        g.own[i[1:-1]] = q
+    for q, i in enumerate(I):
+        for e in (i[0], i[-1]):
+            g.R[e] = max(g.R[e], D[q] / 2)
+    g.own[g0.own == -2] = -2
+    ex = {int(x['idx'][0]): x for x in g0.exits}
+    nodes = {}
+    for ci, ch in enumerate(CH):
+        idx = []
+        sec = []
+        for q, rev in ch:
+            i = I[q][::-1] if rev else I[q]
+            s0 = max(len(idx) - 1, 0)
+            idx += list(i if not idx else i[1:])
+            sec.append((q, s0, len(idx) - 1))
+            nodes[int(i[0])] = S[q]['b' if rev else 'a']
+            nodes[int(i[-1])] = S[q]['a' if rev else 'b']
+        g.C.append(np.array(idx))
+        g.ename.append(sec)
+        for end in (0, -1):
+            x = ex.get(int(idx[end]))
+            if x is not None:
+                ax = x['axis']
+                g.exits.append(dict(curve=ci, end=end, face=x['face'], axis=ax, sign=x['sign'],
+                                    plane=float(gc.HI[ax] if x['sign'] > 0 else gc.LO[ax]), node=nodes[int(idx[end])]))
+    g.nodeof = nodes
+    g.R0 = g.R.copy()
+    assert len(g.exits) == len(sn.open), 'exits %d, openings %d' % (len(g.exits), len(sn.open))
+    return g
+
+
+def geom(g0, sn, D, log):
+    gc.GAP = GAP
+    g = through_vessels(g0, sn, D, log)
+    gc.straight(g)
+    gc.respace(g)
+
+    def setR():
+        """constant radius per segment; junction points take the wider one"""
+        g.R[:] = 0
+        for c, sec in zip(g.C, g.ename):
+            for q, a, b in sec:
+                g.R[c[a + 1:b]] = D[q] / 2
+                g.R[c[a]] = max(g.R[c[a]], D[q] / 2)
+                g.R[c[b]] = max(g.R[c[b]], D[q] / 2)
+
+    def stat(t):
+        m = np.linalg.norm(g.X - g.X0, axis=1)[g.own != -2]
+        I_, J = g.pairs(1.)
+        log(t, '| moved from image axis median %.2f p95 %.2f p99 %.2f max %.2f' % tuple(np.percentile(m, [50, 95, 99, 100])), '| pairs under 1 um', len(I_))
+
+    def limits():
+        """how far each point may sit from the image axis: a few um, more where a vessel is turned square to a face"""
+        L = 4 + .3 * g.R
+        for x in g.exits:
+            c = g.C[x['curve']]
+            c = c if x['end'] == 0 else c[::-1]
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g.X[c], axis=0), axis=1))]
+            L[c] = np.maximum(L[c], 8 * np.clip(2 - s / (12 + 4 * g.R[c[0]]), 0, 1))
+        return L
+
+    def relax(n):
+        for k in range(0, n, 15):
+            gc.relax(g, 15, log=lambda *a: None)
+            dv = g.X - g.X0
+            m = np.linalg.norm(dv, axis=1)
+            L = limits()
+            f = np.where(g.own == -2, 1, np.minimum(1, L / np.maximum(m, 1e-9)))
+            for c in g.C:
+                f[c] = ndi.gaussian_filter1d(f[c], 2., mode='nearest') if len(c) > 6 else f[c]
+            g.X = g.X0 + dv * f[:, None]
+            gc.straight(g)
+
+    def soft(g, ci, c):
+        f = np.ones(len(c))
+        for x in g.exits:
+            if x['curve'] == ci:
+                e = c if x['end'] == 0 else c[::-1]
+                s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g.X[e], axis=0), axis=1))]
+                r = g.R[e[0]]
+                h = .06 + .94 * np.clip((s - 5 * r) / (3 * r), 0, 1)
+                f = np.minimum(f, h if x['end'] == 0 else h[::-1])
+        return f
+    SOFT = [5.]
+    fair2 = lambda kmax, passes=2: gc.fair(g, kmax, passes=passes, soft=SOFT[0], sz=soft, lim=lambda g: limits())
+    for x in g.exits:          # the first geometry already found good turns at the faces: aim for those there, for the image axis elsewhere
+        c = g.C[x['curve']]
+        c = c if x['end'] == 0 else c[::-1]
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g.X[c], axis=0), axis=1))]
+        r = g.R[c[0]]
+        h = np.clip((9 * r - s) / (3 * r), 0, 1)[:, None]
+        g.X0[c] = h * g.X[c] + (1 - h) * g.X0[c]
+    stat('start')
+    setR()
+    log('bend', round(fair2(.75), 2))
+    stat('faired')
+    relax(240)
+    gc.respace(g)
+    setR()
+    log('bend', round(fair2(.7), 2))
+    relax(150)
+    gc.respace(g)
+    setR()
+    log('bend', round(fair2(.7), 2))
+    SOFT[0] = 2.
+    relax(60)
+    gc.respace(g)
+    setR()
+    log('bend', round(fair2(.72, passes=3), 2))
+    stat('end')
+    fix = np.zeros(len(g.X), bool)
+    for x in g.exits:
+        fix[x['idx']] = True
+    k = np.zeros(0, bool)
+    dd = np.zeros(0)
+    I_ = np.zeros(0, int)
+    J = np.zeros(0, int)
+    for it in range(80):       # last pairs that are still close: shift both along the line between them, spread smoothly along each vessel
+        I_, J = g.pairs(GAP)
+        v = g.X[I_] - g.X[J]
+        dd = np.linalg.norm(v, axis=1)
+        need = g.R[I_] + g.R[J] + GAP - dd
+        k = need > .02
+        if not k.any():
+            break
+        acc = np.zeros_like(g.X)
+        u = v[k] / dd[k][:, None]
+        a_ = I_[k]
+        b_ = J[k]
+        sh = np.where(fix[a_], 0., np.where(fix[b_], 1., g.R[b_] / (g.R[a_] + g.R[b_])))
+        for q, p, m in zip(range(k.sum()), a_, need[k]):
+            for e, w, sg in ((p, sh[q], 1), (b_[q], (1 - sh[q]) if not fix[b_[q]] else 0., -1)):
+                t = sg * w * m * u[q]
+                acc[e] = np.where(abs(t) > abs(acc[e]), t, acc[e])
+        out = np.zeros_like(g.X)
+        for c in g.C:
+            if not abs(acc[c]).any():
+                continue
+            P = arc(g.X[c])
+            for e in np.where(abs(acc[c]).any(1))[0]:
+                h = np.exp(-.5 * ((P - P[e]) / max(5., 1.6 * g.R[c[e]])) ** 2)[:, None]
+                t = .35 * h * acc[c[e]]
+                out[c] = np.where(abs(t) > abs(out[c]), t, out[c])
+        out[fix] = 0
+        g.X += out
+    log('pairs still closer than %.1f after the last shifts:' % GAP, int(k.sum()), ('worst gap %.2f' % (dd - g.R[I_] - g.R[J]).min()) if len(I_) else '')
+    log('bend', round(max(gc.bend(g.X[c], g.R[c]).max() for c in g.C), 2))
+    stat('end')
+    return g
+
+
+# ----------------------------------------------------------------------------------------------- export
+def export(g, sn, DM, fr, drop_pts, log):
+    """centerlines and diameters in the model frame"""
+    lo = np.array(fr.domain['min'], float)
+    hi = np.array(fr.domain['max'], float)
+    X = fr.to_model(g.X)
+    X0 = fr.to_model(g.X0)
+    nodeof = g.nodeof
+    S = sn.S
+    D = DM['D'].copy()
+    DROP = set()
+    if drop_pts:
+        mids = np.array([fr.to_model(s['P'][len(s['P']) // 2]) for s in S])
+        for p in drop_pts:
+            q = int(np.argmin(np.linalg.norm(mids - np.asarray(p, float), axis=1)))
+            if np.linalg.norm(mids[q] - p) < 6:
+                DROP.add(q)
+            else:
+                log('drop_links: no segment midpoint within 6 um of', p)
+    C2, E2, ren = [], [], {}
+    for k, (c, sec) in enumerate(zip(g.C, g.ename)):   # a dropped link may sit inside a longer curve: cut it out, splitting the curve
+        parts = [[]]
+        for s in sec:
+            if s[0] in DROP:
+                parts.append([])
+            else:
+                parts[-1].append(s)
+        parts = [p for p in parts if p]
+        for j, p in enumerate(parts):
+            a0 = p[0][1]
+            b0 = p[-1][2]
+            if a0 == 0:
+                ren[(k, 0)] = len(C2)
+            if b0 == len(c) - 1:
+                ren[(k, -1)] = len(C2)
+            C2.append(c[a0:b0 + 1])
+            E2.append([(q, a - a0, b - a0) for q, a, b in p])
+    exits = [dict(x) for x in g.exits]
+    for x in exits:
+        x['curve'] = ren[(x['curve'], x['end'])]
+    deg = np.bincount([S[q][e] for q in range(len(S)) if q not in DROP for e in 'ab'], minlength=1 + max(max(s['a'], s['b']) for s in S))
+    touched = {S[q][e] for q in DROP for e in 'ab'}
+    Lc = lambda c, a, b: np.linalg.norm(np.diff(X[c[a:b + 1]], axis=0), axis=1).sum()
+    nm = 0
+    for c, sec in zip(C2, E2):   # where a dropped link leaves a plain vessel, both sides get one diameter
+        for _ in range(40):
+            i = 0
+            while i + 1 < len(sec):
+                n = int(nodeof[int(c[sec[i][2]])])
+                if n in touched and deg[n] == 2:
+                    (p, a, b), (q, _, e) = sec[i], sec[i + 1]
+                    l1, l2 = Lc(c, a, b), Lc(c, b, e)
+                    d = (D[p] * l1 + D[q] * l2) / (l1 + l2)
+                    nm += _ == 0
+                    D[p] = D[q] = d
+                i += 1
+    log('links dropped', len(DROP), 'vessels joined', nm)
+    P, P0, off, runs, vn, J = [], [], [0], [], [], []
+    for ci, (c, sec) in enumerate(zip(C2, E2)):
+        P.append(X[c])
+        P0.append(X0[c])
+        off.append(off[-1] + len(c))
+        ends = sorted({a for _, a, _ in sec} | {b for _, _, b in sec})
+        for q, a, b in sec:
+            runs.append((ci, a, b, q))
+        vn.append([(int(nodeof[int(c[e])]), e) for e in ends])
+    count = {}
+    for v in vn:
+        for n, _ in v:
+            count[n] = count.get(n, 0) + 1
+    jid = {n: k for k, n in enumerate(sorted(n for n, k in count.items() if k > 1))}
+    for ci, v in enumerate(vn):
+        L = off[ci + 1] - off[ci] - 1
+        for n, e in v:
+            if n in jid:
+                J.append((jid[n], ci, e, 0 if 0 < e < L else 1 if e == 0 else 2))
+    P = np.concatenate(P)
+    at = np.array([P[off[x['curve']] + (0 if x['end'] == 0 else off[x['curve'] + 1] - off[x['curve']] - 1)] for x in exits])
+    F = [min(((abs(p[k] - w), 'xyz'[k] + ('max' if w == hi[k] else 'min'), k, w) for k in range(3) for w in (lo[k], hi[k]))) for p in at]
+    log('end point off its face, max %.2g' % max(f[0] for f in F))
+    # openings keep the numbers of the segment graph (face by face from 0); +1 in every delivered file
+    num = np.array([sn.open[x['node']] for x in exits])
+    order = np.argsort(num)
+    oe = np.array([(exits[k]['curve'], 0 if exits[k]['end'] == 0 else 1) for k in order], np.int32).reshape(-1, 2)
+    for k in range(len(at)):   # exactly on the face
+        i = off[exits[k]['curve']] + (0 if exits[k]['end'] == 0 else off[exits[k]['curve'] + 1] - off[exits[k]['curve']] - 1)
+        P[i, F[k][2]] = F[k][3]
+        at[k] = P[i]
+    off = np.array(off, np.int32)
+    J = np.array(J, np.int32).reshape(-1, 4)
+    log('curves, points, runs, joint rows, joints, openings', [len(off) - 1, len(P), len(runs), len(J), len(jid), len(oe)])
+    return dict(P0=np.concatenate(P0), drop=np.array(sorted(DROP), np.int64), P=P, off=off, runs=np.array(runs, np.int64).reshape(-1, 4), D=D, J=J,
+                jnode=np.array(sorted(jid), np.int64), open=oe, open_node=np.array([exits[k]['node'] for k in order], np.int64),
+                open_face=[F[k][1] for k in order], box_min=lo, box_max=hi, cls=np.array(DM['cls'], dtype='<U1'), Dm=DM['Dm'], D1=DM['D1'],
+                open_xyz=at[order])
+
+
+# ----------------------------------------------------------------------------------------------- smooth
+@njit
+def related(I, K, hops, ptr, idx, n):
+    mark = np.full(n, -1)
+    out = np.zeros(len(I), np.bool_)
+    q = np.empty(n, np.int64)
+    dep = np.empty(n, np.int64)
+    for z in range(len(I)):
+        i = I[z]
+        t = 1
+        q[0] = i
+        dep[0] = 0
+        mark[i] = z
+        h = 0
+        while h < t:
+            v = q[h]
+            d = dep[h]
+            h += 1
+            if v == K[z]:
+                out[z] = True
+                break
+            if d >= hops[z]:
+                continue
+            for e in range(ptr[v], ptr[v + 1]):
+                w = idx[e]
+                if mark[w] != z:
+                    mark[w] = z
+                    q[t] = w
+                    dep[t] = d + 1
+                    t += 1
+    return out
+
+
+def smooth(A, ITER, ANCHOR, log):
+    P, P0, off, runs, D, J, oe = (A[k] for k in ('P', 'P0', 'off', 'runs', 'D', 'J', 'open'))
+    LOm, HIm = A['box_min'], A['box_max']
+    H = 1.2
+    LIMIT = 2.0
+    # even spacing between joints; one unknown per point, shared at joints
+    nc = len(off) - 1
+    jn = {(int(c), int(e)): int(j) for j, c, e, _ in J}
+    nj = int(J[:, 0].max()) + 1 if len(J) else 0
+    Q = []
+    node = []
+    n_ = nj
+    noff = [0]
+    nruns = []
+    nJ = []
+    rad = []
+    runs_l = runs.tolist()
+    for c in range(nc):
+        p = P[off[c]:off[c + 1]]
+        s = arc(p)
+        ids = []
+        pts = []
+        rr = []
+        Rc = [r for r in runs_l if r[0] == c]
+        for k, (cc, a, b, q) in enumerate(Rc):
+            m = max(3, int(round((s[b] - s[a]) / H)))
+            t = np.linspace(s[a], s[b], m + 1)
+            z = np.c_[[np.interp(t, s, p[:, i]) for i in range(3)]].T
+            st = 0 if k == 0 else 1
+            i0 = len(pts) if k == 0 else len(pts) - 1
+            for l in range(st, m + 1):
+                e = a if l == 0 else b if l == m else -1
+                j = jn.get((c, e), -1) if e >= 0 else -1
+                if j >= 0:
+                    ids.append(j)
+                    nJ.append((j, c, len(pts), 0))
+                else:
+                    ids.append(n_)
+                    n_ += 1
+                pts.append(z[l])
+                rr.append(D[q] / 2)
+            nruns.append((c, i0, len(pts) - 1, q))
+        Q.append(np.array(pts))
+        node.append(np.array(ids))
+        rad.append(np.array(rr))
+        noff.append(noff[-1] + len(pts))
+    N = n_
+    X = np.zeros((N, 3))
+    r = np.zeros(N)
+    for p, i, q in zip(Q, node, rad):
+        X[i] = p
+        r[i] = np.maximum(r[i], q)
+    for k, (j, c, e, _) in enumerate(nJ):
+        nJ[k] = (j, c, e, 1 if e == 0 else 2 if e == len(node[c]) - 1 else 0)
+    Xs = X.copy()
+    log('points', N, 'was', len(P))
+    E = np.concatenate([np.c_[i[:-1], i[1:]] for i in node])
+    G = sp.coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), (N, N)).tocsr()
+
+    def pairs(slack=1.):
+        I, K = cKDTree(X).query_pairs(2 * r.max() + GAP + slack, output_type='ndarray').T
+        d = np.linalg.norm(X[I] - X[K], axis=1)
+        k = d < r[I] + r[K] + GAP + slack
+        I, K, d = I[k], K[k], d[k]
+        k = ~related(I.astype(np.int64), K.astype(np.int64), np.ceil((3 * (r[I] + r[K]) + 4) / H).astype(np.int64), G.indptr.astype(np.int64), G.indices.astype(np.int64), N)
+        return I[k], K[k], d[k]
+    # distance from each point to the open end of its vessel
+    face = {}
+    ends = {}
+    for k, (c, e) in enumerate(oe):
+        v = node[c][0 if e == 0 else -1]
+        p = X[v]
+        ax = min(range(3), key=lambda a: min(abs(p[a] - LOm[a]), abs(p[a] - HIm[a])))
+        face[v] = (ax, LOm[ax] if abs(p[ax] - LOm[ax]) < 1 else HIm[ax], abs(p[ax] - LOm[ax]) < 1)
+        ends.setdefault(int(c), []).append(int(e))
+
+    def toEnd():
+        d = np.full(N, 1e9)
+        ax = np.full(N, -1)
+        for c, ee in ends.items():
+            s = arc(X[node[c]])
+            for e in ee:
+                u = s if e == 0 else s[-1] - s
+                k = u < d[node[c]]
+                d[node[c][k]] = u[k]
+                ax[node[c][k]] = face[node[c][0 if e == 0 else -1]][0]
+        return d, ax
+    REF = [P0[off[c]:off[c + 1]] for c in range(nc)]
+    REF = [(lambda p: (lambda s: np.c_[[np.interp(np.arange(0, s[-1] + .3, .3), s, p[:, i]) for i in range(3)]].T)(arc(p)))(p) for p in REF]
+    WIN = np.arange(-15, 16)
+
+    def place0():   # where each point starts out on the image axis, by its position along the vessel
+        out = []
+        for c in range(nc):
+            so = arc(P[off[c]:off[c + 1]])
+            sr = arc(P0[off[c]:off[c + 1]])
+            sn = np.zeros(len(node[c]))
+            for (a, b, q), (_, a2, b2, _q) in zip([x[1:] for x in runs_l if x[0] == c], [x for x in nruns if x[0] == c]):
+                sn[a2:b2 + 1] = np.linspace(so[a], so[b], b2 - a2 + 1)
+            out.append(np.interp(sn, so, sr) / .3)
+        return out
+    PL = place0()
+    JP = np.zeros((nj, 3))
+    cn = np.zeros(nj)
+    for j, c, e, _ in J:
+        JP[j] += P0[off[c] + e]
+        cn[j] += 1
+    JP /= np.maximum(cn, 1)[:, None]
+    JW = np.full(nj, 6.)
+
+    def match(c):   # closest place on the image axis near the last one, so the legs of a hairpin do not swap
+        k = np.clip(np.round(PL[c]).astype(int)[:, None] + WIN, 1, max(1, len(REF[c]) - 2))
+        d = np.linalg.norm(REF[c][k] - X[node[c]][:, None], axis=2)
+        j = d.argmin(1)
+        z = np.arange(len(j))
+        PL[c] = k[z, j].astype(float)
+        return d[z, j], k[z, j]
+    trip = []
+    tc = []
+    for c, i in enumerate(node):
+        trip.append(np.c_[i[:-2], i[1:-1], i[2:]])
+        tc += [c] * (len(i) - 2)
+    trip = np.concatenate(trip)
+    first = np.r_[0, np.cumsum([len(i) - 2 for i in node])]
+
+    def fold():
+        a, b, c = X[trip].transpose(1, 0, 2)
+        A2 = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+        k = 2 * A2 / np.maximum(np.linalg.norm(b - a, axis=1) * np.linalg.norm(c - b, axis=1) * np.linalg.norm(c - a, axis=1), 1e-12)
+        return k * r[trip[:, 1]]
+    stiff = np.ones(len(trip))
+    t0 = time.time()
+    gap = {}
+    vio = np.zeros(0)
+    f = fold()
+    for it in range(ITER):
+        dE, aE = toEnd()
+        ro, co, va = [], [], []
+        rhs = np.zeros(3 * N)
+
+        def row(i, j, v):
+            ro.append(np.ravel(i))
+            co.append(np.ravel(j))
+            va.append(np.ravel(v))
+        # bending
+        rt = r[trip[:, 1]]
+        al = np.maximum(2., .9 * rt) ** 4 * stiff / H ** 4
+        c3 = np.array([1., -2., 1.])
+        for p in range(3):
+            for q in range(3):
+                for k in range(3):
+                    row(3 * trip[:, p] + k, 3 * trip[:, q] + k, al * c3[p] * c3[q])
+        for v, (ax, w, low) in face.items():
+            nb_ = G.indices[G.indptr[v]]
+            s = 1e7
+            for k in range(3):
+                if k != ax:
+                    for a, b, gg in ((v, v, 1), (nb_, nb_, 1), (v, nb_, -1), (nb_, v, -1)):
+                        row(3 * a + k, 3 * b + k, s * gg)
+            for k in range(3):
+                if k != ax:
+                    row(3 * v + k, 3 * v + k, ANCHOR)
+                    rhs[3 * v + k] += ANCHOR * Xs[v, k]
+            row(3 * nb_ + ax, 3 * nb_ + ax, 1e7)
+            rhs[3 * nb_ + ax] += 1e7 * (w + H if low else w - H)   # one step straight in from the face
+            row(3 * v + ax, 3 * v + ax, 1e7)
+            rhs[3 * v + ax] += 1e7 * w
+        for c, i in enumerate(node):   # across the image axis only
+            d, m = match(c)
+            t = REF[c][np.minimum(m + 7, len(REF[c]) - 1)] - REF[c][np.maximum(m - 7, 0)]
+            t /= np.maximum(np.linalg.norm(t, axis=1), 1e-9)[:, None]
+            w = np.clip((dE[i] - 2 * r[i]) / (5 * r[i] + 6), .03, 1)
+            w = w / np.sqrt(1 + (d / 8) ** 2)
+            for a in range(3):
+                for b in range(3):
+                    mm = w * ((a == b) - .8 * t[:, a] * t[:, b])
+                    row(3 * i + a, 3 * i + b, mm)
+                    np.add.at(rhs, 3 * i + a, mm * REF[c][m][:, b])
+        z = np.arange(nj)   # junctions stay near their place in the image
+        for k in range(3):
+            row(3 * z + k, 3 * z + k, JW)
+            rhs[3 * z + k] += JW * JP[:, k]
+        I, K, d = pairs()
+        u = (X[I] - X[K]) / d[:, None]
+        need = r[I] + r[K] + GAP
+        vio = np.maximum(need - d, 0)
+        key = I.astype(np.int64) * N + K
+        old = np.array([gap.get(int(k), 0.) for k in key])
+        lam = np.minimum(np.where(vio > 0, np.maximum(old * 1.5, 3.) * (1 + 2 * vio), old * .8), 3000.)
+        gap = {int(k): l for k, l in zip(key, lam) if l > .5}
+        on = lam > .5
+        I, K, u, need, lam = I[on], K[on], u[on], need[on] + .03, lam[on]
+        for a in range(3):
+            for b in range(3):
+                gg = lam * u[:, a] * u[:, b]
+                row(3 * I + a, 3 * I + b, gg)
+                row(3 * K + a, 3 * K + b, gg)
+                row(3 * I + a, 3 * K + b, -gg)
+                row(3 * K + a, 3 * I + b, -gg)
+            np.add.at(rhs, 3 * I + a, lam * u[:, a] * need)
+            np.add.at(rhs, 3 * K + a, -lam * u[:, a] * need)
+        for k in range(3):   # walls inside the box
+            fr_ = (dE > 4 * r) | (aE != k)
+            lo = LOm[k] + r + 1.
+            hi = HIm[k] - r - 1.
+            for msk, w in ((fr_ & (dE > 0) & (X[:, k] < lo), lo), (fr_ & (dE > 0) & (X[:, k] > hi), hi)):
+                z = np.where(msk)[0]
+                row(3 * z + k, 3 * z + k, np.full(len(z), 40.))
+                rhs[3 * z + k] += 40 * w[z]
+        z = np.arange(3 * N)
+        row(z, z, np.full(3 * N, .02))
+        rhs += .02 * X.ravel()
+        Sm = sp.csc_matrix((np.concatenate(va), (np.concatenate(ro), np.concatenate(co))), (3 * N, 3 * N))
+        Y = splu(Sm, permc_spec='MMD_AT_PLUS_A', options=dict(SymmetricMode=True), diag_pivot_thresh=0.).solve(rhs).reshape(-1, 3)
+        mv = np.linalg.norm(Y - X, axis=1)
+        X = X + (Y - X) * np.minimum(1, (1.5 if it < ITER - 15 else .5) / np.maximum(mv, 1e-9))[:, None]
+        if it % 8 == 7 and it < ITER - 20:   # even spacing again
+            for (c, a, b, q) in nruns:
+                i = node[c][a:b + 1]
+                s = arc(X[i])
+                u_ = np.linspace(0, s[-1], len(i))
+                X[i] = np.c_[[np.interp(u_, s, X[i][:, k]) for k in range(3)]].T
+                PL[c][a:b + 1] = np.interp(u_, s, PL[c][a:b + 1])
+        f = fold()
+        LM = np.where((dE[trip[:, 1]] < 9 * rt) & (rt > 5), 1.55, LIMIT)
+        fl = f * LM
+        hot = max(.3, 1 - it / (.7 * ITER))
+        g_ = np.clip(fl, .5, 2) ** (1.5 * hot)
+        g_ = np.where(fl > 1, g_, np.where(stiff > 1, np.maximum(fl, .5) ** (.5 * hot), 1))
+        stiff = np.clip(stiff * g_, 1, 400)
+        for c in range(nc):
+            a, b = first[c], first[c + 1]
+            w = max(1, int(np.median(rad[c]) * .5 / H))
+            if b > a and stiff[a:b].max() > 1.01:
+                stiff[a:b] = np.exp(gaussian_filter1d(maximum_filter1d(np.log(stiff[a:b]), 2 * w + 1), w))
+        if it % 10 == 9 or it == ITER - 1:
+            log('%3d %4.0fs moved %.3f | fold max %.2f over limit/.6/.8: %d %d %d | contacts %d worst %.2f' % (
+                it + 1, time.time() - t0, mv.max(), f.max(), (fl > 1).sum(), (f > .6).sum(), (f > .8).sum(), (vio > .02).sum(), vio.max() if len(vio) else 0))
+    for v, (ax, w, low) in face.items():
+        X[v, ax] = w
+    PN = np.concatenate([X[i] for i in node])
+    out = {k: A[k] for k in A if k not in ('P', 'P0', 'off', 'runs', 'J')}
+    at = np.array([X[node[c][0 if e == 0 else -1]] for c, e in oe]).reshape(-1, 3)
+    if len(at):
+        log('openings moved: median %.2f p95 %.2f max %.2f um' % tuple(np.percentile(np.linalg.norm(at - A['open_xyz'], axis=1), [50, 95, 100])))
+    dv = np.concatenate([match(c)[0] for c in range(nc)])
+    log('distance from the image axis: median %.2f p95 %.2f p99 %.2f max %.2f' % tuple(np.percentile(dv, [50, 95, 99, 100])))
+    if nj:
+        jm = np.linalg.norm(X[:nj] - JP, axis=1)
+        log('junctions from the image: median %.2f p95 %.2f max %.2f' % tuple(np.percentile(jm, [50, 95, 100])))
+    out.update(open_xyz=at, P=PN, off=np.array(noff, np.int32), runs=np.array(nruns, np.int64), J=np.array(nJ, np.int32).reshape(-1, 4))
+    stats = dict(axis_dist_median=round(float(np.median(dv)), 3), axis_dist_max=round(float(dv.max()), 2),
+                 fold_max=round(float(f.max()), 3), contacts=int((vio > .02).sum()))
+    return out, stats
+
+
+def read_drop(case, fr):
+    p = case.edits / 'drop_links.json'
+    if not p.exists():
+        return []
+    d = json.loads(p.read_text(encoding='utf-8'))
+    pts = [x['at'] for x in d.get('links', [])]
+    return pts if d.get('frame', 'model') == 'model' else [fr.to_model(np.array(x)).tolist() for x in pts]
+
+
+def run(case: Case, args=None):
+    log = Log(case, ID)
+    fr = case.frame()
+    with mc.stage(case.dir, ID, TITLE) as st:
+        vol = json.loads(case.w('volume.json').read_text(encoding='utf-8'))
+        gc.configure(vol['shape'], fr.LO, fr.HI, gap=GAP)
+        g0 = Geo.from_dict(load(case.w('geom.npz')))
+        sn = SegNet.load(case.w('seg.npz'))
+        DM = load(case.w('diam.npz'))
+        g = geom(g0, sn, DM['D'], log)
+        save(case.w('geom_final.npz'), g.to_dict())
+        A = export(g, sn, DM, fr, read_drop(case, fr), log)
+        save(case.w('model_a.npz'), A)
+        M, stats = smooth(A, getattr(args, 'iter', 140), getattr(args, 'anchor', 100.), log)
+        save(case.w('model.npz'), M)
+        if case.w('model_spread.npz').exists():
+            case.w('model_spread.npz').unlink()
+        st.centerlines(model_polylines(M), curves=len(M['off']) - 1, segments=len(M['runs']), openings=len(M['open']),
+                       joints=int(len(M['jnode'])), dropped_links=int(len(M['drop'])), **stats)
+    log.close()
+
+
+if __name__ == '__main__':
+    step_main(run, add_args, __doc__)

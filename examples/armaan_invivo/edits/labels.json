@@ -1,0 +1,52 @@
+{
+ "frame": "model",
+ "dmin": 7.5,
+ "note": "Our own call (no figure marks them), carried over from the delivered InVivo1.mvcad by position: one point on the widest segment of each large tree.",
+ "points": [
+  {
+   "at": [
+    327.0,
+    50.7,
+    420.3
+   ],
+   "label": "V",
+   "why": "widest trunk (up to 14 um), many tributaries"
+  },
+  {
+   "at": [
+    24.2,
+    57.2,
+    311.6
+   ],
+   "label": "V",
+   "why": "trunk rising from the deep (ymax) face"
+  },
+  {
+   "at": [
+    208.9,
+    37.1,
+    360.8
+   ],
+   "label": "A",
+   "why": "trunk entering from the pial face, tapers with depth"
+  },
+  {
+   "at": [
+    362.8,
+    35.7,
+    416.3
+   ],
+   "label": "A",
+   "why": "trunk entering from the pial face, tapers with depth"
+  },
+  {
+   "at": [
+    69.6,
+    38.0,
+    428.7
+   ],
+   "label": "A",
+   "why": "trunk entering from the pial face, tapers with depth"
+  }
+ ]
+}
