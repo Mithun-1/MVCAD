@@ -1,40 +1,71 @@
-# Get MVCAD
+# MVCAD agent kit
 
-- **[Launch MVCAD — Mac / Browser](https://mithun-1.github.io/MVCAD/)**
-- **[Download for Windows — MVCAD.exe](https://github.com/Mithun-1/MVCAD/releases/latest/download/MVCAD.exe)**
+MVCAD turns an in vivo image stack of a microvessel network into a CFD-ready wall mesh. Your coding agent
+does the building; you review each stage in a viewer in your browser, click on anything that looks wrong and
+leave a comment, and the agent fixes it. At the end the full mesh is built for the solver, with Tecplot files
+to look at.
 
-## Mac / Browser
+It works with any coding agent that can run commands in a folder: Claude Code, Codex, Cursor, Gemini CLI,
+GitHub Copilot and others. Everything runs on your own computer, offline.
 
-1. Click **Launch MVCAD** above. No installer is needed.
-2. Use **Open** to load an existing `.mvcad` project, or start a new part.
-3. Use **Export → MVCAD** to save a project file to your computer.
+## What you need
 
-The link opens the current published browser version. Save your project before refreshing to load an update. Projects from the desktop app or localhost are not transferred automatically; export them as `.mvcad` files and open them in the browser version.
+- **Node.js 22 or newer**: https://nodejs.org (the LTS installer is fine). Check with `node --version`.
+- **Python 3.10 or newer** with a few packages. In this folder run:
 
-## Windows
+  ```
+  pip install -r requirements.txt
+  ```
 
-1. Click **Download for Windows** above to get the newest published Windows release.
-2. Run the installer and follow the setup instructions.
-3. Open **MVCAD** from the Start menu or desktop shortcut.
+- A coding agent.
 
-For future updates, click **Updates → Download update → Restart and update** in MVCAD. The installed application remains `MVCAD.exe`; no separate manual installer download is needed. If you installed version 0.1.0, install the latest version once to get the Updates button.
+Nothing else: no `npm install`, no compiler. The mesh kernel comes prebuilt for Windows, macOS (Intel and
+Apple silicon) and Linux.
 
-Requires 64-bit Windows. The preview installer is unsigned, so Windows may display a security warning.
+## Getting started
 
-## Command line
+1. Unzip `MVCAD-agent-kit.zip` somewhere convenient. Paths with spaces are fine.
+2. Open your agent in the unzipped folder (the one with `AGENTS.md` in it).
+3. Tell it what you have, for example:
 
-Whole networks can be built from a project without opening the app:
+   > Read AGENTS.md. Build a geometry from my stack in `D:\Data\Mouse3\stack.tif`. The pixel size is 1 µm and
+   > the slices are 2 µm apart; the vessels are in channel 2.
+
+4. The agent starts the viewer. Open **http://127.0.0.1:5180** in your browser if it does not open by itself.
+   - On the **input page**, set the computational domain and L\* (and the solver grid and mesh size).
+   - The **left panel** shows the in vivo reference (a surface from your stack, the slices); the **right
+     panel** shows the model, stage by stage, from the centerlines to the final body.
+   - Click on the model to **probe a point and leave a comment**. Use the section views and the slice slider
+     to compare the model with the image. The agent may add extra views of places it wants you to check.
+5. Tell the agent when you have left comments. It reads them, fixes the model, replies to each comment, and
+   you mark them resolved. Repeat until you are happy.
+6. Ask for the full build (or press **Build full model** in the viewer). The results are in
+   `cases/<name>/model/full/`: `<name>_Mesh` for the solver, `MyGeom.dat` (µm) and `MyGeom_nondim.dat`
+   (divided by L\*) for Tecplot.
+
+Your cases are kept in `cases/`. To start the viewer yourself on a case:
 
 ```
-node scripts/network.mjs info PROJECT.mvcad
-node scripts/network.mjs build PROJECT.mvcad OUT --size 0.4 --inp --dat
-node scripts/network.mjs convert OLD.mvcad NEW.mvcad
+node mvcad.mjs serve cases/<name>
 ```
 
-`build` makes one closed surface mesh with every junction rounded and every vessel end cut flush at the bounding box. It needs [Zig](https://ziglang.org/download/) 0.14 in `.tools` (or set `ZIG`) to compile the kernel the first time. The last line it prints is a JSON summary.
+`node mvcad.mjs help` lists all commands.
 
-- Curves are vessels, and a point shared by curves is a junction. Each section has one diameter. Diameters change only at junctions, smoothly.
-- The rounding of a junction is its rounding diameter, as in the app.
-- Openings are numbered by their point names, `Opening 1`, `Opening 2` and so on.
+## Good to know
 
-Projects with 5,000 points or more are saved in a compact binary form. Older files still open, but versions of MVCAD before this format cannot open it; `convert IN OUT --json` writes a file they can. `scripts/mvcad_file.py` reads and writes it with numpy.
+- The viewer only listens on your own computer (127.0.0.1); nothing is uploaded anywhere.
+- The viewer's 3D body is a fast preview for catching blobs, wrong junctions and wrong connections. The full
+  build is exact.
+- macOS may block the prebuilt kernel the first time because it was downloaded. MVCAD clears the quarantine
+  flag of its own kernel; if it still refuses, run `xattr -dr com.apple.quarantine .` in the kit folder.
+- If no prebuilt kernel fits your computer, MVCAD compiles one. That needs Zig: `pip install "ziglang==0.14.*"`.
+- The build guide the agent follows is `docs/HOW_TO_BUILD_GEOMETRY.md`. It is worth reading too.
+
+## For maintainers
+
+- `node --test "tests/**/*.test.mjs"` runs the JavaScript tests.
+- `node mvcad.mjs network compile --all` rebuilds the kernels in `engine/bin/` (needs Zig 0.14).
+- `node scripts/package.mjs OUT.zip` writes a clean copy of the kit as a zip. Pushing a tag `v*` builds the
+  kernels, runs the tests and attaches `MVCAD-agent-kit.zip` to a GitHub release
+  (`.github/workflows/kit.yml`).
+- The interactive CAD app that MVCAD used to be is kept on the branch `archive/cad-ui-2026-12`.

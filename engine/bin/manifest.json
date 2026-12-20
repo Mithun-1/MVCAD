@@ -1,0 +1,37 @@
+{
+  "source": "engine/network.cpp",
+  "source_sha256": "bc90a20e9b715df8c0fef77dbb8eeb9eb11c8393186659f6c313528c98635618",
+  "zig": "0.14.1",
+  "flags": [
+    "-O3",
+    "-std=c++17",
+    "-ffp-contract=off",
+    "-s"
+  ],
+  "files": {
+    "network-win-x64.exe": {
+      "target": "x86_64-windows-gnu",
+      "cpu": "x86_64_v2",
+      "bytes": 373760,
+      "sha256": "d44cb42a35c014e12e07792f6a3df84781b7146b19f3b33bdcbfa2ea388e3cfe"
+    },
+    "network-linux-x64": {
+      "target": "x86_64-linux-musl",
+      "cpu": "x86_64_v2",
+      "bytes": 390656,
+      "sha256": "784e85980380649546a3a09abd1ea651a146ed9969192cb44d908d804a3a272b"
+    },
+    "network-macos-arm64": {
+      "target": "aarch64-macos",
+      "cpu": "baseline",
+      "bytes": 398400,
+      "sha256": "cb88ace699c125fa8761e3405bccf46ae67fdfae4a02766af8a6ab33b3059e2c"
+    },
+    "network-macos-x64": {
+      "target": "x86_64-macos",
+      "cpu": "x86_64_v2",
+      "bytes": 374387,
+      "sha256": "37b7e3df29b9a5c80a0fdc1f7532cda8d5ead06654fef35fe640c4acb0c93906"
+    }
+  }
+}
