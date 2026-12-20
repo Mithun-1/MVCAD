@@ -183,68 +183,115 @@ code {
   border-color: var(--blue);
   background: rgba(255, 255, 255, 0.06);
 }
-/* classic toolbar row under the title bar: the pages */
-.menubar {
-  height: 34px;
+/* ribbon under the title bar, like a CAD command bar: big buttons open their section in the side panel */
+.ribbon {
   flex-shrink: 0;
   display: flex;
   align-items: stretch;
-  padding: 0 10px;
+  gap: 4px;
+  padding: 4px 8px;
   background: #fff;
   border-bottom: 1px solid var(--ui-border);
+  overflow-x: auto;
 }
-.page-tabs {
+.ribbon-group {
   display: flex;
+  align-items: stretch;
   gap: 2px;
 }
-.page-tabs button {
-  display: inline-flex;
+.ribbon-sep {
+  width: 1px;
+  margin: 4px 6px;
+  background: #d9e1e8;
+}
+.ribbon-button {
+  position: relative;
+  min-width: 62px;
+  padding: 5px 8px 4px;
+  display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 6px;
-  padding: 0 12px;
-  color: #5c748a;
-  font-size: 12px;
-  font-weight: 550;
-  border-bottom: 2px solid transparent;
+  justify-content: flex-start;
+  gap: 3px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: #26394b;
+  background: transparent;
+  cursor: pointer;
 }
-.page-tabs button:not(:disabled):hover {
-  background: #f1f5f8;
-  color: #172b3d;
+.ribbon-button svg {
+  color: #2f5f9a;
+  flex-shrink: 0;
 }
-.page-tabs button.active {
-  color: #172b3d;
-  border-bottom-color: var(--blue);
+.ribbon-label {
+  font-size: 11px;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
 }
-.tab-count:not(:empty) {
-  font-size: 10px;
-  min-width: 17px;
-  padding: 1px 5px;
+.ribbon-button:hover {
+  background: #eef3f8;
+  border-color: #d3dde7;
+}
+.ribbon-button[aria-pressed='true'] {
+  background: #dfe5eb;
+  border-color: #aab7c4;
+  box-shadow: inset 0 1px 2px #0000001f;
+}
+.ribbon-badge:empty {
+  display: none;
+}
+.ribbon-badge:not(:empty) {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  font-size: 9px;
+  min-width: 16px;
+  padding: 1px 4px;
   border-radius: 8px;
   background: #e3eaf1;
   color: #42576b;
+  text-align: center;
 }
-.tab-count.alert:not(:empty) {
-  background: #c8453b;
-  color: #fff;
-}
-.tab-chip:not(:empty) {
-  font-size: 9px;
-  letter-spacing: 0.5px;
-  padding: 2px 5px;
-  border-radius: 3px;
-  background: #e3eaf1;
+.ribbon-badge.chip:not(:empty) {
   text-transform: uppercase;
+  letter-spacing: 0.4px;
+  border-radius: 3px;
 }
-.tab-chip.running {
+.ribbon-badge.chip.running:not(:empty) {
   background: var(--blue);
   color: #fff;
 }
-.tab-chip.done {
+.ribbon-badge.chip.done:not(:empty) {
   background: #3f7b5f;
   color: #fff;
 }
-.tab-chip.failed {
+.ribbon-badge.chip.failed:not(:empty) {
   background: #9c3b3b;
+  color: #fff;
+}
+.ribbon-small {
+  display: grid;
+  grid-template-rows: repeat(3, auto);
+  grid-auto-flow: column;
+  align-content: center;
+  gap: 1px 2px;
+  padding: 0 2px;
+}
+.ribbon-small button {
+  padding: 2px 8px;
+  font-size: 11px;
+  text-align: left;
+  color: #26394b;
+  border: 1px solid transparent;
+  border-radius: 3px;
+}
+.ribbon-small button:hover {
+  background: #eef3f8;
+  border-color: #d3dde7;
+}
+.ribbon-badge.alert:not(:empty) {
+  background: #c8453b;
   color: #fff;
 }
 .live-status {
@@ -273,11 +320,6 @@ code {
 }
 
 /* ---------- toolbar ---------- */
-.display-section {
-  flex-shrink: 0;
-  border-top: 1px solid var(--ui-border);
-  border-bottom: 0;
-}
 .display-body {
   display: grid;
   gap: 9px;
@@ -404,8 +446,8 @@ code {
 /* ---------- main grid ---------- */
 .main-layout {
   /* widths set by dragging the panel edges (--left-open-w, --right-open-w, saved in localStorage) */
-  --left-w: var(--left-open-w, 250px);
-  --right-w: var(--right-open-w, 290px);
+  --left-w: var(--left-open-w, 230px);
+  --right-w: var(--right-open-w, 320px);
   position: relative;
   display: grid;
   grid-template-columns: var(--left-w) minmax(200px, 1fr) var(--right-w);
@@ -418,12 +460,11 @@ code {
   cursor: col-resize;
   user-select: none;
 }
-/* side panels closed, like the threads panel in Claude desktop; the Domain page keeps the left one open
-   because its form lives there */
-.main-layout.sidebar-closed:not(:has(#domain-form-section:not(.hidden))) {
+/* side panel closed, like the threads panel in Claude desktop */
+.main-layout.sidebar-closed {
   --left-w: 0px;
 }
-.main-layout.sidebar-closed:not(:has(#domain-form-section:not(.hidden))) .design-sidebar {
+.main-layout.sidebar-closed .design-sidebar {
   visibility: hidden;
   border-right: 0;
 }
@@ -515,6 +556,22 @@ code {
 }
 .properties-sidebar {
   border-left: 1px solid var(--ui-border);
+}
+.side-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+}
+.side-panel.hidden {
+  display: none;
+}
+.side-panel .stage-list,
+.side-panel .ref-list,
+.side-panel .flag-list,
+.side-panel .comment-list {
+  max-height: none;
 }
 .side-section {
   display: flex;
@@ -791,10 +848,14 @@ body.theme-dark .ref-opacity {
   min-height: 0;
   background: #fff;
 }
-.workspace[data-layout='single'] {
-  grid-template-columns: 0 1fr;
+.workspace[data-layout='model'],
+.workspace[data-layout='reference'] {
+  grid-template-columns: 1fr;
 }
-.workspace[data-layout='single'] #left-panel {
+.workspace[data-layout='model'] #left-panel {
+  display: none;
+}
+.workspace[data-layout='reference'] #right-panel {
   display: none;
 }
 .panel {
@@ -1358,8 +1419,8 @@ body.theme-dark .ref-opacity {
   background: #f8e8e8;
   color: #9c3b3b;
 }
-#page-build {
-  max-width: 720px;
+.build-body {
+  padding: 12px 14px 16px;
 }
 #page-build label.field {
   display: block;
@@ -1541,19 +1602,6 @@ body.theme-dark .view-row span {
 }
 .toast.error {
   background: #8e3232;
-}
-
-/* page-specific visibility */
-.page-slice #stages-section .stage-list {
-  max-height: 24vh;
-}
-.page-domain #stages-section,
-.page-domain #refs-section,
-.page-domain #flags-section {
-  display: none;
-}
-.page-domain #domain-form-section {
-  display: flex !important;
 }
 
 .slice-controls {
@@ -1796,4 +1844,174 @@ body.theme-dark .display-body output {
 }
 .sidebar-toggle.right {
   margin: 0 0 0 6px;
+}
+
+.secondary-button.small {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.secondary-button[aria-pressed='true'] {
+  background: var(--blue-soft);
+  border-color: var(--blue);
+}
+.probe-at {
+  padding: 10px 14px;
+  border-bottom: 1px solid #e3e9ee;
+  display: grid;
+  gap: 8px;
+}
+.probe-at.hidden {
+  display: none;
+}
+.probe-at-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.probe-at-grid input {
+  width: 100%;
+  min-width: 0;
+  padding: 4px 5px;
+  font-size: 11px;
+}
+body.theme-dark .ribbon {
+  background: #000;
+}
+body.theme-dark .ribbon-button,
+body.theme-dark .ribbon-small button {
+  color: #e4ebf1;
+}
+body.theme-dark .ribbon-button svg {
+  color: #8fbaff;
+}
+body.theme-dark .ribbon-button:hover,
+body.theme-dark .ribbon-small button:hover {
+  background: #1d252d;
+  border-color: #3d4955;
+}
+body.theme-dark .ribbon-button[aria-pressed='true'] {
+  background: #24394c;
+  border-color: #5c9dff;
+}
+body.theme-dark .ribbon-sep {
+  background: #3d4955;
+}
+body.theme-dark .ribbon-badge:not(:empty) {
+  background: #24394c;
+  color: #dbe7f3;
+}
+body.theme-dark .probe-at {
+  border-color: #3d4955;
+}
+
+/* Plot panel on the left, after Tecplot's */
+.plot-panel {
+  overflow: auto;
+}
+.plot-body {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 14px 16px;
+  font-size: 12px;
+}
+.plot-body h3 {
+  margin: 10px 0 1px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #42576b;
+}
+.plot-body .check {
+  font-size: 12px;
+  padding-left: 6px;
+}
+.plot-select {
+  width: 100%;
+  height: 28px;
+  padding: 0 6px;
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  background: #fff;
+}
+.plot-field {
+  display: grid;
+  gap: 4px;
+  padding-left: 6px;
+  font-size: 11px;
+  color: #5c748a;
+}
+.snap-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 6px;
+}
+.snap-buttons button {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #c7d2dc;
+  border-radius: 4px;
+  background: #fff;
+  color: #2f5f9a;
+}
+.snap-buttons button:hover {
+  background: #eef3f8;
+  border-color: #9fb3c5;
+}
+.snap-buttons text {
+  font-family: inherit;
+  font-weight: 600;
+}
+.snap-buttons .snap-fit {
+  width: auto;
+  padding: 0 10px;
+  font-size: 11px;
+  color: #26394b;
+}
+.plot-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.plot-line input[type='range'] {
+  flex: 1;
+  min-width: 0;
+}
+.plot-section {
+  padding-left: 6px;
+}
+.plot-section .tool-line {
+  margin-bottom: 6px;
+}
+.section-tools.off .tool-line + .tool-line {
+  opacity: 0.45;
+}
+.link-check.hidden {
+  display: none;
+}
+body.theme-dark .plot-body h3 {
+  color: #e4ebf1;
+}
+body.theme-dark .snap-buttons button,
+body.theme-dark .plot-select {
+  background: #000;
+  color: #e4ebf1;
+  border-color: #3d4955;
+}
+body.theme-dark .snap-buttons button {
+  color: #8fbaff;
+}
+body.theme-dark .snap-buttons button:hover {
+  background: #1d252d;
+}
+body.theme-dark .plot-field {
+  color: #e4ebf1;
 }

@@ -50,6 +50,13 @@ const shot = async (page, name) => {
 const ready = (page) => page.waitForFunction(() => window.__mvcadReady, null, { timeout: 120000 });
 const state = (page, expr) => page.evaluate(`(() => { const s = window.__mvcad.state; return ${expr}; })()`);
 
+// Plot panel zone layers: 'lines', 'body' or 'both' (both = see-through body over the lines)
+async function setLayers(page, mode) {
+  await page.setChecked('#layer-lines', mode !== 'body');
+  await page.setChecked('#layer-body', mode !== 'lines');
+  await page.setChecked('#translucency', mode === 'both');
+}
+
 test('viewer end to end', { skip, timeout: 600000 }, async () => {
   await mkdir(SCREENS, { recursive: true });
   const root = await mkdtemp(join(tmpdir(), 'mvcad viewer e2e '));
@@ -105,12 +112,31 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     assert.ok(saved.camera?.position);
     await shot(page, '03_probe_comment.png');
 
-    // display modes
-    await page.click('#display-mode button[data-value="body"]');
-    await page.click('#color-mode button[data-value="diameter"]');
+    // the probe mark shows in every panel
+    const marks = await page.evaluate(() => [window.__mvcad.left, window.__mvcad.right].map((vp) => vp.probeMarker.userData.items.length));
+    assert.deepEqual(marks, [1, 1], 'a probe in one view leaves a mark in both');
+
+    // Plot panel: zone layers, colour, translucency
+    await setLayers(page, 'body');
+    await page.selectOption('#color-select', 'diameter');
+    assert.equal(await state(page, 's.display.color'), 'diameter');
     await shot(page, '04_body_by_diameter.png');
-    await page.click('#display-mode button[data-value="both"]');
-    await page.click('#color-mode button[data-value="label"]');
+    await setLayers(page, 'both');
+    assert.equal(await state(page, 's.display.translucent'), true);
+    await page.selectOption('#color-select', 'label');
+
+    // view drop-down: one panel or side by side
+    await page.selectOption('#view-select', 'model');
+    assert.equal(await page.getAttribute('#workspace', 'data-layout'), 'model');
+    assert.equal(await page.isVisible('#left-panel'), false);
+    await page.waitForTimeout(100);
+    const wide = (await page.locator('#right-host canvas').boundingBox()).width;
+    assert.ok(wide > 1000, `the model fills the workspace (${wide} px)`);
+    await page.selectOption('#view-select', 'reference');
+    assert.equal(await page.isVisible('#right-panel'), false);
+    await page.selectOption('#view-select', 'split');
+    assert.equal(await page.isVisible('#left-panel'), true);
+    assert.equal(await page.isVisible('#right-panel'), true);
 
     // section slab on both panels
     await page.check('#section-on');
@@ -120,7 +146,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
 
     // slice page: slider + arrow keys
     // no Slice tab: agent views (layout "slice") and #/slice open the overlay
-    assert.equal(await page.locator('#tabs button[data-page="slice"]').count(), 0);
+    assert.equal(await page.locator('[data-page="slice"], [data-panel="slice"]').count(), 0);
     await page.evaluate(() => window.__mvcad.setPage('slice'));
     await page.waitForTimeout(500);
     const before = await state(page, 's.sliceIndex');
@@ -141,7 +167,12 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.waitForFunction(() => window.__mvcad.state.probe?.panel === 'slice');
     await shot(page, '06_slice.png');
 
-    // agent views: listed under "To check" in the left panel
+    // the slice overlay closes back to the 3D review
+    await page.click('#slice-close');
+    await page.waitForFunction(() => window.__mvcad.state.page === 'review');
+
+    // agent views: listed under "To check" in the side panel
+    await page.click('#ribbon [data-panel="check"]');
     await shot(page, '07_views.png');
     if (demo) {
       await page.click('#view-list [data-view="spot_A"]');
@@ -156,7 +187,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
       await tab.locator('table tr').nth(1).waitFor();
       await shot(tab, '10_custom_page.png');
       await tab.close();
-      await page.click('#tabs button[data-page="review"]');
+      await page.click('#slice-close');
     }
 
     // the case name in the header is edited in place and saved to case.json
@@ -165,15 +196,27 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.waitForFunction(() => window.__mvcad.state.case?.name === 'Renamed case');
     assert.equal(JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8')).name, 'Renamed case');
 
-    // comments page: resolve one
-    await page.click('#tabs button[data-page="comments"]');
-    await page.locator('#page-comments .comment-item').first().waitFor();
+    // Probe At: a typed point, like Tecplot
+    await page.click('#probe-at-button');
+    assert.equal(await state(page, 's.panel'), 'probe');
+    const target = await page.evaluate(() => { const b = window.__mvcad.state.case.domain; return b.max.map((v, k) => Math.round((v + b.min[k]) / 2)); });
+    for (const [k, a] of ['x', 'y', 'z'].entries()) await page.fill(`#probe-at-${a}`, String(target[k]));
+    await page.click('#probe-at-go');
+    await page.waitForFunction((t) => window.__mvcad.state.probe?.typed && window.__mvcad.state.probe.position.join() === t.join(), target);
+    assert.ok((await state(page, 's.probe')).segment !== undefined, 'Probe At names the nearest segment');
+    await shot(page, '10b_probe_at.png');
+
+    // comments panel: resolve one
+    await page.click('#ribbon [data-panel="comments"]');
+    await page.click('#comment-filter button[data-value="all"]');
+    await page.locator('#comment-list .comment-item').first().click();
     await shot(page, '11_comments.png');
-    await page.locator('#page-comments .comment-item .primary-button', { hasText: 'Mark resolved' }).first().click();
+    await page.locator('#comment-list .comment-item .primary-button', { hasText: 'Mark resolved' }).first().click();
     await page.waitForFunction(() => window.__mvcad.state.comments.some((c) => c.status === 'resolved'));
 
-    // domain page: L* and grid
-    await page.click('#tabs button[data-page="domain"]');
+    // domain: L* and grid
+    await page.click('#ribbon [data-panel="domain"]');
+    await page.waitForFunction(() => window.__mvcad.state.page === 'domain');
     await page.fill('#lstar', '5.2');
     await page.fill('#grid-dx', '0.4');
     await page.click('#domain-save');
@@ -184,7 +227,8 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await shot(page, '12_domain.png');
 
     // live reload: the agent writes a new stage and answers the comment
-    await page.click('#tabs button[data-page="review"]');
+    await page.click('#ribbon [data-panel="stages"]');
+    await page.waitForFunction(() => window.__mvcad.state.page === 'review');
     const stages = JSON.parse(await readFile(join(caseDir, 'stages', 'stages.json'), 'utf8'));
     const src = stages.stages.find((s) => s.id === stageId);
     const data = JSON.parse(await readFile(join(caseDir, 'stages', src.file), 'utf8'));
@@ -201,11 +245,12 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.waitForFunction(() => window.__mvcad.state.comments.some((c) => c.replies?.some((r) => r.text === 'e2e: split it in 05_live')), null, { timeout: 15000 });
     await page.click('.stage-row[data-id="05_live"]');
     await page.waitForFunction(() => window.__mvcad.state.perf.stage?.id === '05_live');
+    await page.click('#ribbon [data-panel="comments"]');
     await page.click('#comment-filter button[data-value="all"]');
     await shot(page, '13_live_reload.png');
 
     // build page (the CLI is a missing stand-in here, so the button reports that)
-    await page.click('#tabs button[data-page="build"]');
+    await page.click('#ribbon [data-panel="build"]');
     // pick the save folder with the folder browser
     await page.click('#page-build .out-row button');
     await page.locator('.folder-picker .folder-path').waitFor();
@@ -222,6 +267,18 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.press('#page-build .out-dir', 'Enter');
     await page.waitForFunction(() => window.__mvcad.state.case?.output_dir === 'export');
     await shot(page, '14_build.png');
+
+    // pressing the open section again hides the right panel; Ctrl+Shift+B brings it back
+    const closed = (cls) => page.evaluate((c) => document.querySelector('#main').classList.contains(c), cls);
+    await page.click('#ribbon [data-panel="build"]');
+    assert.ok(await closed('right-closed'));
+    await page.keyboard.press('Control+Shift+b');
+    assert.ok(!(await closed('right-closed')));
+    // Ctrl+B hides and shows the Plot panel
+    await page.keyboard.press('Control+b');
+    assert.ok(await closed('sidebar-closed'));
+    await page.keyboard.press('Control+b');
+    assert.ok(!(await closed('sidebar-closed')));
 
     assert.deepEqual(errors, [], 'no console errors');
   } finally {
@@ -250,13 +307,13 @@ test('viewer performance at 15k segments / 1M points', { skip: skip || (process.
     const frames = {};
     frames.moving_coarse = await page.evaluate(() => window.__mvcad.benchmark({ frames: 20, moving: true }));
     for (const mode of ['lines', 'body', 'both']) {
-      await page.click(`#display-mode button[data-value="${mode}"]`);
+      await setLayers(page, mode);
       frames[mode] = await page.evaluate(() => window.__mvcad.benchmark({ frames: 12 }));
     }
     const box = await page.locator('#right-host canvas').boundingBox();
     const pick = {};
     for (const mode of ['body', 'lines']) {
-      await page.click(`#display-mode button[data-value="${mode}"]`);
+      await setLayers(page, mode);
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await page.waitForTimeout(300);
       pick[mode] = await state(page, '({ ms: s.perf.pickMs, segment: s.probe?.segment })');

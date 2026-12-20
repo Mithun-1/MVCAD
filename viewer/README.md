@@ -13,12 +13,31 @@ The server binds to `127.0.0.1` only, opens the default browser (unless `--no-op
 free port if 5180 is busy, and stops with Ctrl+C. Everything the agent writes into the case folder shows
 up live: the page listens for file changes and reloads only the piece that changed, keeping the camera.
 
-## Pages
+## Layout
 
-| Page | What it shows |
+- **Ribbon** (under the title): *Pipeline stages*, *In vivo reference*, *To check* (agent views and flagged
+  segments), *Probe*, *Probe At…*, *Comments*, *Domain*, *Build*. A button opens its section in the right
+  panel; pressing it again closes the panel. Badges show the to-check count, open comments and the build state.
+- **Plot panel** (left), after Tecplot's Plot sidebar:
+  - *View*: Side by side, In vivo reference, or Model. A probe mark (magenta crosshair) is drawn in every
+    panel, so a point probed in one view shows in the other. *Link cameras* (side by side only).
+  - *Snap to orientation view*: X/Z, X/Y, Y/Z, isometric, Fit.
+  - *Show zone layers*: Centerlines, Body, Flags, and *Color* by label (A red, V blue, C grey, unlabelled
+    slate), by diameter (viridis) or one colour per segment (good for seeing wrong connections).
+  - *Show effects*: *Translucency* makes the body see-through (the slider sets how much).
+  - *Section view*: clips all panels to an axis-aligned slab; along the stack axis it also moves the stack
+    slice and shows the slice number.
+- **Workspace**: the in vivo reference (`reference/references.json`: STL/GLB surfaces, the stack as an
+  image plane at the current slice) and the model (the selected stage). Centerlines are drawn exactly; the
+  body is a quick tube preview. Flagged segments are orange with a ring marker; segments highlighted by a
+  view or with *Mark seg* are magenta.
+
+| Section | What it shows |
 | --- | --- |
-| **Review** | Left: the items of `reference/references.json` (STL/GLB surfaces, the stack as an image plane at the current slice). Right: the stage timeline (`stages/stages.json`) and the selected stage. Cameras are linked (toggle). Centerlines are drawn exactly; the body is a quick tube preview. |
-| **Slice overlay** (no tab: opened by an agent view with `layout: "slice"`, or `#/slice`) | Left: the stack slice with the model's cross-sections and the centerline points of the slab drawn on it. Right: the model clipped to a slab around the slice. The Section slider (it shows the slice number) and the arrow keys (Shift = 5) move the slice. Wheel zooms, drag pans, double-click resets. |
+| **Pipeline stages** | The stage checklist (`stages/stages.json`); the eye shows a stage in the model panel. |
+| **In vivo reference** | The reference items with show/hide and opacity. |
+| **To check** | The agent's views (`views/`) and the flagged segments. A view with `layout: "slice"` opens the **slice overlay**: the stack slice with the model's cross-sections drawn on it, beside the model clipped to a slab (Section slider or arrow keys move the slice; *Close slice* goes back). |
+| **Probe** | The last probed point. **Probe At…** takes typed X/Y/Z (µm, model frame) and probes there, like Tecplot. |
 | **Comments** | All comments with status, agent replies, reply box, resolve / reopen. |
 | **Domain** | Edit domain min/max, L* (µm), grid dx or NX, surface mesh size. The box is drawn live in both panels (orange). Shows L/dx per axis, whether it is whole, L/L*. Save writes `case.json` (PUT /api/case). |
 | **Build** | Pick the folder to save the model in (*Browse…* lists the folders on this computer; saved as `output_dir` in `case.json`), start the full build in the background (`node mvcad.mjs build <case> --background`), see its state, the outputs and the log. |
@@ -28,16 +47,11 @@ Side panels: drag an inner edge to resize, drag it to the window edge (or double
 Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). A click (no drag) probes.
 Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc clears the probe.
 
-**Display (right panel, below Comments).** *Show* lines / body / both (both = see-through body over the lines). *Color* by label
-(A red, V blue, C grey, unlabelled slate), by diameter (viridis) or one colour per segment (good for
-seeing wrong connections). Flagged segments are orange with a ring marker; segments highlighted by a
-view or with *Mark seg* are magenta. *Section* clips both panels to an axis-aligned slab; along the
-stack axis it also moves the stack slice.
-
-**Probe.** Click the model: the body is hit-tested analytically (or, in lines mode, the nearest
+**Probe.** Click the model: the body is hit-tested analytically (or, with the body hidden, the nearest
 centerline point within 9 px), giving the point, segment id, label, local diameter, junction, flag.
 Click the reference: the surface or the stack plane (with pixel and intensity) and the nearest model
-segment within 25 µm. Click a slice: the image pixel, intensity and nearest segment. *Comment here*
+segment within 25 µm. Click a slice: the image pixel, intensity and nearest segment. *Probe At…* gives the
+nearest segment at any distance and the image pixel when the point is inside the stack. *Comment here*
 saves a comment with the stage, view, panel, segment and camera, and a pin appears in every panel.
 
 ## The body preview (speed over exactness)

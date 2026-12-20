@@ -28,124 +28,66 @@
         </div>
         <input class="document-title" id="case-title" type="text" value="" placeholder="Case name" aria-label="Case name" spellcheck="false" autocomplete="off" title="Case name: click to edit" />
         <div class="live-status" id="live-status" title="Live reload: the viewer refreshes when the agent writes case files"><i></i><span>connecting</span></div>
-        <button class="sidebar-toggle right" id="right-toggle" type="button" aria-controls="right-sidebar" aria-expanded="true" title="Hide right panel (Ctrl/⌘ Shift B)">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
-            <path d="M15 4.5v15" />
-          </svg>
-        </button>
       </header>
 
-      <div class="menubar">
-        <nav class="page-tabs" id="tabs" aria-label="Pages">
-          <button data-page="review" class="active">Review</button>
-          <button data-page="comments">Comments <span class="tab-count" id="comments-count"></span></button>
-          <button data-page="domain">Domain</button>
-          <button data-page="build">Build <span class="tab-chip" id="build-chip"></span></button>
-        </nav>
+      <div class="ribbon" id="ribbon" role="toolbar" aria-label="Commands">
+        <div class="ribbon-group" data-group="model">
+          <button class="ribbon-button" type="button" data-panel="stages" aria-pressed="false" title="Pipeline stages: the build steps, pick one to show"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5 2.5-2.5"/></svg><span class="ribbon-label">Pipeline<br>stages</span></button>
+          <button class="ribbon-button" type="button" data-panel="refs" aria-pressed="false" title="In vivo reference: Reference STL and Z stack"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></svg><span class="ribbon-label">In vivo<br>reference</span></button>
+          <button class="ribbon-button" type="button" data-panel="check" aria-pressed="false" title="Spots the agent wants you to look at, and flagged segments"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg><span class="ribbon-label">To<br>check</span><span class="ribbon-badge" id="check-count"></span></button>
+        </div>
+        <div class="ribbon-sep"></div>
+        <div class="ribbon-group" data-group="inspect">
+          <button class="ribbon-button" type="button" data-panel="probe" aria-pressed="false" title="Probe: click a panel to read a point"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg><span class="ribbon-label">Probe</span></button>
+          <button class="ribbon-button" type="button" id="probe-at-button" title="Probe at a typed point (x, y, z in µm)"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="M10 2v4M10 14v4M2 10h4M14 10h4"/><path d="m15 21 6-6-2-2-6 6v2h2z"/></svg><span class="ribbon-label">Probe<br>At…</span></button>
+          <button class="ribbon-button" type="button" data-panel="comments" aria-pressed="false" title="Review comments for the agent"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5z"/><path d="M8 9h8M8 12h5"/></svg><span class="ribbon-label">Comments</span><span class="ribbon-badge" id="comments-count"></span></button>
+        </div>
+        <div class="ribbon-sep"></div>
+        <div class="ribbon-group" data-group="case">
+          <button class="ribbon-button" type="button" data-panel="domain" aria-pressed="false" title="Computational domain, L*, grid and mesh size"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg><span class="ribbon-label">Domain</span></button>
+          <button class="ribbon-button" type="button" data-panel="build" aria-pressed="false" title="Full model build: save folder, start, outputs"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6l4 4M3 21l9-9"/><path d="m13 3 8 8-3 3-8-8 3-3z"/></svg><span class="ribbon-label">Build</span><span class="ribbon-badge chip" id="build-chip"></span></button>
+        </div>
       </div>
 
       <main class="main-layout" id="main">
         <div class="resize-handle left" data-side="left" role="separator" aria-orientation="vertical" aria-controls="left-sidebar" title="Drag to resize; drag to the edge to hide"></div>
         <div class="resize-handle right" data-side="right" role="separator" aria-orientation="vertical" aria-controls="right-sidebar" title="Drag to resize; drag to the edge to hide"></div>
-        <aside class="design-sidebar" id="left-sidebar">
-          <section class="side-section" id="stages-section">
-            <div class="panel-heading"><h2>Pipeline stages</h2><span class="muted small" id="stages-note"></span></div>
-            <ol class="stage-list" id="stage-list"></ol>
-          </section>
-          <section class="side-section" id="refs-section">
-            <div class="panel-heading"><h2>In vivo reference</h2></div>
-            <ul class="ref-list" id="ref-list"></ul>
-          </section>
-          <section class="side-section grow" id="flags-section">
-            <div class="panel-heading"><h2>To check</h2><span class="muted small" id="flags-note"></span></div>
-            <ul class="flag-list view-list" id="view-list"></ul>
-            <ul class="flag-list" id="flag-list"></ul>
-          </section>
-          <section class="side-section grow hidden" id="domain-form-section"></section>
-        </aside>
-
-        <section class="workspace" id="workspace" data-layout="split">
-          <div class="view-notes hidden" id="view-notes">
-            <div class="view-notes-head"><span class="view-notes-kicker">VIEW</span><strong id="view-notes-title"></strong><button class="icon-button" id="view-notes-close" title="Back to the overview">×</button></div>
-            <div class="view-notes-body" id="view-notes-body"></div>
-          </div>
-          <div class="panel" id="left-panel">
-            <div class="canvas-host" id="left-host"></div>
-            <div class="slice-host hidden" id="slice-host">
-              <div class="slice-controls" id="slice-controls">
-                <label class="check"><input type="checkbox" data-show="image" checked /> Image</label>
-                <label class="check"><input type="checkbox" data-show="sections" checked /> Model sections</label>
-                <label class="check"><input type="checkbox" data-show="dots" checked /> Centerline points</label>
-                <input type="range" id="slice-opacity" min="0" max="1" step="0.05" value="0.3" title="Fill opacity of the model sections" />
-              </div>
+        <aside class="design-sidebar plot-panel" id="left-sidebar">
+          <div class="panel-heading"><h2>Plot</h2></div>
+          <div class="plot-body" id="toolbar">
+            <select class="plot-select" id="view-select" aria-label="Views shown">
+              <option value="split">Side by side</option>
+              <option value="reference">In vivo reference</option>
+              <option value="model">Model</option>
+            </select>
+            <label class="check link-check" title="Move both views together"><input type="checkbox" id="link-cameras" checked /> Link cameras</label>
+            <h3>Snap to orientation view</h3>
+            <div class="snap-buttons" id="view-buttons">
+              <button type="button" data-view="front" title="Look along +y: x across, z up"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path d="M7 5v19h19" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="10" y="11" font-size="9" fill="currentColor">Z</text><text x="19" y="21" font-size="9" fill="currentColor">X</text></svg></button>
+              <button type="button" data-view="top" title="Look along -z: x across, y up"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path d="M7 5v19h19" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="10" y="11" font-size="9" fill="currentColor">Y</text><text x="19" y="21" font-size="9" fill="currentColor">X</text></svg></button>
+              <button type="button" data-view="right" title="Look along -x: y across, z up"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path d="M7 5v19h19" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="10" y="11" font-size="9" fill="currentColor">Z</text><text x="19" y="21" font-size="9" fill="currentColor">Y</text></svg></button>
+              <button type="button" data-view="iso" title="Isometric view"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 16V5M15 16l-9 6M15 16l9 6" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="17" y="10" font-size="8" fill="currentColor">Z</text><text x="3" y="18" font-size="8" fill="currentColor">X</text><text x="22" y="18" font-size="8" fill="currentColor">Y</text></svg></button>
+              <button type="button" data-view="fit" class="snap-fit" title="Fit the domain">Fit</button>
             </div>
-            <div class="viewport-heading"><span class="workspace-dot"></span><span id="left-kicker">IN VIVO REFERENCE</span><span class="viewport-heading-divider">/</span><span id="left-title"></span></div>
-            <div class="empty-state hidden" id="left-empty"></div>
-            <div class="panel-legend" id="left-legend"></div>
-          </div>
-          <div class="panel" id="right-panel">
-            <div class="canvas-host" id="right-host"></div>
-            <div class="viewport-heading"><span class="workspace-dot model"></span><span id="right-kicker">MODEL</span><span class="viewport-heading-divider">/</span><span id="right-title"></span></div>
-            <div class="stage-stepper" id="stage-stepper"></div>
-            <div class="empty-state hidden" id="right-empty"></div>
-            <img class="stage-image hidden" id="stage-image" alt="" />
-            <div class="panel-legend" id="right-legend"></div>
-            <div class="busy hidden" id="right-busy">Loading…</div>
-          </div>
-        </section>
-
-        <aside class="properties-sidebar" id="right-sidebar">
-          <section class="side-section" id="probe-section">
-            <div class="panel-heading"><h2>Probe</h2></div>
-            <div class="probe-body" id="probe-body"></div>
-          </section>
-          <section class="side-section grow" id="comments-section">
-            <div class="panel-heading">
-              <h2>Comments</h2>
-              <div class="segmented small" id="comment-filter">
-                <button data-value="open" class="active">Open</button>
-                <button data-value="all">All</button>
-              </div>
+            <h3>Show zone layers</h3>
+            <label class="check"><input type="checkbox" id="layer-lines" checked /> Centerlines</label>
+            <label class="check"><input type="checkbox" id="layer-body" checked /> Body</label>
+            <label class="check"><input type="checkbox" id="show-flags" checked /> Flags</label>
+            <label class="plot-field">Color
+              <select class="plot-select" id="color-select">
+                <option value="label">Label (A red, V blue, C grey)</option>
+                <option value="diameter">Diameter</option>
+                <option value="segment">Segment (one colour each)</option>
+              </select>
+            </label>
+            <h3>Show effects</h3>
+            <div class="plot-line">
+              <label class="check" title="See through the model body"><input type="checkbox" id="translucency" /> Translucency</label>
+              <input type="range" id="translucency-value" min="0.05" max="0.95" step="0.05" value="0.5" aria-label="How see-through the body is" title="How see-through the body is" />
             </div>
-            <ul class="comment-list" id="comment-list"></ul>
-          </section>
-          <section class="side-section display-section" id="toolbar">
-            <div class="panel-heading"><h2>Display</h2></div>
-            <div class="display-body">
-              <div class="tool-row" title="What to draw for centerline stages">
-                <span class="tool-label">Show</span>
-                <div class="segmented" id="display-mode">
-                  <button data-value="lines">Lines</button>
-                  <button data-value="body">Body</button>
-                  <button data-value="both">Both</button>
-                </div>
-              </div>
-              <div class="tool-row">
-                <span class="tool-label">Color</span>
-                <div class="segmented" id="color-mode">
-                  <button data-value="label" title="A red, V blue, C grey">Label</button>
-                  <button data-value="diameter">Diameter</button>
-                  <button data-value="segment" title="One colour per segment: wrong connections stand out">Segment</button>
-                </div>
-              </div>
-              <div class="tool-row">
-                <span class="tool-label">View</span>
-                <div class="segmented" id="view-buttons">
-                  <button data-view="fit" title="Fit the domain">Fit</button>
-                  <button data-view="iso">Iso</button>
-                  <button data-view="front" title="Look along +y">Front</button>
-                  <button data-view="top" title="Look along -z">Top</button>
-                  <button data-view="right" title="Look along -x">Right</button>
-                </div>
-              </div>
-              <div class="tool-row checks">
-                <span class="tool-label"></span>
-                <label class="check"><input type="checkbox" id="show-flags" checked /> Flags</label>
-                <label class="check" title="Move both panels together"><input type="checkbox" id="link-cameras" checked /> Link cameras</label>
-              </div>
-              <div class="tool-row section-tools" id="section-tools">
-                <span class="tool-label">Section</span>
+            <h3>Section view</h3>
+            <div class="plot-section">
+              <div class="section-tools" id="section-tools">
                 <div class="tool-stack">
                   <div class="tool-line">
                     <label class="check" title="Axis-aligned clip slab on both panels"><input type="checkbox" id="section-on" /> On</label>
@@ -165,11 +107,73 @@
                 </div>
               </div>
             </div>
-          </section>
+          </div>
         </aside>
 
-        <section class="doc-page hidden" id="page-comments"></section>
-        <section class="doc-page hidden" id="page-build"></section>
+        <section class="workspace" id="workspace" data-layout="split">
+          <div class="view-notes hidden" id="view-notes">
+            <div class="view-notes-head"><span class="view-notes-kicker">VIEW</span><strong id="view-notes-title"></strong><button class="icon-button" id="view-notes-close" title="Back to the overview">×</button></div>
+            <div class="view-notes-body" id="view-notes-body"></div>
+          </div>
+          <div class="panel" id="left-panel">
+            <div class="canvas-host" id="left-host"></div>
+            <div class="slice-host hidden" id="slice-host">
+              <div class="slice-controls" id="slice-controls">
+                <label class="check"><input type="checkbox" data-show="image" checked /> Image</label>
+                <label class="check"><input type="checkbox" data-show="sections" checked /> Model sections</label>
+                <label class="check"><input type="checkbox" data-show="dots" checked /> Centerline points</label>
+                <input type="range" id="slice-opacity" min="0" max="1" step="0.05" value="0.3" title="Fill opacity of the model sections" />
+                <button class="secondary-button small" type="button" id="slice-close" title="Back to the 3D review">Close slice</button>
+              </div>
+            </div>
+            <div class="viewport-heading"><span class="workspace-dot"></span><span id="left-kicker">IN VIVO REFERENCE</span><span class="viewport-heading-divider">/</span><span id="left-title"></span></div>
+            <div class="empty-state hidden" id="left-empty"></div>
+            <div class="panel-legend" id="left-legend"></div>
+          </div>
+          <div class="panel" id="right-panel">
+            <div class="canvas-host" id="right-host"></div>
+            <div class="viewport-heading"><span class="workspace-dot model"></span><span id="right-kicker">MODEL</span><span class="viewport-heading-divider">/</span><span id="right-title"></span></div>
+            <div class="stage-stepper" id="stage-stepper"></div>
+            <div class="empty-state hidden" id="right-empty"></div>
+            <img class="stage-image hidden" id="stage-image" alt="" />
+            <div class="panel-legend" id="right-legend"></div>
+            <div class="busy hidden" id="right-busy">Loading…</div>
+          </div>
+        </section>
+
+        <aside class="properties-sidebar" id="right-sidebar">
+          <section class="side-panel hidden" data-panel="stages" id="panel-stages">
+            <div class="panel-heading"><h2>Pipeline stages</h2><span class="muted small" id="stages-note"></span></div>
+            <ol class="stage-list" id="stage-list"></ol>
+          </section>
+          <section class="side-panel hidden" data-panel="refs" id="panel-refs">
+            <div class="panel-heading"><h2>In vivo reference</h2></div>
+            <ul class="ref-list" id="ref-list"></ul>
+          </section>
+          <section class="side-panel hidden" data-panel="check" id="panel-check">
+            <div class="panel-heading"><h2>To check</h2><span class="muted small" id="flags-note"></span></div>
+            <ul class="flag-list view-list" id="view-list"></ul>
+            <ul class="flag-list" id="flag-list"></ul>
+          </section>
+          <section class="side-panel hidden" data-panel="probe" id="panel-probe">
+            <div class="panel-heading"><h2>Probe</h2><button class="secondary-button small" type="button" id="probe-at-toggle" title="Probe at a typed point">Probe At…</button></div>
+            <div class="probe-at hidden" id="probe-at"></div>
+            <div class="probe-body" id="probe-body"></div>
+          </section>
+          <section class="side-panel hidden" data-panel="comments" id="panel-comments">
+            <div class="panel-heading"><h2>Comments</h2><div class="segmented small" id="comment-filter">
+                <button data-value="open" class="active">Open</button>
+                <button data-value="all">All</button>
+              </div>
+            </div>
+            <ul class="comment-list" id="comment-list"></ul>
+          </section>
+          <section class="side-panel hidden" data-panel="domain" id="domain-form-section"></section>
+          <section class="side-panel hidden" data-panel="build" id="panel-build">
+            <div class="panel-heading"><h2>Full model</h2><span class="state-chip" id="build-state"></span></div>
+            <div class="build-body" id="page-build"></div>
+          </section>
+        </aside>
       </main>
 
       <footer class="statusbar">

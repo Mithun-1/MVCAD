@@ -1,33 +1,11 @@
-// The document pages: Comments, Build, and the Domain form (shown in the left sidebar).
+// The Build and Domain sections of the side panel.
 import * as C from '../lib/case.js';
 import { $, h, toast, fmt, codeSplit, fill } from './dom.js';
 
 const AXES = ['x', 'y', 'z'];
-let commentFilter = 'all';
 
-export function refresh(app, page, force = false) {
-  if (!force && app.state.page !== page) return;
-  if (page === 'comments') renderCommentsPage(app);
+export function refresh(app, page) {
   if (page === 'build') renderBuild(app);
-}
-
-// ---------------------------------------------------------------- comments
-function renderCommentsPage(app) {
-  const root = $('#page-comments');
-  const { state } = app;
-  const counts = {};
-  for (const c of state.comments) counts[c.status ?? 'open'] = (counts[c.status ?? 'open'] ?? 0) + 1;
-  const filters = ['all', 'open', 'addressed', 'resolved', 'wontfix'];
-  const list = state.comments.filter((c) => commentFilter === 'all' || (c.status ?? 'open') === commentFilter).slice().reverse();
-  fill(root, 
-    h('h1', { text: 'Comments' }),
-    h(
-      'div',
-      { class: 'segmented', style: { marginBottom: '14px' } },
-      ...filters.map((f) => h('button', { class: f === commentFilter ? 'active' : '', onclick: () => ((commentFilter = f), renderCommentsPage(app)) }, `${f} ${f === 'all' ? state.comments.length : (counts[f] ?? 0)}`)),
-    ),
-    list.length ? h('ul', { class: 'comment-table', style: { listStyle: 'none', padding: 0, margin: 0 } }, ...list.map((c) => app.commentItem(c, { compact: false }))) : h('p', { class: 'empty-note', style: { padding: 0 }, text: state.comments.length ? 'Nothing with this status.' : 'No comments yet. Click a point on the model to add one.' }),
-  );
 }
 
 // ---------------------------------------------------------------- build
@@ -96,9 +74,12 @@ function renderBuild(app) {
     c?.Lstar_um ? `L* ${c.Lstar_um} µm` : null,
   ].filter(Boolean).join(' · ');
   const log = b.log_tail ?? b.last_spawn?.output ?? '';
+  const chip = $('#build-state');
+  chip.className = `state-chip ${stateName}`;
+  chip.textContent = running && s.step ? `running · ${s.step}` : stateName;
+  chip.title = chip.textContent;
   fill(
     root,
-    h('div', { class: 'build-head' }, h('h1', { text: 'Full model' }), h('span', { class: `state-chip ${stateName}`, text: running && s.step ? `running · ${s.step}` : stateName })),
     h('label', { class: 'field', text: 'Save to' }),
     h('div', { class: 'out-row' }, dirField, h('button', { class: 'secondary-button', disabled: running || !c, onclick: () => (picker ? ((picker = null), renderBuild(app)) : browse(dirField.value)) }, picker ? 'Close' : 'Browse…')),
     picker

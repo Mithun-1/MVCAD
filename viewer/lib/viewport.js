@@ -71,6 +71,32 @@ function getTextures() {
       c.fillStyle = '#fff';
       c.fill();
     }),
+    probe: markerTexture((c, s) => {
+      // a crosshair with a dark rim so it reads on light and dark backgrounds; white parts take the colour
+      const arms = [
+        [0.06, 0.5, 0.34, 0.5],
+        [0.66, 0.5, 0.94, 0.5],
+        [0.5, 0.06, 0.5, 0.34],
+        [0.5, 0.66, 0.5, 0.94],
+      ];
+      for (const [width, style] of [
+        [0.16, '#000'],
+        [0.08, '#fff'],
+      ]) {
+        c.strokeStyle = style;
+        c.lineWidth = s * width;
+        c.lineCap = 'round';
+        c.beginPath();
+        for (const [a, b, d, e] of arms) {
+          c.moveTo(a * s, b * s);
+          c.lineTo(d * s, e * s);
+        }
+        c.stroke();
+        c.beginPath();
+        c.arc(s / 2, s / 2, s * 0.2, 0, Math.PI * 2);
+        c.stroke();
+      }
+    }),
   });
 }
 
@@ -154,7 +180,7 @@ export class Viewport {
     this.pins = markerPoints(t.pin, 22);
     this.flags = markerPoints(t.ring, 20);
     this.highlights = markerPoints(t.ring, 26);
-    this.probeMarker = markerPoints(t.cross, 26);
+    this.probeMarker = markerPoints(t.probe, 34);
     this.overlay.add(this.flags, this.highlights, this.pins, this.probeMarker);
     this.domainBox = null;
     this.draftBox = null;

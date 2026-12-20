@@ -50,11 +50,12 @@ const state = {
   stackError: null,
   selectedStage: null,
   followLatest: true,
-  display: { mode: 'both', color: 'label', flags: true },
+  display: { lines: true, body: true, color: 'label', flags: true, translucent: false, opacity: 0.5 },
   section: { on: false, axis: 'y', center: 0, thickness: 10 },
   sliceIndex: 0,
   sliceInModel: false,
   page: 'review',
+  panel: 'stages',
   activeView: 'overview',
   layout: 'split',
   leftSource: 'reference',
@@ -259,7 +260,6 @@ async function reloadComments() {
   }
   renderComments();
   updatePins();
-  pages.refresh(app, 'comments');
 }
 async function reloadBuild() {
   try {
@@ -270,7 +270,7 @@ async function reloadBuild() {
   const chip = $('#build-chip');
   const s = state.build?.status?.state;
   chip.textContent = s && s !== 'idle' ? s : '';
-  chip.className = `tab-chip ${s ?? ''}`;
+  chip.className = `ribbon-badge chip ${s ?? ''}`;
   pages.refresh(app, 'build');
 }
 
@@ -464,10 +464,10 @@ function colorOptions() {
 const colorKey = () => `${state.display.color}|${state.display.flags}|${[...state.highlight.segments].join(',')}`;
 function applyDisplay(visual) {
   if (visual.kind !== 'centerlines') return;
-  const mode = state.display.mode;
-  visual.lines.object.visible = mode !== 'body';
-  visual.body.object.visible = mode !== 'lines';
-  visual.body.setOpacity(mode === 'both' ? 0.5 : 1);
+  const d = state.display;
+  visual.lines.object.visible = d.lines;
+  visual.body.object.visible = d.body;
+  visual.body.setOpacity(d.translucent ? d.opacity : 1);
   const key = colorKey();
   if (visual.colorKey !== key) {
     const colorer = segmentColorer(visual.data.cl, colorOptions());
@@ -700,7 +700,7 @@ function updateHighlights() {
   if (sel?.position) pts.push({ position: sel.position, color: '#ffb000' });
   for (const vp of viewports) {
     vp.highlights.userData.set(pts);
-    vp.probeMarker.userData.set(state.probe?.position ? [{ position: state.probe.position, color: '#101010' }] : []);
+    vp.probeMarker.userData.set(state.probe?.position ? [{ position: state.probe.position, color: '#ff2d8a' }] : []);
     vp.requestRender();
   }
   sliceView.probe = state.probe?.position ?? null;
@@ -818,8 +818,8 @@ function probeModelNow({ x, y, ray, viewport }) {
   let result = null;
   if (visual) {
     const cl = visual.data.cl;
-    const bodyOn = state.display.mode !== 'lines',
-      linesOn = state.display.mode !== 'body';
+    const bodyOn = state.display.body,
+      linesOn = state.display.lines;
     if (bodyOn) {
       const hit = pickBody(cl, visual.body, ray.origin, ray.direction, clip);
       if (hit) {
@@ -930,6 +930,7 @@ function probeFromSlice(info) {
 }
 function setProbe(probe) {
   state.probe = probe;
+  if (probe && state.panel !== 'probe') setPanel('probe');
   state.commenting = false;
   renderProbe();
   updateHighlights();
@@ -954,6 +955,55 @@ function onMotion(moving, source) {
 }
 for (const vp of viewports) vp.on('motion', onMotion);
 
+// Probe At…: type a model-frame point (µm), like Tecplot's Probe At dialog.
+function showProbeAt(show) {
+  const box = $('#probe-at');
+  box.classList.toggle('hidden', !show);
+  $('#probe-at-toggle').setAttribute('aria-pressed', String(show));
+  if (!show) return;
+  const start =
+    state.probe?.position ??
+    (() => {
+      const b = domainBox();
+      return b.isEmpty() ? [0, 0, 0] : b.getCenter(new THREE.Vector3()).toArray().map((v) => Math.round(v * 10) / 10);
+    })();
+  const inputs = AXES.map((a, k) => h('input', { type: 'number', step: 'any', value: String(start[k]), 'aria-label': a, id: `probe-at-${a}` }));
+  const go = () => {
+    const p = inputs.map((i) => Number(i.value));
+    if (!p.every(Number.isFinite)) return toast('Type three numbers (µm).', { error: true });
+    probeAt(p);
+  };
+  for (const i of inputs)
+    i.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') go();
+      if (e.key === 'Escape') showProbeAt(false);
+    });
+  fill(
+    box,
+    h('div', { class: 'probe-at-grid' }, ...AXES.flatMap((a, k) => [h('label', { for: `probe-at-${a}`, text: a.toUpperCase() }), inputs[k]]), h('span', { class: 'muted small', text: 'µm' })),
+    h('div', { class: 'button-row' }, h('button', { class: 'primary-button', id: 'probe-at-go', onclick: go }, 'Probe'), h('button', { class: 'secondary-button', onclick: () => showProbeAt(false) }, 'Close')),
+  );
+  requestAnimationFrame(() => inputs[0].select());
+}
+function probeAt(position) {
+  const info = { panel: 'model', typed: true, position: position.map(r3), stage: state.selectedStage };
+  const model = currentModel(right);
+  if (model) {
+    const near = nearestOnCenterline(model.data.cl, new THREE.Vector3(...position));
+    if (near) Object.assign(info, { segment: near.seg.id, label: near.seg.label, flag: near.seg.flag, diameter: near.diameter, distance: r3(near.distance), junction: near.junction });
+  }
+  if (state.stack) {
+    const [col, row, slice] = state.stack.toImage(position);
+    const c = Math.round(col),
+      r = Math.round(row),
+      k = Math.round(slice);
+    if (c >= 0 && r >= 0 && k >= 0 && c < state.stack.width && r < state.stack.height && k < state.stack.count)
+      info.image = { col: c, row: r, slice: k, intensity: pixelValue(state.stack, k, col, row) };
+  }
+  setProbe(info);
+}
+
 function renderProbe() {
   const body = $('#probe-body');
   const p = state.probe;
@@ -964,7 +1014,7 @@ function renderProbe() {
     return;
   }
   const rows = [
-    ['Panel', p.panel + (p.reference ? ` · ${p.reference}` : '')],
+    ['Panel', p.typed ? 'typed point (Probe At)' : p.panel + (p.reference ? ` · ${p.reference}` : '')],
     ['Point (µm)', fmt.xyz(p.position, 2)],
   ];
   if (p.segment !== undefined) {
@@ -1117,7 +1167,7 @@ function selectComment(id, { fly = true } = {}) {
   updatePins();
   const c = state.comments.find((x) => x.id === id);
   if (c && fly) goToComment(c);
-  pages.refresh(app, 'comments');
+  if (state.panel !== 'comments') setPanel('comments');
   $(`#comment-list [data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
 }
 function goToComment(c) {
@@ -1297,6 +1347,8 @@ function renderFlagList() {
   const visual = currentModel(right);
   const flagged = visual?.flagged ?? [];
   $('#flags-note').textContent = flagged.length ? `${flagged.length} in this stage` : '';
+  const total = flagged.length + state.views.length;
+  $('#check-count').textContent = total ? String(total) : '';
   if (!visual) {
     fill(list, state.views.length ? null : h('li', { class: 'empty-note', text: 'Nothing to check yet.' }));
     return;
@@ -1349,16 +1401,10 @@ function flyTo(position, height = null) {
 
 // ---------------------------------------------------------------- pages and views
 function setPage(page, { keepView = false } = {}) {
-  if (!['review', 'slice', 'comments', 'domain', 'build'].includes(page)) page = 'review';
+  if (!['review', 'slice', 'domain'].includes(page)) page = 'review';
   const was = state.page;
   state.page = page;
   if (!keepView && page === 'review' && state.activeView === 'slice') state.activeView = 'overview';
-  // the slice overlay has no tab of its own (agent views open it); it counts as Review
-  $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.page === (page === 'slice' ? 'review' : page)));
-  const doc = ['comments', 'build'].includes(page);
-  $('#main').classList.toggle('doc', doc);
-  $('#toolbar').classList.toggle('hidden', doc);
-  for (const p of ['comments', 'build']) $(`#page-${p}`).classList.toggle('hidden', p !== page);
   // keep other body classes (theme-dark): swap only the page-* class
   for (const c of [...document.body.classList]) if (c.startsWith('page-')) document.body.classList.remove(c);
   document.body.classList.add(`page-${page}`);
@@ -1390,13 +1436,13 @@ function setPage(page, { keepView = false } = {}) {
       $('#view-notes').classList.add('hidden');
       state.layout = 'split';
       $('#workspace').dataset.layout = 'split';
+      syncPlotPanel();
       requestAnimationFrame(() => fitAll('iso'));
     }
   }
   else setDomainDraft(null);
-  if (doc) pages.refresh(app, page, true);
   applySection();
-  if (!doc) renderPanels();
+  renderPanels();
   requestAnimationFrame(() => {
     for (const vp of viewports) vp.resize();
   });
@@ -1410,10 +1456,11 @@ function setDomainDraft(domain) {
 function applyView(view) {
   if (!view) return;
   state.activeView = view.id;
-  if (view.layout === 'comments') return setPage('comments');
+  if (view.layout === 'comments') return setPanel('comments');
   if (view.layout === 'page' || (view.page && !view.camera && !view.left && !view.right && !view.clip && !view.slice))
     return void window.open(C.caseUrl(view.page), '_blank', 'noopener');
-  state.layout = view.layout === 'single' ? 'single' : 'split';
+  state.layout = view.layout === 'single' || view.layout === 'model' ? 'model' : view.layout === 'reference' ? 'reference' : 'split';
+  syncPlotPanel();
   state.leftSource = typeof view.left?.source === 'string' ? view.left.source : 'reference';
   state.rightSource = typeof view.right?.source === 'string' ? view.right.source : 'stage';
   if (state.rightSource.startsWith('stage:') && state.stages.some((s) => `stage:${s.id}` === state.rightSource)) {
@@ -1496,6 +1543,10 @@ $('#slice-controls').addEventListener('input', (e) => {
   sliceView.draw();
 });
 $('#slice-controls').addEventListener('pointerdown', (e) => e.stopPropagation());
+$('#slice-close').addEventListener('click', () => {
+  $('#view-notes').classList.add('hidden');
+  applyView(BASE_VIEWS[0]);
+});
 $('#view-notes-close').addEventListener('click', () => {
   $('#view-notes').classList.add('hidden');
   applyView(BASE_VIEWS[0]);
@@ -1527,9 +1578,43 @@ function refreshDisplay() {
   sliceView.marks = state.highlight.points;
   sliceView.draw();
 }
-bindSegmented('#display-mode', () => state.display.mode, (v) => ((state.display.mode = v), refreshDisplay()));
-bindSegmented('#color-mode', () => state.display.color, (v) => ((state.display.color = v), refreshDisplay()));
+// ---------------------------------------------------------------- Plot panel (left, like Tecplot's)
+$('#layer-lines').addEventListener('change', (e) => ((state.display.lines = e.target.checked), refreshDisplay()));
+$('#layer-body').addEventListener('change', (e) => ((state.display.body = e.target.checked), refreshDisplay()));
 $('#show-flags').addEventListener('change', (e) => ((state.display.flags = e.target.checked), refreshDisplay()));
+$('#color-select').addEventListener('change', (e) => ((state.display.color = e.target.value), refreshDisplay()));
+$('#translucency').addEventListener('change', (e) => ((state.display.translucent = e.target.checked), syncPlotPanel(), refreshDisplay()));
+$('#translucency-value').addEventListener('input', (e) => {
+  state.display.opacity = 1 - Number(e.target.value);
+  state.display.translucent = true;
+  syncPlotPanel();
+  refreshDisplay();
+});
+$('#view-select').addEventListener('change', (e) => setLayout(e.target.value));
+// which views are shown: the in vivo reference, the model, or both side by side
+function setLayout(layout) {
+  state.layout = ['reference', 'model', 'split'].includes(layout) ? layout : 'split';
+  if (state.page !== 'slice') $('#workspace').dataset.layout = state.layout;
+  try {
+    localStorage.setItem('mvcad-layout', state.layout);
+  } catch {}
+  syncPlotPanel();
+  requestAnimationFrame(() => {
+    for (const vp of viewports) vp.resize();
+  });
+}
+function syncPlotPanel() {
+  const d = state.display;
+  $('#layer-lines').checked = d.lines;
+  $('#layer-body').checked = d.body;
+  $('#show-flags').checked = d.flags;
+  $('#color-select').value = d.color;
+  $('#translucency').checked = d.translucent;
+  $('#translucency-value').value = String(Math.round((1 - d.opacity) * 100) / 100);
+  $('#translucency-value').disabled = !d.body;
+  $('#view-select').value = state.layout;
+  $('.link-check').classList.toggle('hidden', state.layout !== 'split');
+}
 $('#link-cameras').addEventListener('change', (e) => link.set(e.target.checked, right));
 $('#view-buttons').addEventListener('click', (e) => {
   const v = e.target.closest('button')?.dataset.view;
@@ -1572,10 +1657,37 @@ $('#comment-filter').addEventListener('click', (e) => {
   renderComments();
   updatePins();
 });
-$('#tabs').addEventListener('click', (e) => {
-  const page = e.target.closest('button')?.dataset.page;
-  if (page) setPage(page);
+// ---------------------------------------------------------------- ribbon and the one side panel
+// Each big ribbon button shows its section in the side panel; pressing the open one again hides the panel.
+const PANELS = ['stages', 'refs', 'check', 'probe', 'comments', 'domain', 'build'];
+function setPanel(name, { toggle = false } = {}) {
+  if (!PANELS.includes(name)) name = 'stages';
+  const closed = $('#main').classList.contains('right-closed');
+  if (toggle && name === state.panel && !closed) return setRightPanel(false);
+  state.panel = name;
+  for (const el of $$('#right-sidebar .side-panel')) el.classList.toggle('hidden', el.dataset.panel !== name);
+  if (closed) setRightPanel(true);
+  else syncRibbon();
+  if (name === 'domain' && state.page !== 'domain') setPage('domain');
+  if (name !== 'domain' && state.page === 'domain') setPage('review');
+  if (name === 'build') pages.refresh(app, 'build');
+  try {
+    localStorage.setItem('mvcad-panel', name);
+  } catch {}
+}
+function syncRibbon() {
+  const open = !$('#main').classList.contains('right-closed');
+  for (const b of $$('#ribbon .ribbon-button[data-panel]')) b.setAttribute('aria-pressed', String(open && b.dataset.panel === state.panel));
+}
+$('#ribbon').addEventListener('click', (e) => {
+  const b = e.target.closest('.ribbon-button[data-panel]');
+  if (b) setPanel(b.dataset.panel, { toggle: true });
 });
+$('#probe-at-button').addEventListener('click', () => {
+  setPanel('probe');
+  showProbeAt(true);
+});
+$('#probe-at-toggle').addEventListener('click', () => showProbeAt($('#probe-at').classList.contains('hidden')));
 // side panel (stages, reference, flags): open or closed, remembered in this browser
 function setSidebar(open) {
   $('#main').classList.toggle('sidebar-closed', !open);
@@ -1587,27 +1699,28 @@ function setSidebar(open) {
   } catch {}
 }
 $('#sidebar-toggle').addEventListener('click', () => setSidebar($('#main').classList.contains('sidebar-closed')));
+// the right panel shows the section picked on the ribbon
 function setRightPanel(open) {
   $('#main').classList.toggle('right-closed', !open);
-  const b = $('#right-toggle');
-  b.setAttribute('aria-expanded', String(open));
-  b.title = `${open ? 'Hide' : 'Show'} right panel (Ctrl/⌘ Shift B)`;
   try {
     localStorage.setItem('mvcad-right-panel', open ? 'open' : 'closed');
   } catch {}
+  syncRibbon();
+  if (!open && state.page === 'domain') setPage('review');
+  if (open && state.panel === 'domain' && state.page !== 'domain') setPage('domain');
 }
-$('#right-toggle').addEventListener('click', () => setRightPanel($('#main').classList.contains('right-closed')));
 try {
   if (localStorage.getItem('mvcad-sidebar') === 'closed') setSidebar(false);
-  if (localStorage.getItem('mvcad-right-panel') === 'closed') setRightPanel(false);
+  const saved = localStorage.getItem('mvcad-layout');
+  if (saved) state.layout = saved;
 } catch {}
 
 // Drag a side panel's inner edge to resize it; dragging it nearly to the window edge hides the panel.
 {
   const main = $('#main');
-  const LIMITS = { left: [180, 520], right: [220, 560] };
+  const LIMITS = { left: [200, 420], right: [240, 620] };
   const HIDE_BELOW = 120;
-  const width = { left: 250, right: 290 };
+  const width = { left: 230, right: 320 };
   const apply = (side) => main.style.setProperty(`--${side}-open-w`, `${width[side]}px`);
   try {
     for (const side of ['left', 'right']) {
@@ -1627,14 +1740,14 @@ try {
       handle.classList.add('active');
       main.classList.add('resizing');
       const box = main.getBoundingClientRect();
-      const other = side === 'left' ? 'right' : 'left';
       const move = (ev) => {
         const w = side === 'left' ? ev.clientX - box.left : box.right - ev.clientX;
         if (w < HIDE_BELOW) {
           if (isOpen(side)) setOpen(side, false);
           return;
         }
-        const room = box.width - 260 - (isOpen(other) ? width[other] : 0); // keep the 3D panels usable
+        const other = side === 'left' ? 'right' : 'left';
+        const room = box.width - 360 - (isOpen(other) ? width[other] : 0); // keep the 3D views usable
         width[side] = Math.round(Math.max(LIMITS[side][0], Math.min(LIMITS[side][1], room, w)));
         apply(side);
         if (!isOpen(side)) setOpen(side, true);
@@ -1828,10 +1941,24 @@ async function start() {
   });
   const [, page, arg] = location.hash.split('/');
   await renderAll();
+  let panel = 'stages';
+  try {
+    panel = localStorage.getItem('mvcad-panel') || panel;
+  } catch {}
+  if (PANELS.includes(page)) panel = page; // #/comments, #/build, #/domain, ...
+  if (panel === 'domain' && page !== 'domain') panel = 'stages';
+  let rightClosed = false;
+  try {
+    rightClosed = localStorage.getItem('mvcad-right-panel') === 'closed';
+  } catch {}
+  setPanel(panel);
+  if (rightClosed) setRightPanel(false);
+  setLayout(state.layout);
   if (page === 'view' && arg) {
     const view = [...BASE_VIEWS, ...state.views].find((v) => v.id === decodeURIComponent(arg));
     if (view) applyView(view);
-  } else setPage(page || 'review');
+  } else if (page === 'slice') setPage('slice');
+  else if (state.page !== 'domain') setPage('review');
   // a tiny poll while a build runs, in case the file watcher misses an update
   setInterval(() => {
     if (state.build?.status?.state === 'running') reloadBuild();
