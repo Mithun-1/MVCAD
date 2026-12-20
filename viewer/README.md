@@ -18,7 +18,7 @@ up live: the page listens for file changes and reloads only the piece that chang
 | Page | What it shows |
 | --- | --- |
 | **Review** | Left: the items of `reference/references.json` (STL/GLB surfaces, the stack as an image plane at the current slice). Right: the stage timeline (`stages/stages.json`) and the selected stage. Cameras are linked (toggle). Centerlines are drawn exactly; the body is a quick tube preview. |
-| **Slice** | Left: the stack slice with the model's cross-sections and the centerline points of the slab drawn on it. Right: the model clipped to a slab around the slice. The Section slider (it shows the slice number) and the arrow keys (Shift = 5) move the slice. Wheel zooms, drag pans, double-click resets. |
+| **Slice overlay** (no tab: opened by an agent view with `layout: "slice"`, or `#/slice`) | Left: the stack slice with the model's cross-sections and the centerline points of the slab drawn on it. Right: the model clipped to a slab around the slice. The Section slider (it shows the slice number) and the arrow keys (Shift = 5) move the slice. Wheel zooms, drag pans, double-click resets. |
 | **Comments** | All comments with status, agent replies, reply box, resolve / reopen. |
 | **Domain** | Edit domain min/max, L* (µm), grid dx or NX, surface mesh size. The box is drawn live in both panels (orange). Shows L/dx per axis, whether it is whole, L/L*. Save writes `case.json` (PUT /api/case). |
 | **Build** | Pick the folder to save the model in (*Browse…* lists the folders on this computer; saved as `output_dir` in `case.json`), start the full build in the background (`node mvcad.mjs build <case> --background`), see its state, the outputs and the log. |

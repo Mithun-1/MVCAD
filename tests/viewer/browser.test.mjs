@@ -119,7 +119,9 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await shot(page, '05_section_y.png');
 
     // slice page: slider + arrow keys
-    await page.click('#tabs button[data-page="slice"]');
+    // no Slice tab: agent views (layout "slice") and #/slice open the overlay
+    assert.equal(await page.locator('#tabs button[data-page="slice"]').count(), 0);
+    await page.evaluate(() => window.__mvcad.setPage('slice'));
     await page.waitForTimeout(500);
     const before = await state(page, 's.sliceIndex');
     await page.locator('#slice-host canvas').click({ position: { x: 5, y: 5 } });

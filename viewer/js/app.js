@@ -1353,7 +1353,8 @@ function setPage(page, { keepView = false } = {}) {
   const was = state.page;
   state.page = page;
   if (!keepView && page === 'review' && state.activeView === 'slice') state.activeView = 'overview';
-  $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.page === page));
+  // the slice overlay has no tab of its own (agent views open it); it counts as Review
+  $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.page === (page === 'slice' ? 'review' : page)));
   const doc = ['comments', 'build'].includes(page);
   $('#main').classList.toggle('doc', doc);
   $('#toolbar').classList.toggle('hidden', doc);
