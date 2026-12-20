@@ -62,7 +62,7 @@ def import_final(case: Path, path: Path, stage_id='00_delivered'):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('tiffs', nargs='?', help='folder with Z1407_ch02.tif ... Z1442_ch02.tif')
+    ap.add_argument('tiffs', nargs='?', help='folder with the 36 slice TIFFs (Z1407_ch02.tif ... Z1442_ch02.tif, or any *.tif in name order)')
     ap.add_argument('--case', default=str(ROOT / 'cases' / 'InVivo1'), help='case folder (default cases/InVivo1)')
     ap.add_argument('--glob', default='Z14*_ch02*.tif*', help='file pattern in the folder')
     ap.add_argument('--no-edits', action='store_true', help='start without the delivered review edits')
@@ -85,6 +85,12 @@ def main(argv=None):
         ap.error('give the TIFF folder (or --import-only)')
     src = Path(a.tiffs)
     files = sorted(src.glob(a.glob)) if src.is_dir() else []
+    if not files and src.is_dir() and a.glob == ap.get_default('glob'):
+        # Copies of the stack carry other names (e.g. "Article 3D Model Replication Processed-20000.tif"); same slices, same order.
+        files = sorted(src.glob('*.tif')) or sorted(src.glob('*.tiff'))
+        if files:
+            a.glob = files[0].suffix and ('*' + files[0].suffix)
+            print(f'no Z14*_ch02 files; using the {len(files)} {a.glob} files in name order')
     if src.is_dir() and len(files) != 36:
         print(f'warning: {len(files)} files match {a.glob} in {src} (36 expected)')
     if src.is_dir() and not files:

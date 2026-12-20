@@ -1,6 +1,6 @@
 {
  "name": "InVivo1",
- "description": "Armaan's in vivo network: 36 segmented slices Z1407_ch02..Z1442_ch02, 400 x 500 px, 8-bit masks",
+ "description": "Armaan's in vivo network: 36 segmented slices (Z1407_ch02..Z1442_ch02, or any *.tif in name order), 400 x 500 px, 8-bit masks",
  "units": "um",
  "domain": {
   "min": [
@@ -19,7 +19,7 @@
   "dx_um": 0.4,
   "N": [
    1050,
-   176,
+   175,
    1300
   ]
  },

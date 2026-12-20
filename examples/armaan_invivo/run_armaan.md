@@ -6,7 +6,7 @@ The recipe to rebuild InVivo1 with the kit on the lab PC, where Armaan's TIFFs a
 
 | File | What it is |
 | --- | --- |
-| `case.json` | The case settings: frame, box 420 × 70 × 520 µm, mesh 0.385 µm, solver grid 1050 × 176 × 1300 (0.400 µm cells). L* is not set: set it on the viewer's input page |
+| `case.json` | The case settings: frame, box 420 × 70 × 520 µm, mesh 0.385 µm, solver grid 1050 × 175 × 1300 cells of 0.400 µm (NY = 176 in the solver's node count, NY − 1 = Ly / dx). L* is not set: set it on the viewer's input page |
 | `edits/20_crossings.json` ... `24_round4.json` | The review edits of the delivered build (17 Dec 2026): 48 crossings, 52 + junctions and blobs, 3 short branches to a face. Volume frame (bare lists), 103 edits |
 | `edits/labels.json` | The arteriole and venule calls, as points (our own call; no figure marks them) |
 | `InVivo1.mvcad` | The delivered model, shown as stage `00_delivered` for comparison |
@@ -15,7 +15,7 @@ The recipe to rebuild InVivo1 with the kit on the lab PC, where Armaan's TIFFs a
 
 ## Source and frame
 
-- 36 segmented slices `Z1407_ch02` to `Z1442_ch02`, 8-bit, 400 × 500 px, 11 grey levels: Armaan's masks, not raw
+- 36 segmented slices `Z1407_ch02` to `Z1442_ch02` (on the lab PC the copy is named `Article 3D Model Replication Processed-20000..20035.tif`; any `*.tif` in name order works), 8-bit, 400 × 500 px, 11 grey levels: Armaan's masks, not raw
   intensity, so the pipeline runs in mask mode.
 - Pixel size 1 µm (Armaan). Slice spacing 1.5 µm: our own choice, inferred from vessel shape (vessels in the image
   plane are about 1.5 times wider than they are thick with 1 µm slices). If the microscope's z-step turns up,

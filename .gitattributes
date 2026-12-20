@@ -1,0 +1,4 @@
+engine/network.cpp text eol=lf
+engine/bin/* binary
+*.png binary
+*.mvcad binary

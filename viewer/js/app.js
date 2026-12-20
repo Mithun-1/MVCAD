@@ -648,6 +648,7 @@ function renderPanelChrome() {
       ),
     ),
   );
+  stepper.querySelector('button.selected')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   // legends
   fill($('#right-legend'), ...legendFor(currentModel(right)));
   fill($('#left-legend'), 
