@@ -1215,23 +1215,33 @@ function renderRefList() {
           renderPanels();
         },
       });
-      const opacity =
-        r.kind === 'stl' || r.kind === 'glb' || r.kind === 'gltf' || r.kind === 'mesh'
-          ? h('input', {
+      const isSurface = r.kind === 'stl' || r.kind === 'glb' || r.kind === 'gltf' || r.kind === 'mesh';
+      const opacityValue = h('output', { class: 'num' });
+      const showOpacity = (v) => (opacityValue.textContent = `${Math.round(v * 100)}%`);
+      const opacity = isSurface
+        ? h(
+            'label',
+            { class: 'ref-opacity', title: 'Opacity of this surface' },
+            h('span', { text: 'Opacity' }),
+            h('input', {
               type: 'range',
               min: 0.05,
               max: 1,
               step: 0.05,
               value: state.refOpacity[r.id] ?? r.opacity ?? 1,
-              title: 'Opacity',
+              'aria-label': `Opacity of ${r.label ?? r.id}`,
               oninput: (e) => {
                 state.refOpacity[r.id] = Number(e.target.value);
+                showOpacity(state.refOpacity[r.id]);
                 for (const vp of viewports) for (const v of vp.visuals.values()) if (v.entry?.item?.id === r.id) for (const m of v.material ?? []) setOpacity(m, state.refOpacity[r.id]);
                 for (const vp of viewports) vp.requestRender();
               },
-            })
-          : null;
-      const meta = r.kind === 'stack' && state.stack ? `stack · ${state.stack.count} slices ${state.stack.width}×${state.stack.height} · ${state.stack.axis} step ${fmt.n(state.stack.sliceStep, 2)} µm` : `${r.kind} · ${r.file}`;
+            }),
+            opacityValue,
+          )
+        : null;
+      if (isSurface) showOpacity(state.refOpacity[r.id] ?? r.opacity ?? 1);
+      const meta = r.kind === 'stack' && state.stack ? `${state.stack.count} slices ${state.stack.width}×${state.stack.height} · ${state.stack.axis} step ${fmt.n(state.stack.sliceStep, 2)} µm` : r.file;
       return h(
         'li',
         { class: 'ref-row' },

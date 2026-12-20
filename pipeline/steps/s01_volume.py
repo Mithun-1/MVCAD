@@ -173,7 +173,7 @@ def run(case: Case, args):
         V_, F_ = mc.surface_from_volume(soft if args.mode == 'mask' else m.astype(np.float32), 0.5, M, args.max_triangles)
         mc.write_reference_mesh(case.dir, 'mask_surface', V_, F_, label='Reference STL', color='#d9a441', opacity=0.6)
         A = mc.image_to_model(data)
-        mc.write_stack_reference(case.dir, S, A, id='stack', label='Image stack (%d slices)' % len(S))
+        mc.write_stack_reference(case.dir, S, A, id='stack', label='Z stack')
         log('reference: mask surface %d triangles, %d slices' % (len(F_), len(S)))
         st.mesh(V_, F_, mask_fraction=round(float(m.mean()), 4), volume_shape=list(V.shape), grey_levels=int(levels))
         st.notes('mask %s mode; %d slices -> %s um volume' % (args.mode, len(S), 'x'.join(map(str, V.shape))))

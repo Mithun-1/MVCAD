@@ -199,8 +199,8 @@ export async function makeDemoCase(projectPath, out) {
     JSON.stringify(
       {
         items: [
-          { id: 'mask_surface', kind: 'stl', file: 'mask_surface.stl', label: 'Mask surface (synthetic)', color: '#d9a441', opacity: 0.85 },
-          { id: 'stack', kind: 'stack', file: 'stack/stack.json', label: 'Image stack (synthetic)' },
+          { id: 'mask_surface', kind: 'stl', file: 'mask_surface.stl', label: 'Reference STL (synthetic)', color: '#d9a441', opacity: 0.85 },
+          { id: 'stack', kind: 'stack', file: 'stack/stack.json', label: 'Z stack (synthetic)' },
         ],
       },
       null,

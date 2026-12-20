@@ -621,7 +621,7 @@ code {
 }
 .ref-row {
   display: grid;
-  grid-template-columns: auto 12px 1fr;
+  grid-template-columns: 13px 12px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   padding: 6px;
@@ -639,10 +639,25 @@ code {
   font-size: 10px;
   color: var(--muted);
 }
-.ref-row input[type='range'] {
+.ref-opacity {
   grid-column: 3;
-  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--muted);
+}
+.ref-opacity input[type='range'] {
+  flex: 1;
+  min-width: 0;
   height: 14px;
+}
+.ref-opacity output {
+  width: 3.2em;
+  text-align: right;
+}
+body.theme-dark .ref-opacity {
+  color: #e4ebf1;
 }
 .ref-row .ref-error {
   grid-column: 3;

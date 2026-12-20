@@ -583,7 +583,7 @@ def to_uint8(img, lo=None, hi=None):
     return np.clip((a - lo) / max(hi - lo, 1e-12) * 255 + 0.5, 0, 255).astype(np.uint8)
 
 
-def write_stack_reference(case, slices, image_to_model, id='stack', label='Image stack', slice_axis_model=None,
+def write_stack_reference(case, slices, image_to_model, id='stack', label='Z stack', slice_axis_model=None,
                           lo=None, hi=None, sub='stack', note=None) -> Path:
     """Slices (iterable of 2D arrays, row x col, in slice order) -> reference/<sub>/z###.png + stack.json.
     image_to_model maps [col, row, slice, 1] to model um. All slices share one gray scale."""
