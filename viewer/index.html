@@ -27,6 +27,10 @@
           <span class="version-badge">REVIEW</span>
         </div>
         <input class="document-title" id="case-title" type="text" value="" placeholder="Case name" aria-label="Case name" spellcheck="false" autocomplete="off" title="Case name: click to edit" />
+        <div class="live-status" id="live-status" title="Live reload: the viewer refreshes when the agent writes case files"><i></i><span>connecting</span></div>
+      </header>
+
+      <div class="menubar">
         <nav class="page-tabs" id="tabs" aria-label="Pages">
           <button data-page="review" class="active">Review</button>
           <button data-page="slice">Slice</button>
@@ -34,59 +38,6 @@
           <button data-page="domain">Domain</button>
           <button data-page="build">Build <span class="tab-chip" id="build-chip"></span></button>
         </nav>
-        <div class="live-status" id="live-status" title="Live reload: the viewer refreshes when the agent writes case files"><i></i><span>connecting</span></div>
-      </header>
-
-      <div class="toolbar" id="toolbar">
-        <div class="tool-group" title="What to draw for centerline stages">
-          <span class="tool-label">Show</span>
-          <div class="segmented" id="display-mode">
-            <button data-value="lines">Lines</button>
-            <button data-value="body">Body</button>
-            <button data-value="both">Both</button>
-          </div>
-        </div>
-        <div class="tool-group">
-          <span class="tool-label">Color</span>
-          <div class="segmented" id="color-mode">
-            <button data-value="label" title="A red, V blue, C grey">Label</button>
-            <button data-value="diameter">Diameter</button>
-            <button data-value="segment" title="One colour per segment: wrong connections stand out">Segment</button>
-          </div>
-          <label class="check"><input type="checkbox" id="show-flags" checked /> Flags</label>
-        </div>
-        <div class="toolbar-divider"></div>
-        <div class="tool-group">
-          <label class="check" title="Move both panels together"><input type="checkbox" id="link-cameras" checked /> Link cameras</label>
-          <div class="segmented" id="view-buttons">
-            <button data-view="fit" title="Fit the domain">Fit</button>
-            <button data-view="iso">Iso</button>
-            <button data-view="front" title="Look along +y">Front</button>
-            <button data-view="top" title="Look along -z">Top</button>
-            <button data-view="right" title="Look along -x">Right</button>
-          </div>
-        </div>
-        <div class="toolbar-divider"></div>
-        <div class="tool-group section-tools" id="section-tools">
-          <label class="check" title="Axis-aligned clip slab on both panels"><input type="checkbox" id="section-on" /> Section</label>
-          <div class="segmented small" id="section-axis">
-            <button data-value="x">x</button>
-            <button data-value="y">y</button>
-            <button data-value="z">z</button>
-          </div>
-          <input type="range" id="section-center" min="0" max="100" step="0.5" aria-label="Section centre" />
-          <output id="section-center-value" class="num"></output>
-          <label class="inline-field" title="Slab thickness, µm">width <input type="number" id="section-thickness" min="0.5" step="0.5" value="10" /> µm</label>
-        </div>
-        <div class="toolbar-divider"></div>
-        <div class="tool-group slice-tools" id="slice-tools">
-          <span class="tool-label">Slice</span>
-          <button class="icon-button" id="slice-prev" title="Previous slice (←)">‹</button>
-          <input type="range" id="slice-index" min="0" max="0" step="1" aria-label="Slice index" />
-          <button class="icon-button" id="slice-next" title="Next slice (→)">›</button>
-          <output id="slice-value" class="num"></output>
-          <label class="check" title="Show the stack slice in the model panel too"><input type="checkbox" id="slice-in-model" /> in model</label>
-        </div>
       </div>
 
       <main class="main-layout" id="main">
@@ -151,6 +102,76 @@
               </div>
             </div>
             <ul class="comment-list" id="comment-list"></ul>
+          </section>
+          <section class="side-section display-section" id="toolbar">
+            <div class="panel-heading"><h2>Display</h2></div>
+            <div class="display-body">
+              <div class="tool-row" title="What to draw for centerline stages">
+                <span class="tool-label">Show</span>
+                <div class="segmented" id="display-mode">
+                  <button data-value="lines">Lines</button>
+                  <button data-value="body">Body</button>
+                  <button data-value="both">Both</button>
+                </div>
+              </div>
+              <div class="tool-row">
+                <span class="tool-label">Color</span>
+                <div class="segmented" id="color-mode">
+                  <button data-value="label" title="A red, V blue, C grey">Label</button>
+                  <button data-value="diameter">Diameter</button>
+                  <button data-value="segment" title="One colour per segment: wrong connections stand out">Segment</button>
+                </div>
+              </div>
+              <div class="tool-row">
+                <span class="tool-label">View</span>
+                <div class="segmented" id="view-buttons">
+                  <button data-view="fit" title="Fit the domain">Fit</button>
+                  <button data-view="iso">Iso</button>
+                  <button data-view="front" title="Look along +y">Front</button>
+                  <button data-view="top" title="Look along -z">Top</button>
+                  <button data-view="right" title="Look along -x">Right</button>
+                </div>
+              </div>
+              <div class="tool-row checks">
+                <span class="tool-label"></span>
+                <label class="check"><input type="checkbox" id="show-flags" checked /> Flags</label>
+                <label class="check" title="Move both panels together"><input type="checkbox" id="link-cameras" checked /> Link cameras</label>
+              </div>
+              <div class="tool-row section-tools" id="section-tools">
+                <span class="tool-label">Section</span>
+                <div class="tool-stack">
+                  <div class="tool-line">
+                    <label class="check" title="Axis-aligned clip slab on both panels"><input type="checkbox" id="section-on" /> On</label>
+                    <div class="segmented small" id="section-axis">
+                      <button data-value="x">x</button>
+                      <button data-value="y">y</button>
+                      <button data-value="z">z</button>
+                    </div>
+                  </div>
+                  <div class="tool-line">
+                    <input type="range" id="section-center" min="0" max="100" step="0.5" aria-label="Section centre" />
+                  </div>
+                  <div class="tool-line">
+                    <output id="section-center-value" class="num"></output>
+                    <label class="inline-field" title="Slab thickness, µm">width <input type="number" id="section-thickness" min="0.5" step="0.5" value="10" /> µm</label>
+                  </div>
+                </div>
+              </div>
+              <div class="tool-row slice-tools" id="slice-tools">
+                <span class="tool-label">Slice</span>
+                <div class="tool-stack">
+                  <div class="tool-line">
+                    <button class="icon-button" id="slice-prev" title="Previous slice (←)">‹</button>
+                    <input type="range" id="slice-index" min="0" max="0" step="1" aria-label="Slice index" />
+                    <button class="icon-button" id="slice-next" title="Next slice (→)">›</button>
+                  </div>
+                  <div class="tool-line">
+                    <output id="slice-value" class="num"></output>
+                    <label class="check" title="Show the stack slice in the model panel too"><input type="checkbox" id="slice-in-model" /> in model</label>
+                  </div>
+                </div>
+              </div>
+            </div>
           </section>
         </aside>
 

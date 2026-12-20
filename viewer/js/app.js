@@ -1375,7 +1375,9 @@ function setPage(page, { keepView = false } = {}) {
   $('#main').classList.toggle('doc', doc);
   $('#toolbar').classList.toggle('hidden', doc);
   for (const p of ['comments', 'build']) $(`#page-${p}`).classList.toggle('hidden', p !== page);
-  document.body.className = `page-${page}`;
+  // keep other body classes (theme-dark): swap only the page-* class
+  for (const c of [...document.body.classList]) if (c.startsWith('page-')) document.body.classList.remove(c);
+  document.body.classList.add(`page-${page}`);
   $('#left-host').classList.toggle('hidden', page === 'slice');
   $('#slice-host').classList.toggle('hidden', page !== 'slice');
   $('#workspace').dataset.layout = page === 'slice' ? 'split' : state.layout;

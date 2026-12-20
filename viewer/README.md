@@ -26,7 +26,7 @@ up live: the page listens for file changes and reloads only the piece that chang
 Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). A click (no drag) probes.
 Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc clears the probe.
 
-**Toolbar.** *Show* lines / body / both (both = see-through body over the lines). *Color* by label
+**Display (right panel, below Comments).** *Show* lines / body / both (both = see-through body over the lines). *Color* by label
 (A red, V blue, C grey, unlabelled slate), by diameter (viridis) or one colour per segment (good for
 seeing wrong connections). Flagged segments are orange with a ring marker; segments highlighted by a
 view or with *Mark seg* are magenta. *Section* clips both panels to an axis-aligned slab; along the
