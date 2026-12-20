@@ -1,0 +1,174 @@
+# MVCAD review viewer
+
+A local web page for reviewing a case while an agent builds it: the in vivo reference on the left,
+the model's progress on the right, probing and comments, section and slice views, the domain input
+page and the background full build. It needs only Node 22 or newer: no install, no build step.
+
+```
+node mvcad.mjs serve <case> [--port 5180] [--no-open]       # the usual way
+node viewer/server.mjs <case> [--port 5180] [--no-open]     # the same server, directly
+```
+
+The server binds to `127.0.0.1` only, opens the default browser (unless `--no-open`), takes the next
+free port if 5180 is busy, and stops with Ctrl+C. Everything the agent writes into the case folder shows
+up live: the page listens for file changes and reloads only the piece that changed, keeping the camera.
+
+## Pages
+
+| Page | What it shows |
+| --- | --- |
+| **Review** | Left: the items of `reference/references.json` (STL/GLB surfaces, the stack as an image plane at the current slice). Right: the stage timeline (`stages/stages.json`) and the selected stage. Cameras are linked (toggle). Centerlines are drawn exactly; the body is a quick tube preview. |
+| **Slice** | Left: the stack slice with the model's cross-sections and the centerline points of the slab drawn on it. Right: the model clipped to a slab around the slice. Slider, ‹ › buttons and arrow keys (Shift = 5). Wheel zooms, drag pans, double-click resets. |
+| **Views** | The base views (Overview, Section, Slice overlay, Comments) and every agent view in `views/`. Custom pages open in a frame. |
+| **Comments** | All comments with status, agent replies, reply box, resolve / reopen. |
+| **Domain** | Edit domain min/max, L* (µm), grid dx or NX, surface mesh size. The box is drawn live in both panels (orange). Shows L/dx per axis, whether it is whole, L/L*. Save writes `case.json` (PUT /api/case). |
+| **Build** | Starts the full-fidelity build in the background (`node mvcad.mjs build <case> --background`), shows `model/full/build_status.json`, the log tail and links to the outputs (Tecplot `.dat`). |
+
+Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). A click (no drag) probes.
+Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc clears the probe.
+
+**Toolbar.** *Show* lines / body / both (both = see-through body over the lines). *Color* by label
+(A red, V blue, C grey, unlabelled slate), by diameter (viridis) or one colour per segment (good for
+seeing wrong connections). Flagged segments are orange with a ring marker; segments highlighted by a
+view or with *Mark seg* are magenta. *Section* clips both panels to an axis-aligned slab; along the
+stack axis it also moves the stack slice.
+
+**Probe.** Click the model: the body is hit-tested analytically (or, in lines mode, the nearest
+centerline point within 9 px), giving the point, segment id, label, local diameter, junction, flag.
+Click the reference: the surface or the stack plane (with pixel and intensity) and the nearest model
+segment within 25 µm. Click a slice: the image pixel, intensity and nearest segment. *Comment here*
+saves a comment with the stage, view, panel, segment and camera, and a pin appears in every panel.
+
+## The body preview (speed over exactness)
+
+`lib/centerlines.js` simplifies every polyline (keeps a point where the chord leaves the polyline by
+more than 0.3 r, gets longer than 10 r or the radius changes by more than 20 %), then draws one
+instanced open cylinder per simplified span and one instanced sphere per junction, end and sharp bend
+(> ~30°). Diameters come from `d` or `dp` (per point; a span uses the mean of its ends; missing = 3 µm
+shown). It is enough to see blobs, wrong junctions and wrong connections; it is not the CFD surface.
+On big networks (more than 1.5 M body triangles or 300 k spans) the panels draw coarse lines along the
+simplified spans while the camera moves and the full picture when it stops.
+
+Measured on the 15k-segment / 1.0 M-point synthetic case (`tests/viewer/make_large_case.mjs`), headless
+Chrome with **SwiftShader (CPU rendering, no GPU)**: page ready in about 1 s (28.5 MB JSON: fetch 0.2 s,
+parse 0.1 s, graph 0.08 s, lines 0.04 s, body 0.18 s), probe 18 ms (body) / 34 ms (lines). Frame times
+on the CPU renderer: 57 ms while moving (coarse lines), 0.35 s lines, 0.6 s body, 1.4 s both. A real GPU
+is many times faster on the full frames; those numbers are not measured here.
+
+## Case files the viewer reads
+
+The contract is in `AGENTS.md` / the kit spec: `case.json`, `reference/references.json`,
+`reference/stack/stack.json`, `stages/stages.json` + stage files, `views/<id>.json`,
+`views/<id>/index.html`, `review/comments.json`, `model/full/build_status.json`. The viewer never writes
+anything but `case.json` (domain page) and `review/comments.json` (comments), both atomically (temp file
++ rename) and without dropping fields it does not know.
+
+### Extensions to the contract (all optional, all backwards compatible)
+
+- **Reference items**: besides `stl`, `glb` and `stack`, also `gltf`, `centerlines` (a file in the
+  centerline stage format, e.g. a skeleton from the image) and `points` (`{"points": [x,y,z,...]}`).
+  Items take `color` and `opacity`.
+- **Stage kinds**: `centerlines`, `points` (`{"points": [...]}`), `mesh` (`.stl`, `.glb`), `image`
+  (a PNG shown in the model panel). A stage with `status: "pending"` or no `file` shows a waiting note.
+  Default stage: the latest `done` stage with a file.
+- **Views** (`views/<id>.json`):
+  - `left.source` / `right.source`: `"reference"` (all visible items, default left), `"reference:<id>"`,
+    `"stage"` (the selected stage, default right) or `"stage:<id>"` (selects that stage). A stage on
+    the left compares two stages.
+  - `layout`: `split`, `single` (model only), `slice` (opens the Slice page; `slice.index` and
+    `highlight.points` centre it) or `page` (a custom page only).
+  - `camera.height`: visible height in µm (orthographic zoom). Without it the zoom is kept.
+  - `clip.on: false` turns the slab off while keeping its settings.
+  - `page`: path of a custom page, filled in by the server when `views/<id>/index.html` exists.
+    A folder with an `index.html` and no JSON is listed as a page view titled with its folder name.
+- **Comments** written by the viewer also carry `clip` (the slab, when one was on), `slice`
+  (`{axis, index}` for slice or stack probes) and `updated` (set by PATCH).
+
+## Server API
+
+All JSON. Errors are `{"error": "message"}` with a 4xx/5xx status.
+
+| Method and path | |
+| --- | --- |
+| `GET /` , `GET /viewer/...` | the viewer and its modules (`/viewer/lib/*.js` for custom pages) |
+| `GET /case/<path>` | any file of the case, read-only, with its MIME type (`.stl` model/stl, `.glb` model/gltf-binary, `.png`, `.json`, `.dat` text...). `..`, encoded `..`, backslashes and symlinks out of the case are refused. |
+| `GET /api/info` | `{case_dir, case_folder, kit_root, watch, cli_available, node, platform}` |
+| `GET /api/case` | `case.json` (404 if missing) |
+| `PUT /api/case` | merge the given top-level keys into `case.json` (`grid` and `mesh` merge one level deeper), validate (domain max > min, L* > 0 or null, dx > 0, N whole > 0, mesh size > 0, units "um"), write atomically. 400 with `errors` when invalid. |
+| `GET /api/stages` | `stages/stages.json`, or `{stages: [], missing: true}` |
+| `GET /api/references` | `reference/references.json`, or `{items: [], missing: true}` |
+| `GET /api/comments` | `review/comments.json`, or `{comments: []}` |
+| `POST /api/comments` | body `{text, position?, panel?, stage?, view?, segment?, camera?, ...}`; the server adds `id` (`c_YYYYMMDDTHHMMSS_xxxx`), `created`, `author` ("human"), `status` ("open"), `replies` ([]). 201 with the comment. |
+| `GET /api/comments/:id` | one comment |
+| `PATCH /api/comments/:id` | merge fields (e.g. `{status: "resolved"}`); `reply: "text"` or `{text, author}` appends a reply. Unknown fields are kept. |
+| `GET /api/views` | `{views: [...], errors: [{file, error}]}`: every `views/*.json` (with `id`, `file`, `page`) plus page-only folders |
+| `GET /api/build` | `{status: <build_status.json or {state: "idle"}>, log_tail, cli_available, last_spawn}` |
+| `POST /api/build` | runs `node <kit>/mvcad.mjs build <case> --background` detached (output of the launcher in `model/full/viewer_build_spawn.log`). 202 `{started, pid, command}`; 409 if a build is running (live pid); 501 if `mvcad.mjs` is missing. |
+| `GET /api/events` | Server-Sent Events. `event: hello` then `event: change` with `data: {"paths": ["stages/stages.json", ...], "time"}` (case-relative, forward slashes, debounced 150 ms). |
+
+Writes are queued in the server, so quick edits never lose each other. Requests whose `Host` is not
+localhost, and writes from another site's `Origin`, are refused. File watching: one recursive
+`fs.watch` on macOS and Windows, one watcher per folder on Linux (a recursive watch there loses files
+replaced by rename), polling if watching fails, and a 2 s poll of the key files as a backstop.
+
+## Adding a view (for agents)
+
+Write `views/<id>.json`. It appears on the Views page at once and opens with **Open view** or the link
+`#/view/<id>`:
+
+```json
+{
+  "id": "spot_A",
+  "title": "False junction at arteriole",
+  "layout": "split",
+  "left": { "source": "reference" },
+  "right": { "source": "stage:03_crossfix" },
+  "camera": { "target": [232, 28, 197], "position": [352, -17, 227], "up": [0, 0, 1], "height": 90 },
+  "clip": { "axis": "x", "center": 232, "thickness": 30 },
+  "highlight": { "segments": [17, 18], "points": [[232.6, 28.1, 197.5]] },
+  "notes": "Segment **17** joins two vessels at different depths.\n\n- If both continue straight on, cut it."
+}
+```
+
+`notes` take paragraphs, `- ` lists, `**bold**`, `` `code` `` and https links (no HTML).
+
+## Adding a custom page (for agents)
+
+Write `views/<id>/index.html` (and optionally `views/<id>.json` with a title and notes). It is served
+from the same origin, so it can use the API and the viewer's modules without any build step:
+
+```html
+<link rel="stylesheet" href="/viewer/styles.css" />
+<canvas id="c"></canvas>
+<script type="module">
+  import { getStages, loadJson, onCaseChange } from '/viewer/lib/case.js';
+  import { parseCenterlines, buildLines, buildBody } from '/viewer/lib/centerlines.js';
+  import { Viewport } from '/viewer/lib/viewport.js';
+  // const cl = parseCenterlines(await loadJson('stages/02_final.json'));
+  // const vp = new Viewport(document.body); vp.content.add(buildBody(cl).object); vp.fit(cl.box, 'iso');
+  // onCaseChange((paths) => ...)  live reload
+</script>
+```
+
+`tests/viewer/demo_page_diameters.html` is a complete example (a diameter histogram by label).
+
+| Module | Exports |
+| --- | --- |
+| `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getComments/postComment/patchComment/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
+| `lib/centerlines.js` | `parseCenterlines(json)`, `buildLines(cl, opts)`, `buildBody(cl, opts)`, `segmentColorer`, `pickBody`, `pickNearestPoint`, `nearestOnCenterline`, `segmentsBox`, `segmentMidpoint`, `LABEL_COLORS` |
+| `lib/slice.js` | `sliceSections(cl, axis, value)` (cross-section circles), `SliceView` (2D slice canvas with overlay, zoom, probe), `SLICE_COLORS` |
+| `lib/viewport.js` | `Viewport` (renderer, ortho camera z-up, orbit controls, clip slab, domain box, pins, `fit`, `view`, `flyTo`, `getCamera/setCamera`), `linkCameras(a, b)` |
+
+three.js r186 is vendored in `vendor/` (`three.module.min.js` is `build/three.module.js` bundled and
+minified with esbuild; the addons are copied unchanged except their `from 'three'` import, which points
+at `../../three.module.min.js` so no import map is needed). License: `vendor/LICENSE-three.txt` (MIT).
+
+## Tests
+
+```
+node --test tests/viewer/server.test.mjs           # API: case PUT validation, comments, traversal, views, events, build
+node --test tests/viewer/browser.test.mjs          # headless Chrome end to end, screenshots (needs playwright-core + Chrome)
+MVCAD_DEMO_PROJECT=path/InVivo1.mvcad MVCAD_SCREENS=out/ MVCAD_PERF=1 node --test tests/viewer/browser.test.mjs
+node tests/viewer/make_demo_case.mjs <project.mvcad> <case>   # demo case: stages, synthetic reference + stack, views, a comment
+node tests/viewer/make_large_case.mjs <case>                  # 15k segments / 1M points
+```

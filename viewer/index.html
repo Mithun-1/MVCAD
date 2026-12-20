@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MVCAD review</title>
+    <link rel="stylesheet" href="/viewer/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell" id="app">
+      <header class="app-header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M3 18c4-1 5-5 9-6s5-5 9-6" />
+              <path d="M12 12c0 3 1 6 4 8" />
+              <circle cx="12" cy="12" r="1.6" fill="currentColor" />
+            </svg>
+          </span>
+          <span>MV<span class="brand-light">CAD</span></span>
+          <span class="version-badge">REVIEW</span>
+        </div>
+        <div class="document-title" id="case-title" title=""><span class="document-name">loading…</span></div>
+        <nav class="page-tabs" id="tabs" aria-label="Pages">
+          <button data-page="review" class="active">Review</button>
+          <button data-page="slice">Slice</button>
+          <button data-page="views">Views <span class="tab-count" id="views-count"></span></button>
+          <button data-page="comments">Comments <span class="tab-count" id="comments-count"></span></button>
+          <button data-page="domain">Domain</button>
+          <button data-page="build">Build <span class="tab-chip" id="build-chip"></span></button>
+        </nav>
+        <div class="live-status" id="live-status" title="Live reload: the viewer refreshes when the agent writes case files"><i></i><span>connecting</span></div>
+      </header>
+
+      <div class="toolbar" id="toolbar">
+        <div class="tool-group" title="What to draw for centerline stages">
+          <span class="tool-label">Show</span>
+          <div class="segmented" id="display-mode">
+            <button data-value="lines">Lines</button>
+            <button data-value="body">Body</button>
+            <button data-value="both">Both</button>
+          </div>
+        </div>
+        <div class="tool-group">
+          <span class="tool-label">Color</span>
+          <div class="segmented" id="color-mode">
+            <button data-value="label" title="A red, V blue, C grey">Label</button>
+            <button data-value="diameter">Diameter</button>
+            <button data-value="segment" title="One colour per segment: wrong connections stand out">Segment</button>
+          </div>
+          <label class="check"><input type="checkbox" id="show-flags" checked /> Flags</label>
+        </div>
+        <div class="toolbar-divider"></div>
+        <div class="tool-group">
+          <label class="check" title="Move both panels together"><input type="checkbox" id="link-cameras" checked /> Link cameras</label>
+          <div class="segmented" id="view-buttons">
+            <button data-view="fit" title="Fit the domain">Fit</button>
+            <button data-view="iso">Iso</button>
+            <button data-view="front" title="Look along +y">Front</button>
+            <button data-view="top" title="Look along -z">Top</button>
+            <button data-view="right" title="Look along -x">Right</button>
+          </div>
+        </div>
+        <div class="toolbar-divider"></div>
+        <div class="tool-group section-tools" id="section-tools">
+          <label class="check" title="Axis-aligned clip slab on both panels"><input type="checkbox" id="section-on" /> Section</label>
+          <div class="segmented small" id="section-axis">
+            <button data-value="x">x</button>
+            <button data-value="y">y</button>
+            <button data-value="z">z</button>
+          </div>
+          <input type="range" id="section-center" min="0" max="100" step="0.5" aria-label="Section centre" />
+          <output id="section-center-value" class="num"></output>
+          <label class="inline-field" title="Slab thickness, µm">width <input type="number" id="section-thickness" min="0.5" step="0.5" value="10" /> µm</label>
+        </div>
+        <div class="toolbar-divider"></div>
+        <div class="tool-group slice-tools" id="slice-tools">
+          <span class="tool-label">Slice</span>
+          <button class="icon-button" id="slice-prev" title="Previous slice (←)">‹</button>
+          <input type="range" id="slice-index" min="0" max="0" step="1" aria-label="Slice index" />
+          <button class="icon-button" id="slice-next" title="Next slice (→)">›</button>
+          <output id="slice-value" class="num"></output>
+          <label class="check" title="Show the stack slice in the model panel too"><input type="checkbox" id="slice-in-model" /> in model</label>
+        </div>
+      </div>
+
+      <main class="main-layout" id="main">
+        <aside class="design-sidebar" id="left-sidebar">
+          <section class="side-section" id="stages-section">
+            <div class="panel-heading"><h2>Pipeline stages</h2><span class="muted small" id="stages-note"></span></div>
+            <ol class="stage-list" id="stage-list"></ol>
+          </section>
+          <section class="side-section" id="refs-section">
+            <div class="panel-heading"><h2>In vivo reference</h2></div>
+            <ul class="ref-list" id="ref-list"></ul>
+          </section>
+          <section class="side-section grow" id="flags-section">
+            <div class="panel-heading"><h2>Flagged</h2><span class="muted small" id="flags-note"></span></div>
+            <ul class="flag-list" id="flag-list"></ul>
+          </section>
+          <section class="side-section grow hidden" id="domain-form-section"></section>
+        </aside>
+
+        <section class="workspace" id="workspace" data-layout="split">
+          <div class="view-notes hidden" id="view-notes">
+            <div class="view-notes-head"><span class="view-notes-kicker">VIEW</span><strong id="view-notes-title"></strong><button class="icon-button" id="view-notes-close" title="Back to the overview">×</button></div>
+            <div class="view-notes-body" id="view-notes-body"></div>
+          </div>
+          <div class="panel" id="left-panel">
+            <div class="canvas-host" id="left-host"></div>
+            <div class="slice-host hidden" id="slice-host">
+              <div class="slice-controls" id="slice-controls">
+                <label class="check"><input type="checkbox" data-show="image" checked /> Image</label>
+                <label class="check"><input type="checkbox" data-show="sections" checked /> Model sections</label>
+                <label class="check"><input type="checkbox" data-show="dots" checked /> Centerline points</label>
+                <input type="range" id="slice-opacity" min="0" max="1" step="0.05" value="0.3" title="Fill opacity of the model sections" />
+              </div>
+            </div>
+            <div class="viewport-heading"><span class="workspace-dot"></span><span id="left-kicker">IN VIVO REFERENCE</span><span class="viewport-heading-divider">/</span><span id="left-title"></span></div>
+            <div class="empty-state hidden" id="left-empty"></div>
+            <div class="panel-legend" id="left-legend"></div>
+          </div>
+          <div class="panel" id="right-panel">
+            <div class="canvas-host" id="right-host"></div>
+            <div class="viewport-heading"><span class="workspace-dot model"></span><span id="right-kicker">MODEL</span><span class="viewport-heading-divider">/</span><span id="right-title"></span></div>
+            <div class="stage-stepper" id="stage-stepper"></div>
+            <div class="empty-state hidden" id="right-empty"></div>
+            <img class="stage-image hidden" id="stage-image" alt="" />
+            <div class="panel-legend" id="right-legend"></div>
+            <div class="busy hidden" id="right-busy">Loading…</div>
+          </div>
+        </section>
+
+        <aside class="properties-sidebar" id="right-sidebar">
+          <section class="side-section" id="probe-section">
+            <div class="panel-heading"><h2>Probe</h2><span class="muted small">click a panel</span></div>
+            <div class="probe-body" id="probe-body"></div>
+          </section>
+          <section class="side-section grow" id="comments-section">
+            <div class="panel-heading">
+              <h2>Comments</h2>
+              <div class="segmented small" id="comment-filter">
+                <button data-value="open" class="active">Open</button>
+                <button data-value="all">All</button>
+              </div>
+            </div>
+            <ul class="comment-list" id="comment-list"></ul>
+          </section>
+        </aside>
+
+        <section class="doc-page hidden" id="page-views"></section>
+        <section class="doc-page hidden" id="page-comments"></section>
+        <section class="doc-page hidden" id="page-build"></section>
+      </main>
+
+      <footer class="statusbar">
+        <span class="engine-status" id="status-case"><i></i><span></span></span>
+        <span class="status-divider"></span>
+        <span id="status-stage"></span>
+        <div class="status-right">
+          <span id="status-probe"></span>
+          <span class="status-divider"></span>
+          <span id="status-perf"></span>
+        </div>
+      </footer>
+    </div>
+    <div class="toast hidden" id="toast" role="status"></div>
+    <script type="module" src="/viewer/js/app.js"></script>
+  </body>
+</html>
