@@ -171,7 +171,7 @@ def run(case: Case, args):
         # reference for the viewer: mask surface and the source slices
         M = fr.voxel_to_model_index()
         V_, F_ = mc.surface_from_volume(soft if args.mode == 'mask' else m.astype(np.float32), 0.5, M, args.max_triangles)
-        mc.write_reference_mesh(case.dir, 'mask_surface', V_, F_, label='Mask surface (marching cubes)', color='#d9a441', opacity=0.6)
+        mc.write_reference_mesh(case.dir, 'mask_surface', V_, F_, label='Reference STL', color='#d9a441', opacity=0.6)
         A = mc.image_to_model(data)
         mc.write_stack_reference(case.dir, S, A, id='stack', label='Image stack (%d slices)' % len(S))
         log('reference: mask surface %d triangles, %d slices' % (len(F_), len(S)))

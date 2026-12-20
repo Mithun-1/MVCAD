@@ -127,7 +127,7 @@ A `points` stage file is `{ "points": [x0, y0, z0, ...] }`.
 
 ```json
 { "items": [
-  { "id": "mask_surface", "kind": "stl", "file": "mask_surface.stl", "label": "Mask surface (marching cubes)", "color": "#d9a441", "opacity": 0.6 },
+  { "id": "mask_surface", "kind": "stl", "file": "mask_surface.stl", "label": "Reference STL", "color": "#d9a441", "opacity": 0.6 },
   { "id": "stack", "kind": "stack", "file": "stack/stack.json", "label": "TIFF stack" }
 ] }
 ```
