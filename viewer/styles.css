@@ -297,13 +297,15 @@ code {
 .tool-row.hidden {
   display: none;
 }
-.tool-row.section-tools,
-.tool-row.slice-tools {
+.tool-row.section-tools {
   align-items: start;
 }
-.tool-row.section-tools > .tool-label,
-.tool-row.slice-tools > .tool-label {
+.tool-row.section-tools > .tool-label {
   padding-top: 7px;
+}
+.tool-line:has(.inline-field) {
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 .tool-line .inline-field {
   margin-left: auto;

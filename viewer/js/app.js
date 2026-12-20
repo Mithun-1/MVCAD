@@ -734,10 +734,6 @@ function updateSectionRange() {
     state.sectionInit = true;
   }
   slider.value = String(state.section.center);
-  const frame = sliceFrame();
-  const sliceSlider = $('#slice-index');
-  sliceSlider.max = String(Math.max(0, (frame?.count ?? 1) - 1));
-  sliceSlider.value = String(state.sliceIndex);
 }
 function applySection() {
   const s = state.section;
@@ -746,7 +742,6 @@ function applySection() {
   const frame = sliceFrame();
   if (on && frame && frame.axis === s.axis && frame.sliceAt(s.center) !== state.sliceIndex) {
     state.sliceIndex = frame.sliceAt(s.center);
-    updateSliceControls();
     updateSliceView();
   }
   const clip = on ? { axis: s.axis, center: s.center, thickness: s.thickness } : null;
@@ -755,7 +750,7 @@ function applySection() {
   $('#section-tools').classList.toggle('off', !on);
   $$('#section-axis button').forEach((b) => b.classList.toggle('active', b.dataset.value === s.axis));
   $('#section-center').value = String(s.center);
-  $('#section-center-value').textContent = `${s.axis} = ${fmt.n(s.center, 1)} µm`;
+  $('#section-center-value').textContent = `${s.axis} = ${fmt.n(s.center, 1)} µm${frame && frame.axis === s.axis ? ` · slice ${state.sliceIndex + 1}/${frame.count}` : ''}`;
   $('#section-thickness').value = String(s.thickness);
   updateSliceObjects();
 }
@@ -764,7 +759,6 @@ function setSectionCenter(value, { fromSlice = false } = {}) {
   const frame = sliceFrame();
   if (!fromSlice && frame && frame.axis === state.section.axis) state.sliceIndex = frame.sliceAt(value);
   applySection();
-  updateSliceControls();
   updateSliceView();
 }
 function setSlice(index) {
@@ -776,20 +770,9 @@ function setSlice(index) {
     state.section.center = Math.round(frame.sliceCoord(index) * 1000) / 1000;
     applySection();
   }
-  updateSliceControls();
   updateSliceObjects();
   updateSliceView();
   if (state.page === 'slice') renderPanelChrome();
-}
-function updateSliceControls() {
-  const frame = sliceFrame();
-  const slider = $('#slice-index');
-  $('#slice-tools').classList.toggle('hidden', !frame);
-  if (!frame) return;
-  slider.max = String(frame.count - 1);
-  slider.value = String(state.sliceIndex);
-  $('#slice-value').textContent = `${state.sliceIndex + 1}/${frame.count} · ${frame.axis} ${fmt.n(frame.sliceCoord(state.sliceIndex), 1)}`;
-  $('#slice-in-model').closest('label').classList.toggle('hidden', !state.stack);
 }
 function updateSliceObjects() {
   // the stack plane in the reference panel, and optionally in the model panel
@@ -1493,7 +1476,6 @@ function applyView(view) {
       }
     } else sliceView.resetView();
   }
-  updateSliceControls();
   refreshDisplay();
 }
 function showViewNotes(view) {
@@ -1567,7 +1549,6 @@ const syncAxis = bindSegmented(
     state.sectionInit = false;
     updateSectionRange();
     applySection();
-    updateSliceControls();
   },
 );
 $('#section-on').addEventListener('change', (e) => {
@@ -1582,13 +1563,6 @@ $('#section-thickness').addEventListener('change', (e) => {
   const v = Number(e.target.value);
   if (v > 0) state.section.thickness = v;
   applySection();
-});
-$('#slice-index').addEventListener('input', (e) => setSlice(Number(e.target.value)));
-$('#slice-prev').addEventListener('click', () => setSlice(state.sliceIndex - 1));
-$('#slice-next').addEventListener('click', () => setSlice(state.sliceIndex + 1));
-$('#slice-in-model').addEventListener('change', (e) => {
-  state.sliceInModel = e.target.checked;
-  updateSliceObjects();
 });
 $('#comment-filter').addEventListener('click', (e) => {
   const v = e.target.closest('button')?.dataset.value;
@@ -1820,7 +1794,6 @@ function onChange(paths) {
     if (jobs.has('build')) await reloadBuild();
     if (jobs.has('stages') || jobs.has('references') || jobs.has('case')) {
       updateSectionRange();
-      updateSliceControls();
       await renderPanels();
     }
   })().catch((error) => console.warn('reload failed', error));
@@ -1834,7 +1807,6 @@ async function renderAll() {
   renderProbe();
   renderViewList();
   updateSectionRange();
-  updateSliceControls();
   applySection();
   await renderPanels();
 }

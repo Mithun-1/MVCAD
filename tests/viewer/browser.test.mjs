@@ -126,10 +126,13 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
     const afterKeys = await state(page, 's.sliceIndex');
     assert.equal(afterKeys, before + 4, 'arrow keys move the slice');
-    const max = Number(await page.getAttribute('#slice-index', 'max'));
-    await page.locator('#slice-index').fill(String(Math.round(max / 2)));
-    assert.equal(await state(page, 's.sliceIndex'), Math.round(max / 2), 'the slider moves the slice');
-    assert.equal(await state(page, 's.section.center'), await page.evaluate(() => window.__mvcad.state.stack ? window.__mvcad.state.stack.sliceCoord(window.__mvcad.state.sliceIndex) : window.__mvcad.state.section.center));
+    // the section slider moves the slice when the slab runs along the stack axis
+    const mid = await page.evaluate(() => { const f = window.__mvcad.state.stack; return f ? f.sliceCoord(Math.floor(f.count / 2)) : null; });
+    if (mid !== null) {
+      await page.locator('#section-center').fill(String(mid));
+      assert.equal(await state(page, 's.sliceIndex'), await page.evaluate((m) => window.__mvcad.state.stack.sliceAt(m), mid), 'the section slider moves the slice');
+      assert.match(await page.textContent('#section-center-value'), /slice \d+\/\d+/);
+    }
     // probe on the slice
     const sb = await page.locator('#slice-host canvas').boundingBox();
     await page.mouse.click(sb.x + sb.width / 2, sb.y + sb.height / 2);
