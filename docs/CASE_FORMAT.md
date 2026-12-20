@@ -85,9 +85,15 @@ lab rule 5), or ask the human to set the domain back. The build never silently u
 ```
 
 - `id`: letters, digits, `_ . -`; unique. Number them in build order (`01_...`, `02_...`).
-- `status`: `pending` | `running` | `done` | `failed`. A `done` stage must have its file.
+- `status`: `pending` | `running` | `done` | `failed`.
+- `file` is optional. A stage without one is a checklist-only step: the viewer ticks it off but has nothing to
+  show. Keep files only for the steps worth looking at (centerline extraction, the graph, the audit, the final
+  centerlines, the model); intermediate steps need no file.
+- `role`: optional, `"comparison"` for a stage that is not part of this build (for example a model delivered
+  earlier). The viewer lists it after the pipeline steps and never opens it by default. Give it a high id
+  (`99_delivered`).
 - `kind`: `centerlines` (graph with optional diameters), `points`, `mesh` (file is `.stl` or `.glb`), `image` (`.png`).
-- The right panel shows the stage selected in a timeline; the default is the latest `done` stage.
+- The left panel lists the stages as a compact checklist; the right panel shows the selected stage. The default is the latest `done` stage that has a file.
 
 ### Centerline stage file (`kind: centerlines`)
 

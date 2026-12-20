@@ -29,7 +29,7 @@ def run(case: Case, args=None):
     log = Log(case, ID)
     NEED = getattr(args, 'need', 4.1)
     LEN = getattr(args, 'len', 45.)
-    with mc.stage(case.dir, ID, TITLE) as st:
+    with mc.stage(case.dir, ID, TITLE, keep=False) as st:
         M = dict(load(case.w('model.npz')))
         P = M['P'].copy()
         P1 = P.copy()

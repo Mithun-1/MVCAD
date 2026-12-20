@@ -231,7 +231,7 @@ def fit(sn, M, F, cap, log):
 def run(case: Case, args=None):
     log = Log(case, ID)
     fr = case.frame()
-    with mc.stage(case.dir, ID, TITLE) as st:
+    with mc.stage(case.dir, ID, TITLE, keep=False) as st:
         image = load_volume(case, 'image')
         V = ndi.gaussian_filter(image, .6)
         g = Geo.from_dict(load(case.w('geom.npz')))

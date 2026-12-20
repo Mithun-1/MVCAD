@@ -134,7 +134,7 @@ class Flow:
 def run(case: Case, args=None):
     log = Log(case, ID)
     fr = case.frame()
-    with mc.stage(case.dir, ID, TITLE) as st:
+    with mc.stage(case.dir, ID, TITLE, keep=False) as st:
         sn = SegNet.load(case.w('seg.npz'))
         F = Flow(sn)
         log('inlets (arteriole openings)', len(F.IN), 'outlets (venule openings)', len(F.OUT))

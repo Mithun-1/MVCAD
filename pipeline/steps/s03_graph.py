@@ -30,7 +30,7 @@ def add_args(ap):
 def run(case: Case, args=None):
     log = Log(case, ID)
     fr = case.frame()
-    with mc.stage(case.dir, ID, TITLE) as st:
+    with mc.stage(case.dir, ID, TITLE, keep=False) as st:
         edt, image = load_volume(case, 'edt', 'image')
         ng.configure(edt.shape)
         G = ng.Net.from_dict(load(case.w('skel_raw.npz')))

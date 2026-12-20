@@ -9,7 +9,7 @@ The recipe to rebuild InVivo1 with the kit on the lab PC, where Armaan's TIFFs a
 | `case.json` | The case settings: frame, box 420 × 70 × 520 µm, mesh 0.385 µm, solver grid 1050 × 175 × 1300 cells of 0.400 µm (NY = 176 in the solver's node count, NY − 1 = Ly / dx). L* is not set: set it on the viewer's input page |
 | `edits/20_crossings.json` ... `24_round4.json` | The review edits of the delivered build (17 Dec 2026): 48 crossings, 52 + junctions and blobs, 3 short branches to a face. Volume frame (bare lists), 103 edits |
 | `edits/labels.json` | The arteriole and venule calls, as points (our own call; no figure marks them) |
-| `InVivo1.mvcad` | The delivered model, shown as stage `00_delivered` for comparison |
+| `InVivo1.mvcad` | The delivered model, shown as stage `99_delivered` for comparison |
 | `run_armaan.py` | Makes the case and runs every step |
 | `make_proxy_stack.py` | Draws a stand-in stack from `InVivo1.mvcad`, to try the case without the TIFFs |
 
@@ -33,7 +33,7 @@ python examples\armaan_invivo\run_armaan.py "D:\...\InVivo_SourceImages\Armaan_P
 node mvcad.mjs serve cases\InVivo1
 ```
 
-That makes `cases\InVivo1`, copies the edits and labels, imports the delivered model as stage `00_delivered`, runs
+That makes `cases\InVivo1`, copies the edits and labels, imports the delivered model as stage `99_delivered`, runs
 steps 01 to 12 with two audit rounds (new audit edits become `edits\25_audit_r1.json` and so on), and builds a
 coarse 1.1 µm mesh for the viewer. Options: `--case DIR`, `--no-edits` (start from the raw graph and let the audit
 find the crossings again), `--audit-rounds N`, `--coarse 0` (no mesh), `--fresh` (delete the case first),

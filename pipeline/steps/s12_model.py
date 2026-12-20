@@ -120,7 +120,8 @@ def run(case: Case, args=None):
         st.notes('model/%s.mvcad; full build: node mvcad.mjs build <case>' % name)
     coarse = getattr(args, 'coarse', None)
     if coarse:
-        with mc.stage(case.dir, '13_body', 'Coarse wall mesh (engine, size %g)' % coarse, kind='mesh') as st2:
+        with mc.stage(case.dir, '13_body', 'Coarse wall mesh (engine, size %g)' % coarse, kind='mesh',
+                      keep=False) as st2:
             (case.work / 'coarse').mkdir(exist_ok=True)
             pre = case.work / 'coarse' / name
             summ, text = build_mesh(out, pre, size=coarse, extra=('--dat',), log=log)

@@ -9,7 +9,7 @@ spaces. The case goes to cases/InVivo1 in the kit unless --case is given. What i
   1. makes the case from case.json here (frame, 420 x 70 x 520 um box, mesh 0.385 um, grid 0.4 um);
   2. copies the review edits of the delivered build (edits/20..24, volume frame) and the A/V calls (labels.json),
      unless --no-edits;
-  3. imports the delivered InVivo1.mvcad as the stage "00_delivered", so the viewer can compare it with the rebuild;
+  3. imports the delivered InVivo1.mvcad as the stage "99_delivered", so the viewer can compare it with the rebuild;
   4. runs steps 01-12 with --audit-rounds (default 2): new audit edits are written as edits/25_audit_r1.json etc.;
   5. with --coarse SIZE (default 1.1) builds a coarse mesh for the viewer (needs the engine: node mvcad.mjs).
 
@@ -50,11 +50,11 @@ def make_case(case: Path, fresh: bool, edits: bool):
                 shutil.copy(p, ed / p.name)
 
 
-def import_final(case: Path, path: Path, stage_id='00_delivered'):
+def import_final(case: Path, path: Path, stage_id='99_delivered'):
     """A finished .mvcad as a centerline stage (one diameter per segment, labels from the vessel names)."""
     data, info = mvcadio.to_stage(path)
-    mc.set_stage(case, stage_id, title=f'Delivered model ({path.name})', status='running', order='id')  # first
-    mc.write_stage_file(case, stage_id, data, title=f'Delivered model ({path.name})', status='done',
+    mc.set_stage(case, stage_id, title=f'Delivered model, for comparison ({path.name})', status='running', role='comparison')  # id 99 keeps it after the pipeline stages
+    mc.write_stage_file(case, stage_id, data, title=f'Delivered model, for comparison ({path.name})', status='done',
                         notes='The model as delivered (17 Dec 2026), for comparison with this rebuild.',
                         stats={k: v for k, v in info.items() if k != 'name'})
     print(f'imported {path.name} as stage {stage_id}: {info["segments"]} segments, {info["openings"]} openings')
@@ -69,7 +69,7 @@ def main(argv=None):
     ap.add_argument('--fresh', action='store_true', help='delete the case folder first')
     ap.add_argument('--audit-rounds', type=int, default=2)
     ap.add_argument('--coarse', type=float, default=1.1, help='coarse mesh size for the viewer, 0 = none')
-    ap.add_argument('--import-final', default=str(DELIVERED), help='finished .mvcad to show as stage 00_delivered')
+    ap.add_argument('--import-final', default=str(DELIVERED), help='finished .mvcad to show as stage 99_delivered')
     ap.add_argument('--import-only', action='store_true', help='only make the case and import the .mvcad')
     a = ap.parse_args(argv)
     case = Path(a.case).resolve()
@@ -78,7 +78,7 @@ def main(argv=None):
         if Path(a.import_final).is_file():
             import_final(case, Path(a.import_final))
         else:
-            print(f'no delivered model at {a.import_final}: skipping stage 00_delivered (pass --import-final PATH)')
+            print(f'no delivered model at {a.import_final}: skipping stage 99_delivered (pass --import-final PATH)')
     if a.import_only:
         return 0
     if not a.tiffs:

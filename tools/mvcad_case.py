@@ -216,7 +216,8 @@ def read_stages(case) -> list[dict]:
 def set_stage(case, id, title=None, kind=None, status=None, file=None, notes=None, stats=None, order=None,
               **extra) -> dict:
     """Insert or update one entry in stages/stages.json. Entries keep their place; new ones are appended
-    (or put in id order when order='id'). Fields not given stay as they are."""
+    in id order (ids start with a step number, NN_name). Fields not given stay as they are. file=False makes a
+    checklist-only stage with no data file."""
     if status is not None and status not in STATUSES:
         raise ValueError(f'status must be one of {STATUSES}')
     if kind is not None and kind not in KINDS:
@@ -226,12 +227,15 @@ def set_stage(case, id, title=None, kind=None, status=None, file=None, notes=Non
     st = data.setdefault('stages', [])
     entry = next((s for s in st if s.get('id') == id), None)
     if entry is None:
-        entry = {'id': id, 'title': title or id, 'kind': kind or 'centerlines', 'file': file or f'{id}.json',
-                 'status': status or 'pending'}
+        entry = {'id': id, 'title': title or id, 'kind': kind or 'centerlines', 'status': status or 'pending'}
+        if file is not False:
+            entry['file'] = file or f'{id}.json'
         st.append(entry)
-        if order == 'id':
+        if order != 'append':
             st.sort(key=lambda s: s.get('id', ''))
-    for k, v in (('title', title), ('kind', kind), ('status', status), ('file', file), ('notes', notes)):
+    if file is False:
+        entry.pop('file', None)
+    for k, v in (('title', title), ('kind', kind), ('status', status), ('file', file or None), ('notes', notes)):
         if v is not None:
             entry[k] = v
     if stats is not None:
@@ -268,9 +272,19 @@ def write_stage_file(case, id, data, title=None, kind='centerlines', status='don
 
 
 class _Stage:
-    def __init__(self, case, id, title, kind):
-        self.case, self.id, self.title, self.kind = case, id, title, kind
+    def __init__(self, case, id, title, kind, keep=True):
+        self.case, self.id, self.title, self.kind, self.keep = case, id, title, kind, keep
         self._stats, self._notes, self._written = {}, None, False
+
+    def _skip(self, **stats):
+        """A checklist-only stage: keep the numbers, write no data file (and drop one from an earlier run)."""
+        self._stats.update(stats)
+        for ext in ('json', 'stl'):
+            old = Path(self.case) / 'stages' / f'{self.id}.{ext}'
+            if old.is_file():
+                old.unlink()
+        set_stage(self.case, self.id, file=False, status='running', stats=self._stats)
+        return True
 
     def stats(self, **kv):
         self._stats.update(kv)
@@ -279,12 +293,16 @@ class _Stage:
         self._notes = text
 
     def centerlines(self, data: dict, **stats):
+        if not self.keep and self._skip(**stats):
+            return
         self._stats.update(stats)
         write_stage_file(self.case, self.id, data, title=self.title, kind='centerlines', status='running',
                          stats=self._stats)
         self._written = True
 
     def mesh(self, vertices, faces, **stats):
+        if not self.keep and self._skip(**{'triangles': int(len(faces)), **stats}):
+            return
         fn = f'{self.id}.stl'
         write_stl(Path(self.case) / 'stages' / fn, vertices, faces)
         self._stats.update(stats, triangles=int(len(faces)))
@@ -292,6 +310,8 @@ class _Stage:
         self.kind, self._written = 'mesh', True
 
     def points(self, xyz, labels=None, **stats):
+        if not self.keep and self._skip(**stats):
+            return
         d = {'schema': SCHEMA, 'points': _compact_floats(xyz)}
         if labels is not None:
             d['labels'] = list(labels)
@@ -301,10 +321,11 @@ class _Stage:
 
 
 @contextlib.contextmanager
-def stage(case, id, title=None, kind='centerlines'):
-    """`with stage(case, id, title) as st:` marks the stage running, then done, or failed (with the error in notes)."""
-    set_stage(case, id, title=title, kind=kind, status='running', notes='')
-    st = _Stage(case, id, title, kind)
+def stage(case, id, title=None, kind='centerlines', keep=True):
+    """`with stage(case, id, title) as st:` marks the stage running, then done, or failed (with the error in notes).
+    keep=False: an intermediate step that shows in the viewer's checklist but stores no data file."""
+    set_stage(case, id, title=title, kind=kind, status='running', notes='', file=None if keep else False)
+    st = _Stage(case, id, title, kind, keep)
     t0 = time.time()
     try:
         yield st

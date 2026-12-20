@@ -47,7 +47,7 @@ def trees(sn, dmin):
 def run(case: Case, args=None):
     log = Log(case, ID)
     fr = case.frame()
-    with mc.stage(case.dir, ID, TITLE) as st:
+    with mc.stage(case.dir, ID, TITLE, keep=False) as st:
         sn = SegNet.load(case.w('seg.npz'))
         S, op = sn.S, sn.open
         cfg_path = case.edits / 'labels.json'

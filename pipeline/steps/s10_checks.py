@@ -155,7 +155,7 @@ def euler(M, sn):
 
 def run(case: Case, args=None):
     log = Log(case, ID)
-    with mc.stage(case.dir, ID, TITLE) as st:
+    with mc.stage(case.dir, ID, TITLE, keep=False) as st:
         M = load(model_file(case))
         sn = SegNet.load(case.w('seg.npz'))
         B = bends(M)
@@ -184,7 +184,7 @@ def run(case: Case, args=None):
         k = 0
         for lab, items in (('Tight bend', tight[:20]), ('Small loop', small[:20]), ('Openings close', Mg[:20])):
             for x in items:
-                mc.write_view(case.dir, mc.focus_view('check_%02d' % k, '%s at %s' % (lab, np.round(x['at']).astype(int).tolist()), x['at'], ID,
+                mc.write_view(case.dir, mc.focus_view('check_%02d' % k, '%s at %s' % (lab, np.round(x['at']).astype(int).tolist()), x['at'], '09_centerlines',
                                                       radius=15, segments=x.get('segs', [x['seg']] if 'seg' in x else []), notes=str(x)))
                 k += 1
         st.centerlines(model_polylines(M, flags=flags), bend_ratio_min=B[0]['ratio'] if B else None, bends_under_limit=len(tight),

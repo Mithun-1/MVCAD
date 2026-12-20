@@ -106,7 +106,7 @@ def run(case: Case, args):
     log = Log(case, ID)
     data = case.data
     fr = case.frame()
-    with mc.stage(case.dir, ID, TITLE, kind='mesh') as st:
+    with mc.stage(case.dir, ID, TITLE, kind='mesh', keep=False) as st:
         S, names = read_stack(args.stack, args.glob, args.pages)
         log('stack', S.shape, S.dtype, 'from', len(names), 'file(s); pixel %.4g x %.4g um, slice %.4g um' % (fr.px, fr.py, fr.dz))
         full = float(np.iinfo(S.dtype).max) if np.issubdtype(S.dtype, np.integer) else float(S.max())

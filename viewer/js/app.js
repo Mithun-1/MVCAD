@@ -211,8 +211,10 @@ async function reloadStages() {
   if (state.followLatest || !ids.has(state.selectedStage)) state.selectedStage = latestStage()?.id ?? null;
 }
 function latestStage() {
-  const done = state.stages.filter((s) => s.status === 'done' && s.file);
-  return done[done.length - 1] ?? state.stages.filter((s) => s.file)[0] ?? state.stages[state.stages.length - 1] ?? null;
+  // the newest pipeline result; comparison stages (role "comparison", e.g. a delivered model) are never the default
+  const own = state.stages.filter((s) => s.file && s.role !== 'comparison');
+  const done = own.filter((s) => s.status === 'done');
+  return done[done.length - 1] ?? own[0] ?? state.stages.find((s) => s.file) ?? null;
 }
 async function reloadReferences() {
   try {
@@ -634,7 +636,7 @@ function renderPanelChrome() {
   // stepper (the stage timeline inside the model panel)
   const stepper = $('#stage-stepper');
   fill(stepper, 
-    ...state.stages.map((s, i) =>
+    ...state.stages.filter((s) => s.file).map((s) =>
       h(
         'button',
         {
@@ -644,7 +646,7 @@ function renderPanelChrome() {
           onclick: () => selectStage(s.id),
         },
         h('i'),
-        `${i + 1}. ${s.title ?? s.id}`,
+        stageLabel(s),
       ),
     ),
   );
@@ -1160,23 +1162,33 @@ function renderStageList() {
     fill(list, h('li', { class: 'empty-note' }, ...codeSplit(state.stagesError ? `stages/stages.json: ${state.stagesError}` : 'No stages yet: the agent writes `stages/stages.json` and one data file per stage in `stages/`.')));
     return;
   }
+  // a compact checklist: one line per step. Steps with a data file can be opened (eye); the rest are ticks only.
+  // Notes and numbers sit in the tooltip; only a failed step shows its error inline.
   fill(list, 
-    ...state.stages.map((s, i) => {
-      const stats = s.stats && typeof s.stats === 'object' ? Object.entries(s.stats).slice(0, 4).map(([k, v]) => `${k} ${typeof v === 'number' ? v.toLocaleString('en-US') : v}`).join(' · ') : '';
+    ...state.stages.map((s) => {
+      const stats = s.stats && typeof s.stats === 'object' ? Object.entries(s.stats).map(([k, v]) => `${k} ${typeof v === 'number' ? v.toLocaleString('en-US') : v}`).join('\n') : '';
+      const viewable = !!s.file;
       return h(
         'li',
-        { class: `stage-row ${s.id === state.selectedStage ? 'selected' : ''}`, dataset: { status: s.status ?? 'pending', id: s.id }, onclick: () => selectStage(s.id), title: s.notes ?? '' },
-        h('span', { class: 'rail' }, h('i')),
-        h(
-          'div',
-          {},
-          h('div', { class: 'stage-title' }, h('span', { text: `${i + 1}. ${s.title ?? s.id}` }), h('span', { class: `chip ${s.status ?? ''}`, text: s.status ?? 'pending' })),
-          h('div', { class: 'stage-meta', text: [s.id, s.kind, stats].filter(Boolean).join(' · ') }),
-          s.notes && s.id === state.selectedStage ? h('div', { class: 'stage-meta', text: s.notes.length > 220 ? `${s.notes.slice(0, 220)}…` : s.notes }) : null,
-        ),
+        {
+          class: `stage-row ${viewable ? 'viewable' : ''} ${s.id === state.selectedStage ? 'selected' : ''} ${s.role === 'comparison' ? 'comparison' : ''}`,
+          dataset: { status: s.status ?? 'pending', id: s.id },
+          onclick: viewable ? () => selectStage(s.id) : null,
+          title: [s.notes, stats].filter(Boolean).join('\n\n'),
+        },
+        h('span', { class: 'tick' }),
+        h('span', { class: 'stage-title', text: stageLabel(s) }),
+        viewable ? h('span', { class: 'eye', title: 'Show this step on the right' }) : h('span'),
+        s.status === 'failed' && s.notes ? h('div', { class: 'stage-error', text: s.notes.length > 160 ? `${s.notes.slice(0, 160)}…` : s.notes }) : null,
       );
     }),
   );
+}
+// "7. Crossing audit": step numbers count pipeline steps only; a comparison stage has no number
+function stageLabel(s) {
+  if (s.role === 'comparison') return s.title ?? s.id;
+  const n = state.stages.filter((x) => x.role !== 'comparison').indexOf(s) + 1;
+  return `${n}. ${s.title ?? s.id}`;
 }
 function selectStage(id) {
   state.selectedStage = id;
@@ -1521,7 +1533,26 @@ $('#tabs').addEventListener('click', (e) => {
   const page = e.target.closest('button')?.dataset.page;
   if (page) setPage(page);
 });
+// side panel (stages, reference, flags): open or closed, remembered in this browser
+function setSidebar(open) {
+  $('#main').classList.toggle('sidebar-closed', !open);
+  const b = $('#sidebar-toggle');
+  b.setAttribute('aria-expanded', String(open));
+  b.title = `${open ? 'Hide' : 'Show'} side panel (Ctrl/⌘ B)`;
+  try {
+    localStorage.setItem('mvcad-sidebar', open ? 'open' : 'closed');
+  } catch {}
+}
+$('#sidebar-toggle').addEventListener('click', () => setSidebar($('#main').classList.contains('sidebar-closed')));
+try {
+  if (localStorage.getItem('mvcad-sidebar') === 'closed') setSidebar(false);
+} catch {}
 window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
+    e.preventDefault();
+    setSidebar($('#main').classList.contains('sidebar-closed'));
+    return;
+  }
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const step = e.shiftKey ? 5 : 1;
