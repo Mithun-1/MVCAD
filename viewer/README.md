@@ -19,10 +19,9 @@ up live: the page listens for file changes and reloads only the piece that chang
 | --- | --- |
 | **Review** | Left: the items of `reference/references.json` (STL/GLB surfaces, the stack as an image plane at the current slice). Right: the stage timeline (`stages/stages.json`) and the selected stage. Cameras are linked (toggle). Centerlines are drawn exactly; the body is a quick tube preview. |
 | **Slice** | Left: the stack slice with the model's cross-sections and the centerline points of the slab drawn on it. Right: the model clipped to a slab around the slice. Slider, ‹ › buttons and arrow keys (Shift = 5). Wheel zooms, drag pans, double-click resets. |
-| **Views** | The base views (Overview, Section, Slice overlay, Comments) and every agent view in `views/`. Custom pages open in a frame. |
 | **Comments** | All comments with status, agent replies, reply box, resolve / reopen. |
 | **Domain** | Edit domain min/max, L* (µm), grid dx or NX, surface mesh size. The box is drawn live in both panels (orange). Shows L/dx per axis, whether it is whole, L/L*. Save writes `case.json` (PUT /api/case). |
-| **Build** | Starts the full-fidelity build in the background (`node mvcad.mjs build <case> --background`), shows `model/full/build_status.json`, the log tail and links to the outputs (Tecplot `.dat`). |
+| **Build** | Pick the folder to save the model in (*Browse…* lists the folders on this computer; saved as `output_dir` in `case.json`), start the full build in the background (`node mvcad.mjs build <case> --background`), see its state, the outputs and the log. |
 
 Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). A click (no drag) probes.
 Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc clears the probe.
@@ -102,6 +101,7 @@ All JSON. Errors are `{"error": "message"}` with a 4xx/5xx status.
 | `GET /api/comments/:id` | one comment |
 | `PATCH /api/comments/:id` | merge fields (e.g. `{status: "resolved"}`); `reply: "text"` or `{text, author}` appends a reply. Unknown fields are kept. |
 | `GET /api/views` | `{views: [...], errors: [{file, error}]}`: every `views/*.json` (with `id`, `file`, `page`) plus page-only folders |
+| `GET /api/folders?path=P` | `{path, parent, relative, sep, case_dir, folders, exists}`: the subfolder names of `P` (default the case folder; a relative `P` is taken from the case folder; a missing `P` lists its nearest existing parent). For the Build page's folder picker. |
 | `GET /api/build` | `{status: <build_status.json or {state: "idle"}>, log_tail, cli_available, last_spawn}` |
 | `POST /api/build` | runs `node <kit>/mvcad.mjs build <case> --background` detached (output of the launcher in `model/full/viewer_build_spawn.log`). 202 `{started, pid, command}`; 409 if a build is running (live pid); 501 if `mvcad.mjs` is missing. |
 | `GET /api/events` | Server-Sent Events. `event: hello` then `event: change` with `data: {"paths": ["stages/stages.json", ...], "time"}` (case-relative, forward slashes, debounced 150 ms). |
@@ -113,8 +113,8 @@ replaced by rename), polling if watching fails, and a 2 s poll of the key files 
 
 ## Adding a view (for agents)
 
-Write `views/<id>.json`. It appears on the Views page at once and opens with **Open view** or the link
-`#/view/<id>`:
+Write `views/<id>.json`. It appears at once under *To check* in the left panel, above the flagged segments,
+and opens with a click or the link `#/view/<id>`. A page-only view (`views/<id>/index.html`) opens in a new tab:
 
 ```json
 {

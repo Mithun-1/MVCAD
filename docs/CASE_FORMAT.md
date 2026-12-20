@@ -62,6 +62,7 @@ from it. Nothing else is shared, so any agent in any language can take part by r
 | `mesh.size_um` | Mean triangle side of the full build. The lab's maximum is 0.4056 µm (lab rule 8); 0.38-0.385 is typical. |
 | `frame` | How image pixels map to the model: `image_to_model` is 3 x 4, applied to `[col, row, slice, 1]`. Should be a rotation, not a mirror (determinant +1). |
 | `model` | The `.mvcad` project the full build uses, relative to the case folder. |
+| `output_dir` | Optional. Folder the full build saves the model in: relative to the case folder, or a full path. Default `model/full`. Set by the human on the Build page; `build --out DIR` overrides it for one run. `build_status.json` and `build.log` always stay in `model/full`. |
 
 `domain`, `Lstar_um`, `grid` and `mesh.size_um` are edited by the human on the viewer's input page
 (`PUT /api/case`). Read them back before each build; do not overwrite them with your own values once a human has
@@ -194,7 +195,7 @@ Written by `node mvcad.mjs build <case>` at every step; the viewer polls it.
                "mesh": "model/full/InVivo1_Mesh", "surf": "model/full/InVivo1.surf",
                "openings": "model/full/InVivo1_openings.csv" },
   "summary": { "triangles": 7585620, "openings": 186, "pieces": 17, "euler": -262, "meanSide": 0.394, "...": "" },
-  "input": { "model": "model/InVivo1.mvcad", "domain": {}, "Lstar_um": 5.2, "size_um": 0.385 },
+  "input": { "model": "model/InVivo1.mvcad", "domain": {}, "Lstar_um": 5.2, "size_um": 0.385, "output_dir": "model/full" },
   "step": "done",
   "error": null }
 ```
@@ -209,5 +210,6 @@ Written by `node mvcad.mjs build <case>` at every step; the viewer polls it.
   - `MyGeom_nondim.dat`: `MyGeom.dat` with coordinates divided by `Lstar_um`; only when L* is set.
   - `<name>.surf`: binary mesh (see `save` in `engine/network.cpp`).
   - `<name>_openings.csv`: every opening: number, face, centre, diameter, area, piece, ring nodes.
+- Output paths are relative to the case folder when the output folder is inside it, else full paths.
 - A build removes the outputs of the previous build before it starts, so files left in `model/full` are never
   from an older model than `build_status.json` says.

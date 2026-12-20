@@ -26,11 +26,10 @@
           <span>MV<span class="brand-light">CAD</span></span>
           <span class="version-badge">REVIEW</span>
         </div>
-        <div class="document-title" id="case-title" title=""><span class="document-name">loading…</span></div>
+        <input class="document-title" id="case-title" type="text" value="" placeholder="Case name" aria-label="Case name" spellcheck="false" autocomplete="off" title="Case name: click to edit" />
         <nav class="page-tabs" id="tabs" aria-label="Pages">
           <button data-page="review" class="active">Review</button>
           <button data-page="slice">Slice</button>
-          <button data-page="views">Views <span class="tab-count" id="views-count"></span></button>
           <button data-page="comments">Comments <span class="tab-count" id="comments-count"></span></button>
           <button data-page="domain">Domain</button>
           <button data-page="build">Build <span class="tab-chip" id="build-chip"></span></button>
@@ -101,7 +100,8 @@
             <ul class="ref-list" id="ref-list"></ul>
           </section>
           <section class="side-section grow" id="flags-section">
-            <div class="panel-heading"><h2>Flagged</h2><span class="muted small" id="flags-note"></span></div>
+            <div class="panel-heading"><h2>To check</h2><span class="muted small" id="flags-note"></span></div>
+            <ul class="flag-list view-list" id="view-list"></ul>
             <ul class="flag-list" id="flag-list"></ul>
           </section>
           <section class="side-section grow hidden" id="domain-form-section"></section>
@@ -139,7 +139,7 @@
 
         <aside class="properties-sidebar" id="right-sidebar">
           <section class="side-section" id="probe-section">
-            <div class="panel-heading"><h2>Probe</h2><span class="muted small">click a panel</span></div>
+            <div class="panel-heading"><h2>Probe</h2></div>
             <div class="probe-body" id="probe-body"></div>
           </section>
           <section class="side-section grow" id="comments-section">
@@ -154,7 +154,6 @@
           </section>
         </aside>
 
-        <section class="doc-page hidden" id="page-views"></section>
         <section class="doc-page hidden" id="page-comments"></section>
         <section class="doc-page hidden" id="page-build"></section>
       </main>

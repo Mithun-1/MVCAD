@@ -203,6 +203,28 @@ test('events: a file written in the case is announced', async () => {
   assert.ok(event.paths.includes('stages/s2.json'), JSON.stringify(event));
 });
 
+test('folders: lists subfolder names for the save-folder picker', async () => {
+  const here = await request('/api/folders');
+  assert.equal(here.status, 200);
+  assert.equal(here.json.path, caseDir);
+  assert.equal(here.json.relative, '.');
+  for (const name of ['model', 'review', 'stages', 'views']) assert.ok(here.json.folders.includes(name), name);
+  const sub = await request(`/api/folders?path=${encodeURIComponent('model/full')}`);
+  assert.equal(sub.json.relative, 'model/full');
+  assert.equal(sub.json.parent, join(caseDir, 'model'));
+  // a folder that does not exist yet opens its nearest existing parent
+  const missing = await request(`/api/folders?path=${encodeURIComponent('model/not yet/deeper')}`);
+  assert.equal(missing.json.path, join(caseDir, 'model'));
+  assert.equal(missing.json.exists, false);
+  // outside the case: listed, no relative path
+  const up = await request(`/api/folders?path=${encodeURIComponent(root)}`);
+  assert.equal(up.json.relative, null);
+  assert.ok(up.json.folders.includes('my case'));
+  assert.equal((await request('/api/case', { method: 'PUT', body: { output_dir: '' } })).status, 400);
+  assert.equal((await request('/api/case', { method: 'PUT', body: { output_dir: 'export' } })).json.output_dir, 'export');
+  await request('/api/case', { method: 'PUT', body: { output_dir: null } });
+});
+
 test('build: start runs the kit CLI detached, status and log are reported', async () => {
   const idle = (await request('/api/build')).json;
   assert.equal(idle.status.state, 'idle');

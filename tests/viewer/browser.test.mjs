@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startServer } from '../../viewer/server.mjs';
 import { makeLargeCase } from './make_large_case.mjs';
@@ -136,24 +136,29 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.waitForFunction(() => window.__mvcad.state.probe?.panel === 'slice');
     await shot(page, '06_slice.png');
 
-    // views
-    await page.click('#tabs button[data-page="views"]');
+    // agent views: listed under "To check" in the left panel
     await shot(page, '07_views.png');
     if (demo) {
-      await page.click('.card[data-view="spot_A"] .primary-button');
+      await page.click('#view-list [data-view="spot_A"]');
       await page.waitForFunction(() => window.__mvcad.state.activeView === 'spot_A' && window.__mvcad.state.perf.stage?.id === '01_skeleton');
       assert.ok(await state(page, 's.highlight.segments.size === 1'));
       await shot(page, '08_view_spot_A.png');
-      await page.click('#tabs button[data-page="views"]');
-      await page.click('.card[data-view="spot_A_slice"] .primary-button');
+      await page.click('#view-list [data-view="spot_A_slice"]');
       await page.waitForFunction(() => window.__mvcad.state.page === 'slice');
       await shot(page, '09_view_slice_overlay.png');
-      await page.click('#tabs button[data-page="views"]');
-      await page.click('.card[data-view="diameters"] .primary-button');
-      const frame = page.frameLocator('iframe.page-frame');
-      await frame.locator('table tr').nth(1).waitFor();
-      await shot(page, '10_custom_page.png');
+      // a custom page opens in a new tab
+      const [tab] = await Promise.all([page.context().waitForEvent('page'), page.click('#view-list [data-view="diameters"]')]);
+      await tab.locator('table tr').nth(1).waitFor();
+      await shot(tab, '10_custom_page.png');
+      await tab.close();
+      await page.click('#tabs button[data-page="review"]');
     }
+
+    // the case name in the header is edited in place and saved to case.json
+    await page.fill('#case-title', 'Renamed case');
+    await page.press('#case-title', 'Enter');
+    await page.waitForFunction(() => window.__mvcad.state.case?.name === 'Renamed case');
+    assert.equal(JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8')).name, 'Renamed case');
 
     // comments page: resolve one
     await page.click('#tabs button[data-page="comments"]');
@@ -196,6 +201,21 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
 
     // build page (the CLI is a missing stand-in here, so the button reports that)
     await page.click('#tabs button[data-page="build"]');
+    // pick the save folder with the folder browser
+    await page.click('#page-build .out-row button');
+    await page.locator('.folder-picker .folder-path').waitFor();
+    const first = await page.textContent('.folder-picker .folder-path span');
+    await page.click('.folder-picker .folder-path button'); // up one folder
+    await page.waitForFunction((was) => document.querySelector('.folder-picker .folder-path span')?.textContent !== was, first);
+    const picked = await page.textContent('.folder-picker .folder-path span');
+    await shot(page, '14_build_picker.png');
+    await page.click('.folder-picker .primary-button');
+    await page.waitForFunction(() => !document.querySelector('.folder-picker'));
+    const outDir = JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8')).output_dir;
+    assert.equal(resolve(caseDir, outDir), picked);
+    await page.fill('#page-build .out-dir', 'export');
+    await page.press('#page-build .out-dir', 'Enter');
+    await page.waitForFunction(() => window.__mvcad.state.case?.output_dir === 'export');
     await shot(page, '14_build.png');
 
     assert.deepEqual(errors, [], 'no console errors');

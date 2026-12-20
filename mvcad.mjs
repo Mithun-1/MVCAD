@@ -18,11 +18,12 @@ usage: node mvcad.mjs <command> ...
         Start the review viewer at http://127.0.0.1:5180 and open the browser.
   check <case> [--json]
         Validate the case files against docs/CASE_FORMAT.md. Exit code 1 if there are errors.
-  build <case> [--background] [--size UM] [--threads N]
-        Full-fidelity build of the case model (case.json "model") for the case.json domain into
-        <case>/model/full: <Name>_Mesh (solver mesh), MyGeom.dat (Tecplot, µm), MyGeom_nondim.dat
-        (coordinates / Lstar_um, when L* is set), <Name>.surf, <Name>_openings.csv, build.log and
-        build_status.json. --background returns at once; follow build_status.json.
+  build <case> [--background] [--size UM] [--threads N] [--out DIR]
+        Full-fidelity build of the case model (case.json "model") for the case.json domain:
+        <Name>_Mesh (solver mesh), MyGeom.dat (Tecplot, µm), MyGeom_nondim.dat (coordinates /
+        Lstar_um, when L* is set), <Name>.surf and <Name>_openings.csv go to --out, else case.json
+        output_dir, else <case>/model/full. build.log and build_status.json always go to
+        <case>/model/full. --background returns at once; follow build_status.json.
   info <file.mvcad>
         Summary of a project as JSON: points, curves, box, joints, openings, diameters.
   network info|convert|build|compile|kernel ...
@@ -111,6 +112,7 @@ async function main(argv) {
       child: !!opts.child,
       size: number(opts.size, 'size'),
       threads: number(opts.threads, 'threads'),
+      out: opts.out,
     });
     if (opts.background) console.log(JSON.stringify(status));
     return;

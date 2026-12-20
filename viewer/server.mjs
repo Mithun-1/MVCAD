@@ -8,7 +8,7 @@ import { createReadStream, existsSync, watch as fsWatch } from 'node:fs';
 import { readFile, writeFile, rename, stat, readdir, mkdir, realpath, open, unlink } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { dirname, join, resolve, sep, extname, relative, basename } from 'node:path';
+import { dirname, join, resolve, sep, extname, relative, basename, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const VIEWER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -171,6 +171,8 @@ export function validateCase(c) {
       errors.push('mesh.size_um must be a positive number or null.');
   }
   if (c.model !== undefined && c.model !== null && typeof c.model !== 'string') errors.push('model must be a path string.');
+  if (c.output_dir !== undefined && c.output_dir !== null && (typeof c.output_dir !== 'string' || !c.output_dir.trim()))
+    errors.push('output_dir must be a folder path or null.');
   return errors;
 }
 
@@ -455,6 +457,41 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
     return { views, errors };
   }
 
+  // ----- folder picker (Build page: where to save the model) -----
+  // Lists the subfolders of a folder on this computer. The server only answers 127.0.0.1 with a local
+  // Host header, so this is the browser of the person running the kit. Names only, no file contents.
+  async function listFolders(want) {
+    const start = typeof want === 'string' && want.trim() ? resolve(caseDir, want.trim()) : caseDir;
+    let path = start;
+    // walk up to the nearest folder that exists, so a typed new folder name still opens its parent
+    while (!(await stat(path).then((s) => s.isDirectory(), () => false))) {
+      const up = dirname(path);
+      if (up === path) throw new HttpError(404, `No folder ${start}.`);
+      path = up;
+    }
+    let entries = [];
+    try {
+      entries = await readdir(path, { withFileTypes: true });
+    } catch (error) {
+      throw new HttpError(403, `Cannot read ${path}: ${error.code ?? error.message}`);
+    }
+    const folders = entries
+      .filter((e) => e.isDirectory() && !e.name.startsWith('.') && !e.name.startsWith('$'))
+      .map((e) => e.name)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+    const parent = dirname(path);
+    const rel = relative(caseDir, path);
+    return {
+      path,
+      parent: parent === path ? null : parent,
+      relative: rel === '' ? '.' : !rel.startsWith('..') && !isAbsolute(rel) ? rel.split(sep).join('/') : null,
+      sep,
+      case_dir: caseDir,
+      folders,
+      exists: path === start,
+    };
+  }
+
   // ----- routing -----
   async function handle(req, res) {
     const url = new URL(req.url, 'http://localhost');
@@ -472,6 +509,7 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
       req.on('close', () => clients.delete(res));
       return;
     }
+    if (path === '/api/folders' && method === 'GET') return sendJson(res, 200, await listFolders(url.searchParams.get('path')));
     if (path === '/api/info' && method === 'GET')
       return sendJson(res, 200, {
         case_dir: caseDir,
@@ -572,7 +610,7 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
       if (method === 'GET') return sendJson(res, 200, await buildState());
       if (method === 'POST') return sendJson(res, 202, await startBuild());
     }
-    if (path.startsWith('/api/')) throw new HttpError(path.match(/^\/api\/(case|stages|references|comments|views|build|events|info)\b/) ? 405 : 404, `No ${method} ${path}.`);
+    if (path.startsWith('/api/')) throw new HttpError(path.match(/^\/api\/(case|stages|references|comments|views|build|events|info|folders)\b/) ? 405 : 404, `No ${method} ${path}.`);
 
     if (method !== 'GET' && method !== 'HEAD') throw new HttpError(405, 'Read-only.');
     if (path.startsWith('/case/'))

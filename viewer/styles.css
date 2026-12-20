@@ -162,17 +162,26 @@ code {
   color: #9eb2c6;
 }
 .document-title {
-  min-width: 0;
+  min-width: 60px;
+  width: 240px;
   max-width: 340px;
+  height: 28px;
+  padding: 0 8px;
+  font: inherit;
   font-size: 12px;
   color: #d7e0e8;
-  overflow: hidden;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.document-title .file-extension {
-  color: #7c94aa;
-  margin-left: 6px;
+.document-title:hover:not(:disabled) {
+  border-color: #3d4955;
+}
+.document-title:focus {
+  outline: none;
+  border-color: var(--blue);
+  background: rgba(255, 255, 255, 0.06);
 }
 .page-tabs {
   display: flex;
@@ -1179,11 +1188,6 @@ code {
   margin: 26px 0 14px;
   text-transform: uppercase;
 }
-.card-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
-}
 .card {
   background: #fff;
   border: 1px solid var(--ui-border);
@@ -1202,45 +1206,6 @@ code {
   gap: 8px;
   align-items: center;
 }
-.card .card-meta {
-  font-size: 10px;
-  color: var(--muted);
-}
-.card .card-notes {
-  color: var(--ink-2);
-  line-height: 1.55;
-  font-size: 11px;
-  max-height: 110px;
-  overflow: hidden;
-}
-.card .card-notes p + p {
-  margin-top: 4px;
-}
-.card .button-row {
-  margin-top: auto;
-  padding-top: 4px;
-}
-.card.active {
-  box-shadow: 0 0 0 2px var(--blue);
-}
-.page-frame-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 14px;
-  background: #fff;
-  border-bottom: 1px solid var(--ui-border);
-  font-size: 12px;
-}
-.page-frame-bar strong {
-  font-weight: 650;
-}
-.page-frame {
-  flex: 1;
-  width: 100%;
-  border: 0;
-  background: #fff;
-}
 .comment-table {
   display: grid;
   gap: 10px;
@@ -1254,25 +1219,133 @@ code {
   display: block;
   font-size: 12px;
 }
-.build-grid {
-  display: grid;
-  grid-template-columns: minmax(280px, 380px) 1fr;
-  gap: 16px;
-  align-items: start;
+.build-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
 }
-.kv {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 7px 14px;
+.state-chip {
   font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #eef2f6;
+  color: #5d7084;
+  text-transform: capitalize;
+  max-width: 60ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.kv dt {
-  color: #91a0ad;
+.state-chip.running {
+  background: var(--blue-soft);
+  color: var(--blue);
 }
-.kv dd {
+.state-chip.done {
+  background: #e6f2ec;
+  color: #3f7b5f;
+}
+.state-chip.failed {
+  background: #f8e8e8;
+  color: #9c3b3b;
+}
+#page-build {
+  max-width: 720px;
+}
+#page-build label.field {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.out-row {
+  display: flex;
+  gap: 8px;
+}
+.out-row .out-dir {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 11px;
+  border: 1px solid var(--ui-border);
+  border-radius: 5px;
+}
+.folder-picker {
+  margin-top: 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  padding: 8px;
+  display: grid;
+  gap: 6px;
+}
+.folder-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-family: ui-monospace, Menlo, Consolas, monospace;
+  font-size: 11px;
+  min-width: 0;
+}
+.folder-path span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.folder-list {
+  list-style: none;
   margin: 0;
-  color: #4e6478;
-  overflow-wrap: anywhere;
+  padding: 0;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 12px;
+}
+.folder-list li {
+  padding: 4px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  gap: 6px;
+}
+.folder-list li:hover {
+  background: var(--blue-soft);
+}
+.folder-list li.muted {
+  cursor: default;
+  background: none;
+}
+.folder-icon {
+  color: var(--muted);
+}
+.build-actions {
+  align-items: center;
+  margin: 16px 0 10px;
+  gap: 12px;
+}
+.log-box {
+  margin-top: 14px;
+}
+.log-box summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+.view-row b {
+  color: var(--blue);
+}
+.view-row span {
+  color: var(--ink-2);
+}
+body.theme-dark .view-row span {
+  color: #e4ebf1;
+}
+.view-page-mark {
+  margin-left: auto;
+  font-style: normal;
+  color: var(--muted);
 }
 .log {
   background: #0f1720;
@@ -1287,21 +1360,6 @@ code {
   overflow: auto;
   white-space: pre-wrap;
   margin: 0;
-}
-.state-big {
-  font-size: 22px;
-  font-weight: 650;
-  letter-spacing: -0.4px;
-  text-transform: capitalize;
-}
-.state-big.running {
-  color: var(--blue);
-}
-.state-big.done {
-  color: #3f7b5f;
-}
-.state-big.failed {
-  color: #9c3b3b;
 }
 .output-list {
   list-style: none;
@@ -1470,7 +1528,7 @@ body.theme-dark #right-panel,
 body.theme-dark .statusbar,
 body.theme-dark .main-layout.doc,
 body.theme-dark .card,
-body.theme-dark .page-frame-bar,
+body.theme-dark .folder-picker,
 body.theme-dark .segmented,
 body.theme-dark .secondary-button,
 body.theme-dark .empty-state,
@@ -1510,8 +1568,6 @@ body.theme-dark .panel-legend,
 body.theme-dark .stage-meta,
 body.theme-dark .probe-body dt,
 body.theme-dark .probe-body dd,
-body.theme-dark .kv dt,
-body.theme-dark .kv dd,
 body.theme-dark .field-hint,
 body.theme-dark .form-body label.field,
 body.theme-dark .comment-head,
@@ -1532,6 +1588,7 @@ body.theme-dark .doc-page h1,
 body.theme-dark .empty-state strong,
 body.theme-dark .view-notes-head strong,
 body.theme-dark .panel-heading,
+body.theme-dark #page-build label.field,
 body.theme-dark .segmented button.active {
   color: #fff;
 }
@@ -1591,4 +1648,23 @@ body.theme-dark .stage-row:not(.viewable) {
 }
 body.theme-dark .stage-row.comparison {
   border-top-color: #5a6a79;
+}
+body.theme-dark .folder-list li:hover {
+  background: #1d252d;
+}
+body.theme-dark .state-chip {
+  background: #1d252d;
+  color: #e4ebf1;
+}
+body.theme-dark .state-chip.running {
+  background: var(--blue-soft);
+  color: #8fbaff;
+}
+body.theme-dark .state-chip.done {
+  background: #12301f;
+  color: #7fd1a4;
+}
+body.theme-dark .state-chip.failed {
+  background: #3a1414;
+  color: #ff9a9a;
 }

@@ -162,3 +162,29 @@ test('a background build returns at once and finishes on its own', () =>
     assert.ok(!existsSync(join(dir, 'model/full/MyGeom_nondim.dat')));
     assert.match(readFileSync(join(dir, 'model/full/build.log'), 'utf8'), /"triangles":\d+/);
   }));
+
+test('build saves the model in case.json output_dir, and --out overrides it', () =>
+  withCase(async (dir) => {
+    const c = json(join(dir, 'case.json'));
+    c.output_dir = 'export/run 1';
+    await writeFile(join(dir, 'case.json'), JSON.stringify(c));
+    const build = run('build', dir, '--size', '1.5');
+    assert.equal(build.status, 0, build.stderr);
+    const status = json(join(dir, 'model/full/build_status.json'));
+    assert.equal(status.outputs.mesh, 'export/run 1/Tiny_Mesh');
+    assert.equal(status.input.output_dir, 'export/run 1');
+    for (const key of ['tecplot', 'mesh', 'surf', 'openings']) assert.ok(existsSync(join(dir, status.outputs[key])), key);
+    assert.ok(existsSync(join(dir, 'model/full/build.log')));
+
+    // a folder outside the case is recorded as a full path
+    const outside = join(dir, '..', 'elsewhere');
+    const again = run('build', dir, '--size', '1.5', '--out', outside);
+    assert.equal(again.status, 0, again.stderr);
+    const second = json(join(dir, 'model/full/build_status.json'));
+    assert.equal(second.outputs.mesh, join(resolve(outside), 'Tiny_Mesh'));
+    assert.ok(existsSync(second.outputs.mesh));
+
+    c.output_dir = '';
+    await writeFile(join(dir, 'case.json'), JSON.stringify(c));
+    assert.match(run('check', dir).stdout, /output_dir must be a folder path/);
+  }));

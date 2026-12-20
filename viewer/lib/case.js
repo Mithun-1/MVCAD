@@ -47,6 +47,7 @@ export const postComment = (comment) => api('/api/comments', { method: 'POST', b
 export const patchComment = (id, changes) => api(`/api/comments/${encodeURIComponent(id)}`, { method: 'PATCH', body: changes });
 export const getBuild = () => api('/api/build');
 export const startBuild = () => api('/api/build', { method: 'POST', body: {} });
+export const getFolders = (path) => api(`/api/folders${path ? `?path=${encodeURIComponent(path)}` : ''}`);
 
 // Fetch a JSON file of the case.
 export async function loadJson(rel) {

@@ -90,7 +90,7 @@ cases/<name>/
 
 Rules that trip agents up:
 
-- `case.json` `domain`, `Lstar_um`, `grid` and `mesh.size_um` belong to the human once they set them on the
+- `case.json` `domain`, `Lstar_um`, `grid`, `mesh.size_um` and `output_dir` belong to the human once they set them on the
   input page. Read them; do not overwrite them.
 - **The case.json domain wins** over the project's own box. `build` refuses to run if the `.mvcad` was made for
   another box, because the vessel ends must lie on the domain faces. Rebuild the `.mvcad` for the domain.
@@ -104,7 +104,7 @@ Rules that trip agents up:
 node mvcad.mjs init <case> [--name N] [--model FILE.mvcad]
 node mvcad.mjs serve <case> [--port 5180] [--no-open]
 node mvcad.mjs check <case> [--json]
-node mvcad.mjs build <case> [--background] [--size UM] [--threads N]
+node mvcad.mjs build <case> [--background] [--size UM] [--threads N] [--out DIR]
 node mvcad.mjs info <file.mvcad>
 node mvcad.mjs network info PROJECT.mvcad
 node mvcad.mjs network build PROJECT.mvcad OUT [--size 0.4] [--inp] [--dat] [--surf] [--spots] [--threads N]
@@ -114,7 +114,7 @@ node mvcad.mjs network kernel
 ```
 
 - A bare case name means `cases/<name>`; anything with a slash is a folder path. Quote paths with spaces.
-- `build` writes, into `<case>/model/full/`: `<name>_Mesh` (solver wall mesh, Abaqus-style, µm),
+- `build` writes, into `<case>/model/full/` (or the human's `output_dir` in `case.json`, or `--out DIR`): `<name>_Mesh` (solver wall mesh, Abaqus-style, µm),
   `MyGeom.dat` (Tecplot, µm), `MyGeom_nondim.dat` (coordinates / L\*, only when `Lstar_um` is set),
   `<name>.surf`, `<name>_openings.csv`, `build.log` and `build_status.json`. `--size` overrides
   `mesh.size_um` for a quick look (`--size 1.1` gives a light mesh in seconds).

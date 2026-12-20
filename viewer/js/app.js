@@ -191,8 +191,9 @@ async function reloadCase() {
     state.caseError = error.message;
   }
   const name = state.case?.name ?? state.info?.case_folder ?? 'case';
-  fill($('#case-title'), h('span', { class: 'document-name', text: name }), h('span', { class: 'file-extension', text: state.info?.case_folder && state.info.case_folder !== name ? state.info.case_folder : '' }));
-  $('#case-title').title = state.info?.case_dir ?? '';
+  const title = $('#case-title');
+  if (document.activeElement !== title) title.value = name;
+  title.disabled = !state.case;
   document.title = `${name} · MVCAD review`;
   for (const vp of viewports) vp.setDomain(state.case?.domain);
   updateSectionRange();
@@ -975,7 +976,7 @@ function renderProbe() {
   const p = state.probe;
   if (!p) {
     fill(body, 
-      h('p', { class: 'empty-note', style: { padding: '0' } }, 'Click the model (or the reference, or a slice) to read a point: coordinates, nearest segment, local diameter. Then leave a comment for the agent.'),
+      h('p', { class: 'empty-note', style: { padding: '0' } }, 'Click a panel to read a point.'),
     );
     return;
   }
@@ -1067,8 +1068,8 @@ function renderComments() {
         'li',
         { class: 'empty-note' },
         state.comments.length
-          ? 'No open comments. Switch to All to see resolved ones.'
-          : 'No comments yet. Click the model to probe a point, then press Comment here. Comments are saved to review/comments.json for the agent to read.',
+          ? 'No open comments.'
+          : 'No comments yet.',
       ),
     );
     return;
@@ -1159,7 +1160,7 @@ function renderStageList() {
   const list = $('#stage-list');
   $('#stages-note').textContent = state.stages.length ? `${state.stages.filter((s) => s.status === 'done').length}/${state.stages.length} done` : '';
   if (!state.stages.length) {
-    fill(list, h('li', { class: 'empty-note' }, ...codeSplit(state.stagesError ? `stages/stages.json: ${state.stagesError}` : 'No stages yet: the agent writes `stages/stages.json` and one data file per stage in `stages/`.')));
+    fill(list, h('li', { class: 'empty-note' }, ...codeSplit(state.stagesError ? `stages/stages.json: ${state.stagesError}` : 'No stages yet.')));
     return;
   }
   // a compact checklist: one line per step. Steps with a data file can be opened (eye); the rest are ticks only.
@@ -1200,7 +1201,7 @@ function selectStage(id) {
 function renderRefList() {
   const list = $('#ref-list');
   if (!state.references.length) {
-    fill(list, h('li', { class: 'empty-note' }, ...codeSplit(state.referencesError ? `references.json: ${state.referencesError}` : 'No reference yet: write `reference/references.json` (STL/GLB surfaces, `stack/stack.json`).')));
+    fill(list, h('li', { class: 'empty-note' }, ...codeSplit(state.referencesError ? `references.json: ${state.referencesError}` : 'No reference yet.')));
     return;
   }
   fill(list, 
@@ -1244,17 +1245,71 @@ function renderRefList() {
     }),
   );
 }
+// The agent's review views (views/<id>.json): one row each, above the flagged segments.
+function renderViewList() {
+  const list = $('#view-list');
+  const views = state.views;
+  fill(
+    list,
+    ...views.map((view) =>
+      h(
+        'li',
+        {
+          class: `flag-row view-row ${state.activeView === view.id ? 'selected' : ''}`,
+          title: view.notes ?? '',
+          dataset: { view: view.id },
+          onclick: () => {
+            applyView(view);
+            renderViewList();
+          },
+        },
+        h('b', { text: '◎' }),
+        h('span', { text: view.title ?? view.id }),
+        view.page ? h('i', { class: 'view-page-mark', text: '↗', title: 'opens a page' }) : null,
+      ),
+    ),
+    ...state.viewErrors.map((e) => h('li', { class: 'form-error', text: `${e.file}: ${e.error}` })),
+  );
+  list.classList.toggle('hidden', !views.length && !state.viewErrors.length);
+}
+
+// The case name in the header: edit in place, Enter or leaving the field saves case.json.
+{
+  const title = $('#case-title');
+  const save = async () => {
+    const name = title.value.trim();
+    if (!state.case || !name || name === state.case.name) return void (title.value = state.case?.name ?? title.value);
+    try {
+      await C.putCase({ name });
+      await reloadCase();
+      toast('Name saved');
+    } catch (error) {
+      toast(error.message, { error: true });
+      title.value = state.case.name;
+    }
+  };
+  title.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') title.blur();
+    if (e.key === 'Escape') {
+      title.value = state.case?.name ?? '';
+      title.blur();
+    }
+    e.stopPropagation();
+  });
+  title.addEventListener('blur', save);
+}
+
 function renderFlagList() {
   const list = $('#flag-list');
   const visual = currentModel(right);
   const flagged = visual?.flagged ?? [];
   $('#flags-note').textContent = flagged.length ? `${flagged.length} in this stage` : '';
   if (!visual) {
-    fill(list, h('li', { class: 'empty-note', text: 'Flags of the shown centerline stage appear here.' }));
+    fill(list, state.views.length ? null : h('li', { class: 'empty-note', text: 'Nothing to check yet.' }));
     return;
   }
   if (!flagged.length) {
-    fill(list, h('li', { class: 'empty-note' }, ...codeSplit('Nothing flagged in this stage. The agent marks doubtful segments with `"flag": "crossing?"` in the stage file.')));
+    fill(list, state.views.length ? null : h('li', { class: 'empty-note', text: 'Nothing flagged in this stage.' }));
     return;
   }
   fill(list, 
@@ -1301,15 +1356,15 @@ function flyTo(position, height = null) {
 
 // ---------------------------------------------------------------- pages and views
 function setPage(page, { keepView = false } = {}) {
-  if (!['review', 'slice', 'views', 'comments', 'domain', 'build'].includes(page)) page = 'review';
+  if (!['review', 'slice', 'comments', 'domain', 'build'].includes(page)) page = 'review';
   const was = state.page;
   state.page = page;
   if (!keepView && page === 'review' && state.activeView === 'slice') state.activeView = 'overview';
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.page === page));
-  const doc = ['views', 'comments', 'build'].includes(page);
+  const doc = ['comments', 'build'].includes(page);
   $('#main').classList.toggle('doc', doc);
   $('#toolbar').classList.toggle('hidden', doc);
-  for (const p of ['views', 'comments', 'build']) $(`#page-${p}`).classList.toggle('hidden', p !== page);
+  for (const p of ['comments', 'build']) $(`#page-${p}`).classList.toggle('hidden', p !== page);
   document.body.className = `page-${page}`;
   $('#left-host').classList.toggle('hidden', page === 'slice');
   $('#slice-host').classList.toggle('hidden', page !== 'slice');
@@ -1360,7 +1415,8 @@ function applyView(view) {
   if (!view) return;
   state.activeView = view.id;
   if (view.layout === 'comments') return setPage('comments');
-  if (view.layout === 'page') return setPage('views'), pages.openPage(app, view);
+  if (view.layout === 'page' || (view.page && !view.camera && !view.left && !view.right && !view.clip && !view.slice))
+    return void window.open(C.caseUrl(view.page), '_blank', 'noopener');
   state.layout = view.layout === 'single' ? 'single' : 'split';
   state.leftSource = typeof view.left?.source === 'string' ? view.left.source : 'reference';
   state.rightSource = typeof view.right?.source === 'string' ? view.right.source : 'stage';
@@ -1678,8 +1734,7 @@ function onChange(paths) {
     }
     if (jobs.has('views')) {
       await reloadViews();
-      updateViewCount();
-      pages.refresh(app, 'views');
+      renderViewList();
     }
     if (jobs.has('comments')) await reloadComments();
     if (jobs.has('build')) await reloadBuild();
@@ -1690,9 +1745,6 @@ function onChange(paths) {
     }
   })().catch((error) => console.warn('reload failed', error));
 }
-function updateViewCount() {
-  $('#views-count').textContent = state.views.length ? String(state.views.length) : '';
-}
 
 // ---------------------------------------------------------------- start
 async function renderAll() {
@@ -1700,7 +1752,7 @@ async function renderAll() {
   renderRefList();
   renderComments();
   renderProbe();
-  updateViewCount();
+  renderViewList();
   updateSectionRange();
   updateSliceControls();
   applySection();
