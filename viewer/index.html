@@ -28,6 +28,12 @@
         </div>
         <input class="document-title" id="case-title" type="text" value="" placeholder="Case name" aria-label="Case name" spellcheck="false" autocomplete="off" title="Case name: click to edit" />
         <div class="live-status" id="live-status" title="Live reload: the viewer refreshes when the agent writes case files"><i></i><span>connecting</span></div>
+        <button class="sidebar-toggle right" id="right-toggle" type="button" aria-controls="right-sidebar" aria-expanded="true" title="Hide right panel (Ctrl/⌘ Shift B)">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4.5" width="18" height="15" rx="2.5" />
+            <path d="M15 4.5v15" />
+          </svg>
+        </button>
       </header>
 
       <div class="menubar">
@@ -41,6 +47,8 @@
       </div>
 
       <main class="main-layout" id="main">
+        <div class="resize-handle left" data-side="left" role="separator" aria-orientation="vertical" aria-controls="left-sidebar" title="Drag to resize; drag to the edge to hide"></div>
+        <div class="resize-handle right" data-side="right" role="separator" aria-orientation="vertical" aria-controls="right-sidebar" title="Drag to resize; drag to the edge to hide"></div>
         <aside class="design-sidebar" id="left-sidebar">
           <section class="side-section" id="stages-section">
             <div class="panel-heading"><h2>Pipeline stages</h2><span class="muted small" id="stages-note"></span></div>

@@ -1612,13 +1612,81 @@ function setSidebar(open) {
   } catch {}
 }
 $('#sidebar-toggle').addEventListener('click', () => setSidebar($('#main').classList.contains('sidebar-closed')));
+function setRightPanel(open) {
+  $('#main').classList.toggle('right-closed', !open);
+  const b = $('#right-toggle');
+  b.setAttribute('aria-expanded', String(open));
+  b.title = `${open ? 'Hide' : 'Show'} right panel (Ctrl/⌘ Shift B)`;
+  try {
+    localStorage.setItem('mvcad-right-panel', open ? 'open' : 'closed');
+  } catch {}
+}
+$('#right-toggle').addEventListener('click', () => setRightPanel($('#main').classList.contains('right-closed')));
 try {
   if (localStorage.getItem('mvcad-sidebar') === 'closed') setSidebar(false);
+  if (localStorage.getItem('mvcad-right-panel') === 'closed') setRightPanel(false);
 } catch {}
+
+// Drag a side panel's inner edge to resize it; dragging it nearly to the window edge hides the panel.
+{
+  const main = $('#main');
+  const LIMITS = { left: [180, 520], right: [220, 560] };
+  const HIDE_BELOW = 120;
+  const width = { left: 250, right: 290 };
+  const apply = (side) => main.style.setProperty(`--${side}-open-w`, `${width[side]}px`);
+  try {
+    for (const side of ['left', 'right']) {
+      const saved = Number(localStorage.getItem(`mvcad-${side}-width`));
+      if (saved >= LIMITS[side][0] && saved <= LIMITS[side][1]) width[side] = saved;
+      apply(side);
+    }
+  } catch {}
+  const isOpen = (side) => !main.classList.contains(side === 'left' ? 'sidebar-closed' : 'right-closed');
+  const setOpen = (side, open) => (side === 'left' ? setSidebar(open) : setRightPanel(open));
+  for (const handle of $$('.resize-handle', main)) {
+    const side = handle.dataset.side;
+    handle.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      handle.setPointerCapture(e.pointerId);
+      handle.classList.add('active');
+      main.classList.add('resizing');
+      const box = main.getBoundingClientRect();
+      const other = side === 'left' ? 'right' : 'left';
+      const move = (ev) => {
+        const w = side === 'left' ? ev.clientX - box.left : box.right - ev.clientX;
+        if (w < HIDE_BELOW) {
+          if (isOpen(side)) setOpen(side, false);
+          return;
+        }
+        const room = box.width - 260 - (isOpen(other) ? width[other] : 0); // keep the 3D panels usable
+        width[side] = Math.round(Math.max(LIMITS[side][0], Math.min(LIMITS[side][1], room, w)));
+        apply(side);
+        if (!isOpen(side)) setOpen(side, true);
+      };
+      const up = () => {
+        handle.removeEventListener('pointermove', move);
+        handle.removeEventListener('pointerup', up);
+        handle.removeEventListener('pointercancel', up);
+        handle.classList.remove('active');
+        main.classList.remove('resizing');
+        try {
+          localStorage.setItem(`mvcad-${side}-width`, String(width[side]));
+        } catch {}
+      };
+      handle.addEventListener('pointermove', move);
+      handle.addEventListener('pointerup', up);
+      handle.addEventListener('pointercancel', up);
+    });
+    // double-click an edge to hide or show that panel
+    handle.addEventListener('dblclick', () => setOpen(side, !isOpen(side)));
+  }
+}
 window.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'b') {
     e.preventDefault();
-    setSidebar($('#main').classList.contains('sidebar-closed'));
+    if (e.shiftKey) setRightPanel($('#main').classList.contains('right-closed'));
+    else setSidebar($('#main').classList.contains('sidebar-closed'));
     return;
   }
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;

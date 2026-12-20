@@ -23,6 +23,8 @@ up live: the page listens for file changes and reloads only the piece that chang
 | **Domain** | Edit domain min/max, L* (µm), grid dx or NX, surface mesh size. The box is drawn live in both panels (orange). Shows L/dx per axis, whether it is whole, L/L*. Save writes `case.json` (PUT /api/case). |
 | **Build** | Pick the folder to save the model in (*Browse…* lists the folders on this computer; saved as `output_dir` in `case.json`), start the full build in the background (`node mvcad.mjs build <case> --background`), see its state, the outputs and the log. |
 
+Side panels: drag an inner edge to resize, drag it to the window edge (or double-click it) to hide; Ctrl/⌘ B and Ctrl/⌘ Shift B toggle the left and right panels.
+
 Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). A click (no drag) probes.
 Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc clears the probe.
 

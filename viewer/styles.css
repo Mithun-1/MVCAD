@@ -401,20 +401,69 @@ code {
 
 /* ---------- main grid ---------- */
 .main-layout {
+  /* widths set by dragging the panel edges (--left-open-w, --right-open-w, saved in localStorage) */
+  --left-w: var(--left-open-w, 250px);
+  --right-w: var(--right-open-w, 290px);
+  position: relative;
   display: grid;
-  grid-template-columns: 250px minmax(200px, 1fr) 290px;
+  grid-template-columns: var(--left-w) minmax(200px, 1fr) var(--right-w);
   flex: 1;
   min-height: 0;
   transition: grid-template-columns 0.18s ease;
 }
-/* side panel closed (the stages / reference / flags column), like the threads panel in Claude desktop;
-   the Domain page keeps it open because its form lives there */
+.main-layout.resizing {
+  transition: none;
+  cursor: col-resize;
+  user-select: none;
+}
+/* side panels closed, like the threads panel in Claude desktop; the Domain page keeps the left one open
+   because its form lives there */
 .main-layout.sidebar-closed:not(:has(#domain-form-section:not(.hidden))) {
-  grid-template-columns: 0 minmax(200px, 1fr) 290px;
+  --left-w: 0px;
 }
 .main-layout.sidebar-closed:not(:has(#domain-form-section:not(.hidden))) .design-sidebar {
   visibility: hidden;
   border-right: 0;
+}
+.main-layout.right-closed {
+  --right-w: 0px;
+}
+.main-layout.right-closed .properties-sidebar {
+  visibility: hidden;
+  border-left: 0;
+}
+/* drag handles on the inner edges of the side panels */
+.resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  z-index: 20;
+  cursor: col-resize;
+  touch-action: none;
+}
+.resize-handle.left {
+  left: max(0px, calc(var(--left-w) - 4px));
+}
+.resize-handle.right {
+  right: max(0px, calc(var(--right-w) - 4px));
+}
+.resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background 0.12s;
+}
+.resize-handle:hover::after,
+.main-layout.resizing .resize-handle.active::after {
+  background: var(--blue);
+}
+.main-layout.doc .resize-handle {
+  display: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .main-layout {
@@ -1742,4 +1791,7 @@ body.theme-dark .tab-chip:not(:empty) {
 }
 body.theme-dark .display-body output {
   color: #e4ebf1;
+}
+.sidebar-toggle.right {
+  margin: 0 0 0 6px;
 }
