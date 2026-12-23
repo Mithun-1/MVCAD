@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve, sep, extname, relative, basename, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { BOARD_FILE, readBoard } from '../lib/board.mjs';
 import { addEdit, checkEdit, undoEdit } from '../lib/edits.mjs';
 import { FLAG_STATUS, FLAGS_FILE, readFlags } from '../lib/flags.mjs';
 
@@ -371,7 +372,7 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
     poller = setInterval(scan, 1000);
   }
   // backup poll of the files the viewer cares most about
-  const keyFiles = ['case.json', 'stages/stages.json', 'reference/references.json', FLAGS_FILE, 'model/full/build_status.json'];
+  const keyFiles = ['case.json', 'stages/stages.json', 'reference/references.json', FLAGS_FILE, BOARD_FILE, 'model/full/build_status.json'];
   const keyState = new Map();
   const keyPoll = setInterval(async () => {
     for (const rel of keyFiles) {
@@ -552,6 +553,7 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
       if (!Array.isArray(data?.stages)) throw new HttpError(500, 'stages/stages.json must have a "stages" list.');
       return sendJson(res, 200, data);
     }
+    if (path === '/api/board' && method === 'GET') return sendJson(res, 200, readBoard(caseDir));
     if (path === '/api/references' && method === 'GET') {
       const file = casePath('reference', 'references.json');
       if (!existsSync(file)) return sendJson(res, 200, { items: [], missing: true });
@@ -630,7 +632,7 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
       if (method === 'GET') return sendJson(res, 200, await buildState());
       if (method === 'POST') return sendJson(res, 202, await startBuild());
     }
-    if (path.startsWith('/api/')) throw new HttpError(path.match(/^\/api\/(case|stages|references|flags|edits|views|build|events|info|folders)\b/) ? 405 : 404, `No ${method} ${path}.`);
+    if (path.startsWith('/api/')) throw new HttpError(path.match(/^\/api\/(case|stages|references|flags|edits|board|views|build|events|info|folders)\b/) ? 405 : 404, `No ${method} ${path}.`);
 
     if (method !== 'GET' && method !== 'HEAD') throw new HttpError(405, 'Read-only.');
     if (path.startsWith('/case/'))

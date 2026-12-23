@@ -335,6 +335,23 @@ async function reloadComments() {
   shownStages = now;
 }
 let shownStages = null;
+// The agent's message board (node mvcad.mjs say <case> "text")
+let board = {};
+async function reloadBoard() {
+  try {
+    board = await C.getBoard();
+  } catch (error) {
+    board = {};
+    console.warn('review/board.json', error);
+  }
+  renderBoard();
+}
+function renderBoard() {
+  $('#board-text').textContent = board.text || 'No message yet.';
+  $('#board-text').classList.toggle('muted', !board.text);
+  $('#board-when').textContent = board.text ? fmt.when(board.updated) : '';
+}
+setInterval(renderBoard, 30000); // the age
 async function reloadBuild() {
   try {
     state.build = await C.getBuild();
@@ -2059,7 +2076,8 @@ function onChange(paths) {
       }
     }
     if (p === '*' || p.startsWith('views')) jobs.add('views');
-    if (p === '*' || p.startsWith('review')) jobs.add('flags');
+    if (p === '*' || p === 'review/board.json') jobs.add('board');
+    if (p === '*' || (p.startsWith('review') && p !== 'review/board.json')) jobs.add('flags');
     if (p === '*' || p.startsWith('model')) jobs.add('build');
   }
   // stack.json changes: references must reload the frame
@@ -2083,6 +2101,7 @@ function onChange(paths) {
       renderStageList();
     }
     if (jobs.has('views')) await reloadViews();
+    if (jobs.has('board')) await reloadBoard();
     if (jobs.has('flags')) await reloadComments();
     if (jobs.has('build')) await reloadBuild();
     if (jobs.has('stages') || jobs.has('references') || jobs.has('case')) {
@@ -2126,7 +2145,7 @@ async function start() {
     toast(`Viewer server not reachable: ${error.message}`, { error: true, ms: 10000 });
   }
   await reloadCase();
-  await Promise.all([reloadStages(), reloadReferences(), reloadViews(), reloadComments(), reloadBuild()]);
+  await Promise.all([reloadStages(), reloadReferences(), reloadViews(), reloadComments(), reloadBuild(), reloadBoard()]);
   C.onCaseChange(onChange, {
     onStatus: (s) => {
       const el = $('#live-status');

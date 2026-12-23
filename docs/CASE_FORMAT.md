@@ -27,6 +27,7 @@ from it. Nothing else is shared, so any agent in any language can take part by r
     <id>/index.html     optional custom page (may import /viewer/lib/*.js)
   review/
     flags.json          written by the viewer; read and answered by the agent
+    board.json          what the agent is doing now, shown in the viewer
   edits/                corrections by the agent and by the human (NN_human.json, diameters.json), read by the
                         pipeline (docs/HOW_TO_BUILD_GEOMETRY.md)
   work/                 the pipeline's own files
@@ -200,6 +201,12 @@ and `flags <case> --reply ID "text"` (or `tools/mvcad_case.py flags` and `reply`
   flag tells the agent. `undone` (ISO time) means that the human took it back.
 - Cases made before kit 0.3 have the same list in `review/comments.json` as `{"comments": [...]}`. It is read when
   there is no `flags.json`, and moves there with the first change.
+
+## review/board.json
+
+`{ "text": "Rebuilding from step 03. About 8 minutes.", "updated": "ISO time" }`. The agent's message board: one short text
+(at most 200 characters) about what it is doing now, written with `node mvcad.mjs say <case> "text"`. The viewer shows it
+below Section view with its age. An empty text clears it.
 
 ## model/full/build_status.json
 

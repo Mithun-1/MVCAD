@@ -370,6 +370,12 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.click('#comment-filter button[data-value="all"]');
     await shot(page, '13_live_reload.png');
 
+    // the agent's message board follows its file
+    assert.equal(await page.textContent('#board-text'), 'No message yet.');
+    await writeFile(join(caseDir, 'review', 'board.json'), JSON.stringify({ text: 'Rebuilding from step 03. About 8 minutes.', updated: new Date().toISOString() }));
+    await page.waitForFunction(() => document.querySelector('#board-text').textContent.startsWith('Rebuilding'), null, { timeout: 15000 });
+    assert.equal(await page.textContent('#board-when'), 'just now');
+
     // Edits: a click picks a vessel; a new diameter and a removal show at once and reach the agent
     await page.click('#ribbon [data-panel="stages"]');
     await page.click(`.stage-row[data-id="${stageId}"]`);

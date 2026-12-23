@@ -490,6 +490,26 @@ code {
 .plot-group .plot-field {
   align-self: stretch;
 }
+/* the agent's message board */
+.board {
+  margin: 7px -14px 0;
+  padding: 10px 14px 0;
+  border-top: 1px solid var(--line);
+}
+.board-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.board-head span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.board p {
+  margin: 5px 0 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .check:has(:disabled) {
   cursor: default;
   color: var(--muted);

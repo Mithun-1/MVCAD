@@ -26,6 +26,9 @@ usage: node mvcad.mjs <command> ...
         Say that you start on a flag, so that the human sees it.
   flags <case> --reply ID "text" [--status addressed|wontfix|open]
         Answer a flag. It becomes "addressed" unless you say otherwise; only the human resolves it.
+  say <case> "text"
+        Put a short text on the agent's message board in the viewer (review/board.json): what you are
+        doing now, at most 200 characters. It replaces the last one; "" clears the board.
   check <case> [--json]
         Validate the case files against docs/CASE_FORMAT.md. Exit code 1 if there are errors.
   build <case> [--background] [--size UM] [--threads N] [--out DIR]
@@ -108,6 +111,13 @@ async function main(argv) {
     const dir = caseFolder(rest[0]);
     if (!existsSync(join(dir, 'case.json'))) throw new Error(`${dir} is not a case folder`);
     return flagsCommand(dir, { ...opts, text: rest[1], timeout: number(opts.timeout, 'timeout') });
+  }
+  if (command === 'say') {
+    const { writeBoard } = await import('./lib/board.mjs');
+    const dir = caseFolder(args[0]);
+    if (!existsSync(join(dir, 'case.json'))) throw new Error(`${dir} is not a case folder`);
+    if (args.length !== 2) throw new Error('usage: node mvcad.mjs say <case> "what you are doing now"');
+    return writeBoard(dir, args[1]);
   }
   if (command === 'verify') {
     const { rest, opts } = options(args, ['json']);

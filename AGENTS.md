@@ -56,6 +56,18 @@ background process; it opens the browser unless you pass `--no-open`.
 
 To try the whole chain first, run `python examples/synthetic/run_synthetic.py` (about a minute).
 
+**Keep the message board current.** The viewer has a small board for you, below Section view. Use it to tell the human what
+you are doing now, in one or two short plain sentences (at most 200 characters):
+
+```bash
+node mvcad.mjs say cases/MyNet "Rebuilding from step 03 after your removal of segment 48. About 8 minutes."
+```
+
+Write it when you start on something, when you turn to something else, before every long run (with the time you expect),
+and when you stop: say then what you wait for ("Waiting for your review of the two flags I answered."). Each text replaces
+the last one. No history, no file names, no numbers that do not matter to the human. Never leave a text that is no longer
+true.
+
 ## The way of working
 
 1. **Ask for the inputs and make the case.** You need the image stack, the pixel size, the slice spacing and which
@@ -116,6 +128,7 @@ cases/<name>/
   stages/<id>.json           centerlines: flat points + segments {id, p, d|dp, label, flag}
   views/<id>.json            your review views; views/<id>/index.html for custom pages
   review/flags.json          the human's flags and edits; you reply and set status
+  review/board.json          your message board in the viewer (node mvcad.mjs say)
   edits/                     your corrections and the human's edits, applied by the pipeline on every rebuild
   work/                      the pipeline's own files
   model/<name>.mvcad         the project the full build uses
@@ -141,6 +154,7 @@ node mvcad.mjs status <case> [--json]
 node mvcad.mjs flags <case> [--all] [--json] [--wait [--timeout SEC]]
 node mvcad.mjs flags <case> --working ID
 node mvcad.mjs flags <case> --reply ID "text" [--status addressed|wontfix|open]
+node mvcad.mjs say <case> "what you are doing now"
 node mvcad.mjs check <case> [--json]
 node mvcad.mjs build <case> [--background] [--size UM] [--threads N] [--out DIR]
 node mvcad.mjs verify <case> [--json]

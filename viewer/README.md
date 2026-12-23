@@ -32,6 +32,8 @@ up live: the page listens for file changes and reloads only the piece that chang
     (good for seeing wrong connections).
   - *Section view*: clips all panels to an axis-aligned slab; sliders set its position and width, and
     along the stack axis it also moves the TIFF slice.
+  - *Agent*: the agent's message board, what it is doing now and how long ago it said so
+    (`review/board.json`, written with `node mvcad.mjs say <case> "text"`).
 - **Workspace**: the in vivo reference (`reference/references.json`: STL/GLB surfaces, the stack as an
   image plane at the current slice) and the model (the selected stage). Centerlines are drawn exactly, as
   round lines with a dot at every junction; where two pass each other the one in front cuts a gap in the one behind.
@@ -126,6 +128,7 @@ All JSON. Errors are `{"error": "message"}` with a 4xx/5xx status.
 | `PUT /api/case` | merge the given top-level keys into `case.json` (`grid` and `mesh` merge one level deeper), validate (domain max > min, L* > 0 or null, dx > 0, N whole > 0, mesh size > 0, units "um"), write atomically. 400 with `errors` when invalid. |
 | `GET /api/stages` | `stages/stages.json`, or `{stages: [], missing: true}` |
 | `GET /api/references` | `reference/references.json`, or `{items: [], missing: true}` |
+| `GET /api/board` | `review/board.json`, or `{text: ""}` |
 | `GET /api/flags` | `review/flags.json`, or `{flags: []}` |
 | `POST /api/flags` | body `{text, position?, panel?, stage?, view?, segment?, camera?, ...}`; the server adds `id` (`f_YYYYMMDDTHHMMSS_xxxx`), `created`, `author` ("human"), `status` ("open"), `replies` ([]). 201 with the flag. |
 | `GET /api/flags/:id` | one flag |
@@ -188,7 +191,7 @@ from the same origin, so it can use the API and the viewer's modules without any
 
 | Module | Exports |
 | --- | --- |
-| `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getFlags/postFlag/patchFlag/postEdit/undoEdit/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
+| `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getBoard/getFlags/postFlag/patchFlag/postEdit/undoEdit/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
 | `lib/centerlines.js` | `parseCenterlines(json)`, `buildLines(cl, opts)`, `buildBody(cl, opts)`, `segmentColorer`, `pickBody`, `pickNearestPoint`, `nearestOnCenterline`, `segmentsBox`, `segmentMidpoint`, `LABEL_COLORS`, `setLabelTheme(dark)` |
 | `lib/flag.js` | `drawFlag(ctx, x, y, size, color)`, `flagCursor(color)`, `flagIcon(color)` |
 | `lib/slice.js` | `sliceSections(cl, axis, value)` (cross-section circles), `SliceView` (2D slice canvas with overlay, zoom, click), `SLICE_COLORS` |
