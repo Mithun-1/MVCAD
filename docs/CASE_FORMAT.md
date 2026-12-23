@@ -27,7 +27,8 @@ from it. Nothing else is shared, so any agent in any language can take part by r
     <id>/index.html     optional custom page (may import /viewer/lib/*.js)
   review/
     flags.json          written by the viewer; read and answered by the agent
-  edits/                the agent's corrections, read by the pipeline (docs/HOW_TO_BUILD_GEOMETRY.md)
+  edits/                corrections by the agent and by the human (NN_human.json, diameters.json), read by the
+                        pipeline (docs/HOW_TO_BUILD_GEOMETRY.md)
   work/                 the pipeline's own files
   model/
     <name>.mvcad        project the full build uses
@@ -193,6 +194,10 @@ and `flags <case> --reply ID "text"` (or `tools/mvcad_case.py flags` and `reply`
 - `text` can be empty: a flag without a note means "check this place".
 - `panel`: `model` | `reference` | `slice`, where the human clicked. `position` is in the model frame, µm; `segment` is an
   id in the file of `stage`. `clip` and `slice` (`{axis, index}`, index from 0) say what they were looking at.
+- `edit` marks an edit the human made in the viewer's Edits section: `{op, d, was, ends, changed, file, undone}`. `op` is
+  `diameter` (new diameter `d`, µm) or `remove` (`ends`: where the vessel ended and the segments that met it there,
+  `[{at, segments, opening?}]`). The change itself is already in `file`, which the pipeline reads on every rebuild; the
+  flag tells the agent. `undone` (ISO time) means that the human took it back.
 - Cases made before kit 0.3 have the same list in `review/comments.json` as `{"comments": [...]}`. It is read when
   there is no `flags.json`, and moves there with the first change.
 

@@ -15,8 +15,8 @@ up live: the page listens for file changes and reloads only the piece that chang
 
 ## Layout
 
-- **Title bar**: the case name (click to edit) and four buttons: *Stages*, *Flags*,
-  *Domain*, *Build*. A button opens its section in the right panel; pressing it again closes the panel, and so does Esc or a click
+- **Title bar**: the case name (click to edit) and five buttons: *Stages*, *Flags*,
+  *Edits*, *Domain*, *Build*. A button opens its section in the right panel; pressing it again closes the panel, and so does Esc or a click
   in empty space in a view (not while a flag note or domain values are typed but not saved). Badges
   show open flags and the build state.
 - **Plot panel** (left), after Tecplot's Plot sidebar:
@@ -47,12 +47,13 @@ up live: the page listens for file changes and reloads only the piece that chang
 | --- | --- |
 | **Pipeline stages** | The stage checklist (`stages/stages.json`); the eye shows a stage in the model panel. |
 | **Flags** | Click the model, the reference or a slice: a flag goes there, the panel shows the point (position, segment, diameter, junction, image pixel) and an optional note opens beside it. Enter or *Save flag* keeps the flag (`review/flags.json`), with or without a note; Esc or another click lets it go. X/Y/Z can be typed (µm, model frame), like Tecplot's Probe At. Below is the list with status, agent replies, reply box, resolve / reopen. Yellow is open, light blue is answered by the agent. Four steps under each flag show how far it is: Seen, Working, Answered, Resolved. While the panel is open the cursor is a flag. |
+| **Edits** | Click a vessel: the panel shows its segment, length, what it meets at both ends and its diameter. Type another diameter (*Apply* or Enter), or *Remove vessel*. The model shows the change at once; the agent gets each edit as a flag (with the vessels that met a removed one) and rebuilds. Below is the list of edits with the same four steps as the flags, and *Undo*. |
 | **Domain** | Set Lx (µm), L* (µm), Nx, Ny, Nz and the Lagrangian (surface) mesh size (µm). The Eulerian mesh follows as in the solver: dx = Lx / Nx, Ly = (Ny − 1) dx, Lz = Nz dx, shown in µm and non-dimensional (divided by L*). The box starts at 0 and is drawn live in both panels (orange). Save writes `case.json` (PUT /api/case). |
 | **Build** | Pick the folder to save the model in (*Browse…* lists the folders on this computer; saved as `output_dir` in `case.json`), start the full build in the background (`node mvcad.mjs build <case> --background`), see its state, the outputs and the log. |
 
 Side panels: drag an inner edge to resize, drag it to the window edge (or double-click it) to hide; Ctrl/⌘ B and Ctrl/⌘ Shift B toggle the left and right panels.
 
-Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). With *Flags* open, a click (no drag) plants a flag and reads the point; in the
+Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). With *Flags* open, a click (no drag) plants a flag and reads the point; with *Edits* open it picks a vessel; in the
 other sections a click on the model does nothing, and a click on a planted flag opens it.
 Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc leaves a text box, lets go of an unsaved flag, then closes the right panel.
 
@@ -88,7 +89,7 @@ A real GPU is many times faster; those numbers are not measured here.
 The contract is in `AGENTS.md` / the kit spec: `case.json`, `reference/references.json`,
 `reference/stack/stack.json`, `stages/stages.json` + stage files, `views/<id>.json`,
 `views/<id>/index.html`, `review/flags.json`, `model/full/build_status.json`. The viewer never writes
-anything but `case.json` (Domain panel) and `review/flags.json` (flags), both atomically (temp file
+anything but `case.json` (Domain panel), `review/flags.json` (flags) and the human's edits in `edits/`, all atomically (temp file
 + rename) and without dropping fields it does not know.
 
 ### Extensions to the contract (all optional, all backwards compatible)
@@ -129,6 +130,8 @@ All JSON. Errors are `{"error": "message"}` with a 4xx/5xx status.
 | `POST /api/flags` | body `{text, position?, panel?, stage?, view?, segment?, camera?, ...}`; the server adds `id` (`f_YYYYMMDDTHHMMSS_xxxx`), `created`, `author` ("human"), `status` ("open"), `replies` ([]). 201 with the flag. |
 | `GET /api/flags/:id` | one flag |
 | `PATCH /api/flags/:id` | merge fields (e.g. `{status: "resolved"}`); `reply: "text"` or `{text, author}` appends a reply. Unknown fields are kept. |
+| `POST /api/edits` | body `{op: "diameter" \| "remove", stage, segment, position, d?, was?, label?, ends?}`; writes the edit for the pipeline (`edits/diameters.json` or `edits/NN_human.json`) and a flag with an `edit` (`docs/CASE_FORMAT.md`). 201 with the flag. |
+| `DELETE /api/edits/:id` | takes the edit out of its file. The flag goes too, or stays with `edit.undone` when the agent has read it. |
 | `GET /api/views` | `{views: [...], errors: [{file, error}]}`: every `views/*.json` (with `id`, `file`, `page`) plus page-only folders |
 | `GET /api/folders?path=P` | `{path, parent, relative, sep, case_dir, folders, exists}`: the subfolder names of `P` (default the case folder; a relative `P` is taken from the case folder; a missing `P` lists its nearest existing parent). For the Build page's folder picker. |
 | `GET /api/build` | `{status: <build_status.json or {state: "idle"}>, log_tail, cli_available, last_spawn}` |
@@ -185,7 +188,7 @@ from the same origin, so it can use the API and the viewer's modules without any
 
 | Module | Exports |
 | --- | --- |
-| `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getFlags/postFlag/patchFlag/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
+| `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getFlags/postFlag/patchFlag/postEdit/undoEdit/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
 | `lib/centerlines.js` | `parseCenterlines(json)`, `buildLines(cl, opts)`, `buildBody(cl, opts)`, `segmentColorer`, `pickBody`, `pickNearestPoint`, `nearestOnCenterline`, `segmentsBox`, `segmentMidpoint`, `LABEL_COLORS`, `setLabelTheme(dark)` |
 | `lib/flag.js` | `drawFlag(ctx, x, y, size, color)`, `flagCursor(color)`, `flagIcon(color)` |
 | `lib/slice.js` | `sliceSections(cl, axis, value)` (cross-section circles), `SliceView` (2D slice canvas with overlay, zoom, click), `SLICE_COLORS` |

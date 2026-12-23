@@ -106,6 +106,44 @@ class EditFileTest(unittest.TestCase):
             ed.load_file(self.d / '22.json', self.f)
 
 
+class HumanEditTest(unittest.TestCase):
+    def test_delete_whole_vessel(self):
+        # A - m - B is one vessel on the screen (m only bends it); three others keep A and B junctions
+        from pipeline import netgraph as ng
+        ng.configure((60, 60, 60))
+        N = {0: [5, 5, 10], 1: [5, 5, 25], 2: [5, 5, 40], 3: [5, 20, 5], 4: [20, 5, 5], 5: [5, 20, 45], 6: [20, 5, 45]}
+        E = [(0, 1), (1, 2), (0, 3), (0, 4), (2, 5), (2, 6)]
+
+        def net():
+            return ng.Net(N, [(a, b, cm.resample(np.array([N[a], N[b]], float), 1.)) for a, b in E])
+
+        for whole, left in ((False, 5), (True, 4)):
+            G, n, failed = ed.apply(net(), [('27_human.json', {'op': 'delete', 'whole': whole, 'at': [5, 5, 14]})], None, None, lambda *a: None)
+            self.assertEqual((n, failed, len(G.E)), (1, [], left))
+
+    def test_diameters_by_hand(self):
+        from types import SimpleNamespace
+        from pipeline.steps.s08_diameters import set_by_hand
+        from tools import mvcad_case as mc
+        with tempfile.TemporaryDirectory(prefix='mvcad case ') as t:
+            mc.init_case(t, name='x', frame={'image_to_model': A_INVIVO}, domain=DOMAIN)
+            c = cm.Case(t)
+            f = cm.Frame(A_INVIVO, domain=DOMAIN)
+            sn = SimpleNamespace(S=[{'P': np.array([[3., 100, 20], [3, 100, 40]])}, {'P': np.array([[30., 100, 20], [30, 100, 40]])}])
+            D = np.array([5., 6.])
+            self.assertEqual(set_by_hand(c, sn, f, D, print), (set(), 0))
+            at = lambda p: f.to_model([p])[0].tolist()
+            (c.edits / 'diameters.json').write_text(json.dumps({'frame': 'model', 'segments': [
+                {'at': at([3., 101, 22]), 'd': 7}, {'at': at([3., 100, 38]), 'd': 8}, {'at': at([3., 300, 20]), 'd': 9}]}))
+            self.assertEqual(set_by_hand(c, sn, f, D, lambda *a: None), ({0}, 1))
+            np.testing.assert_allclose(D, [8, 6])
+            # the vessel is removed: its new diameter must not go to the vessel beside it
+            (c.edits / '27_human.json').write_text(json.dumps({'frame': 'model', 'edits': [{'op': 'delete', 'at': at([3., 100, 23])}]}))
+            D = np.array([5., 6.])
+            set_by_hand(c, sn, f, D, lambda *a: None)
+            np.testing.assert_allclose(D, [8, 6])
+
+
 class CaseEditOrderTest(unittest.TestCase):
     def test_only_numbered_files_are_edits(self):
         from tools import mvcad_case as mc

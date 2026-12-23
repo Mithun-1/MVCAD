@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve, sep, extname, relative, basename, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { addEdit, checkEdit, undoEdit } from '../lib/edits.mjs';
 import { FLAG_STATUS, FLAGS_FILE, readFlags } from '../lib/flags.mjs';
 
 const VIEWER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -611,12 +612,25 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
         sendJson(res, 200, next);
       });
     }
+    if (path === '/api/edits' && method === 'POST') {
+      const body = await readBody(req);
+      const wrong = checkEdit(body);
+      if (wrong) throw new HttpError(400, wrong);
+      return serial(async () => sendJson(res, 201, await addEdit(caseDir, body)));
+    }
+    const editMatch = /^\/api\/edits\/([^/]+)$/.exec(path);
+    if (editMatch && method === 'DELETE')
+      return serial(async () => {
+        const flag = await undoEdit(caseDir, decodeURIComponent(editMatch[1]));
+        if (!flag) throw new HttpError(404, 'No such edit.');
+        sendJson(res, 200, flag);
+      });
     if (path === '/api/views' && method === 'GET') return sendJson(res, 200, await listViews());
     if (path === '/api/build') {
       if (method === 'GET') return sendJson(res, 200, await buildState());
       if (method === 'POST') return sendJson(res, 202, await startBuild());
     }
-    if (path.startsWith('/api/')) throw new HttpError(path.match(/^\/api\/(case|stages|references|flags|views|build|events|info|folders)\b/) ? 405 : 404, `No ${method} ${path}.`);
+    if (path.startsWith('/api/')) throw new HttpError(path.match(/^\/api\/(case|stages|references|flags|edits|views|build|events|info|folders)\b/) ? 405 : 404, `No ${method} ${path}.`);
 
     if (method !== 'GET' && method !== 'HEAD') throw new HttpError(405, 'Read-only.');
     if (path.startsWith('/case/'))

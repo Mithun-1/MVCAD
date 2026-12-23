@@ -847,6 +847,7 @@ export function pickNearestPoint(cl, camera, x, y, width, height, tolerance = 8,
   const hw = width / 2,
     hh = height / 2;
   for (let i = 0, n = P.length / 3; i < n; i++) {
+    if (cl.pointSeg[i] < 0) continue; // a point no vessel uses
     const px = P[3 * i],
       py = P[3 * i + 1],
       pz = P[3 * i + 2];
@@ -918,6 +919,24 @@ export function nearestOnCenterline(cl, p, maxDistance = Infinity) {
     diameter: diameterAtPoint(cl, index, segment.index) ?? null,
     junction: !!cl.junction[index],
   };
+}
+
+// Where a segment ends: the point, the other segments that meet it there.
+export function segmentEnds(cl, seg) {
+  return [seg.p[0], seg.p.at(-1)].map((i) => ({
+    at: [cl.points[3 * i], cl.points[3 * i + 1], cl.points[3 * i + 2]],
+    segments: cl.junction[i] ? cl.segments.filter((s) => s !== seg && s.p.includes(i)).map((s) => s.id) : [],
+  }));
+}
+export function segmentLength(cl, seg) {
+  const P = cl.points;
+  let L = 0;
+  for (let k = 1; k < seg.p.length; k++) {
+    const i = 3 * seg.p[k - 1],
+      j = 3 * seg.p[k];
+    L += Math.hypot(P[j] - P[i], P[j + 1] - P[i + 1], P[j + 2] - P[i + 2]);
+  }
+  return L;
 }
 
 // Bounding box of some segments (by id), for flying the camera to them.

@@ -1193,6 +1193,30 @@ code {
 body.flagging :is(.canvas-host, .slice-host) canvas {
   cursor: var(--flag-cursor) !important;
 }
+/* editing: a click picks a vessel */
+body.editing :is(.canvas-host, .slice-host) canvas {
+  cursor: pointer !important;
+}
+.edit-diameter {
+  display: grid;
+  grid-template-columns: 1fr 62px auto;
+  white-space: nowrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+.edit-diameter input {
+  height: 27px;
+  padding: 0 6px;
+  text-align: right;
+}
+.danger {
+  color: var(--bad);
+}
+.comment-item.undone .comment-text {
+  color: var(--muted);
+  text-decoration: line-through;
+}
 /* where the mouse of the other, linked view is (lib/viewport.js) */
 .mirror-cursor {
   position: absolute;

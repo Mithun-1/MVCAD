@@ -44,6 +44,8 @@ export const getReferences = () => api('/api/references');
 export const getViews = () => api('/api/views');
 export const getFlags = () => api('/api/flags');
 export const postFlag = (flag) => api('/api/flags', { method: 'POST', body: flag });
+export const postEdit = (edit) => api('/api/edits', { method: 'POST', body: edit });
+export const undoEdit = (id) => api(`/api/edits/${encodeURIComponent(id)}`, { method: 'DELETE' });
 export const patchFlag = (id, changes) => api(`/api/flags/${encodeURIComponent(id)}`, { method: 'PATCH', body: changes });
 export const getBuild = () => api('/api/build');
 export const startBuild = () => api('/api/build', { method: 'POST', body: {} });

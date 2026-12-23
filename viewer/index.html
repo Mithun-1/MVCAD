@@ -32,6 +32,7 @@
           </div>
           <div class="ribbon-group" data-group="inspect">
             <button class="ribbon-button" type="button" data-panel="flags" aria-pressed="false" title="Flags: click a vessel to read it and leave a flag for the agent"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h14l-3.5 4.5L19 13H5"/></svg><span class="ribbon-label">Flags</span><span class="ribbon-badge" id="comments-count"></span></button>
+            <button class="ribbon-button" type="button" data-panel="edits" aria-pressed="false" title="Edits: click a vessel to change its diameter or remove it"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20l1.1-4.3L16.3 4.5a1.9 1.9 0 0 1 2.7 0l.5.5a1.9 1.9 0 0 1 0 2.7L8.3 18.9 4 20z"/><path d="m14.3 6.5 3.2 3.2"/></svg><span class="ribbon-label">Edits</span><span class="ribbon-badge" id="edits-count"></span></button>
           </div>
           <div class="ribbon-group" data-group="case">
             <button class="ribbon-button" type="button" data-panel="domain" aria-pressed="false" title="Computational domain: Lx, L*, grid and mesh size"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg><span class="ribbon-label">Domain</span></button>
@@ -169,6 +170,11 @@
             </form>
             <div class="probe-body" id="probe-body"></div>
             <ul class="comment-list" id="comment-list"></ul>
+          </section>
+          <section class="side-panel hidden" data-panel="edits" id="panel-edits">
+            <div class="panel-heading"><h2>Edits</h2></div>
+            <div class="probe-body" id="edit-body"></div>
+            <ul class="comment-list" id="edit-list"></ul>
           </section>
           <section class="side-panel hidden" data-panel="domain" id="domain-form-section"></section>
           <section class="side-panel hidden" data-panel="build" id="panel-build">

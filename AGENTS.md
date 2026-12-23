@@ -86,6 +86,10 @@ To try the whole chain first, run `python examples/synthetic/run_synthetic.py` (
    node mvcad.mjs flags cases/<name> --reply f_2026... "Kept: the slices 12 to 15 show the lumens joining." --status wontfix
    ```
 
+   A flag marked EDIT is a change the human made in the viewer's **Edits** section: a new diameter, or a vessel removed. It
+   is already saved in `edits/`; keep it, rebuild from the step the flag names, and change the vessels around it when they
+   need it (guide, [Resolving flags](docs/HOW_TO_BUILD_GEOMETRY.md#resolving-flags)). Answer it like any other flag.
+
    Answer every flag, one by one. The answer shows in the viewer; **only the human resolves a flag** there. Repeat 3 to 5
    until they have no open flags and say the geometry is right.
 6. **Final model.** Step 12 writes `model/<name>.mvcad` and sets `model` in `case.json`. Then:
@@ -111,8 +115,8 @@ cases/<name>/
   stages/stages.json         ordered stages: id, title, kind, file, status, updated, notes, stats
   stages/<id>.json           centerlines: flat points + segments {id, p, d|dp, label, flag}
   views/<id>.json            your review views; views/<id>/index.html for custom pages
-  review/flags.json          the human's flags; you reply and set status
-  edits/                     your corrections, applied by the pipeline on every rebuild
+  review/flags.json          the human's flags and edits; you reply and set status
+  edits/                     your corrections and the human's edits, applied by the pipeline on every rebuild
   work/                      the pipeline's own files
   model/<name>.mvcad         the project the full build uses
   model/full/                full build outputs + build_status.json + build.log + verify.json

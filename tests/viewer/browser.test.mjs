@@ -370,6 +370,47 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.click('#comment-filter button[data-value="all"]');
     await shot(page, '13_live_reload.png');
 
+    // Edits: a click picks a vessel; a new diameter and a removal show at once and reach the agent
+    await page.click('#ribbon [data-panel="stages"]');
+    await page.click(`.stage-row[data-id="${stageId}"]`);
+    await page.waitForFunction((id) => window.__mvcad.state.perf.stage?.id === id, stageId);
+    await page.click('#ribbon [data-panel="edits"]');
+    await page.evaluate(() => window.__mvcad.right.fit?.());
+    const pick = async () => {
+      for (const [fx, fy] of [[0.5, 0.5], [0.45, 0.4], [0.55, 0.6], [0.4, 0.55], [0.6, 0.45], [0.5, 0.3]]) {
+        await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+        await page.waitForTimeout(150);
+        if ((await state(page, 's.vessel')) !== null) return state(page, 's.vessel');
+      }
+    };
+    const shown = (id) => page.evaluate((k) => window.__mvcad.right.shown.find((v) => v.kind === 'centerlines').data.cl.byId.get(k)?.d ?? null, id);
+    const inFile = async () => JSON.parse(await readFile(join(caseDir, 'review', 'flags.json'), 'utf8')).flags.filter((f) => f.edit);
+    const count = (await state(page, 's.comments')).length;
+    const vessel = await pick();
+    assert.ok(vessel !== undefined, 'a click picks a vessel');
+    assert.equal(await page.isVisible('#flag-note'), false);
+    const old = await shown(vessel);
+    await page.fill('#edit-diameter', '7.7');
+    await page.press('#edit-diameter', 'Enter');
+    await page.waitForFunction((k) => window.__mvcad.right.shown.find((v) => v.kind === 'centerlines')?.data.cl.byId.get(k)?.d === 7.7, vessel);
+    assert.equal((await inFile())[0].edit.d, 7.7);
+    assert.equal(JSON.parse(await readFile(join(caseDir, 'edits', 'diameters.json'), 'utf8')).segments[0].d, 7.7);
+    await shot(page, '13b_edits.png');
+    await page.click('#edit-remove');
+    await page.waitForFunction((k) => !window.__mvcad.right.shown.find((v) => v.kind === 'centerlines')?.data.cl.byId.has(k), vessel);
+    assert.match(await page.textContent('#edit-list .selected'), new RegExp(`Removed segment ${vessel}`));
+    assert.equal(await page.textContent('#edits-count'), '2');
+    assert.equal(await page.isVisible('#edit-body'), false);
+    await shot(page, '13c_removed.png');
+    // Undo brings the vessel back, then its first diameter
+    await page.click('#edit-list .selected button:text("Undo")');
+    await page.waitForFunction((k) => window.__mvcad.right.shown.find((v) => v.kind === 'centerlines')?.data.cl.byId.has(k), vessel);
+    await page.click('#edit-list .comment-text');
+    await page.click('#edit-list .selected button:text("Undo")');
+    await page.waitForFunction((n) => window.__mvcad.state.comments.length === n, count);
+    assert.equal(await shown(vessel), old);
+    assert.ok(!existsSync(join(caseDir, 'edits', 'diameters.json')));
+
     // build page (the CLI is a missing stand-in here, so the button reports that)
     await page.click('#ribbon [data-panel="build"]');
     // pick the save folder with the folder browser
