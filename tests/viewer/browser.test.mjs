@@ -412,6 +412,19 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     assert.ok(await closed('right-closed'), 'Esc closes the panel');
     await page.keyboard.press('Control+Shift+b');
     assert.ok(!(await closed('right-closed')));
+    // Ctrl (Cmd on a Mac) with 1 to 4 picks the view buttons, in both linked views
+    const looks = () => page.evaluate(() => [window.__mvcad.left, window.__mvcad.right].map((vp) => vp.camera.getWorldDirection(vp.camera.position.clone()).toArray().map((v) => Math.round(v * 100) / 100 + 0)));
+    for (const [k, v] of ['front', 'top', 'right', 'iso'].entries()) {
+      await page.click(`#view-buttons [data-view="${v}"]`);
+      await page.waitForTimeout(100);
+      const want = await looks();
+      await page.click(`#view-buttons [data-view="${v === 'iso' ? 'front' : 'iso'}"]`);
+      await page.waitForTimeout(100);
+      assert.notDeepEqual(await looks(), want);
+      await page.keyboard.press(`Control+${k + 1}`);
+      await page.waitForTimeout(100);
+      assert.deepEqual(await looks(), want, `Ctrl+${k + 1} is the ${v} view`);
+    }
     // Ctrl+B hides and shows the Plot panel
     await page.keyboard.press('Control+b');
     assert.ok(await closed('sidebar-closed'));
