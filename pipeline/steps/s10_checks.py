@@ -15,12 +15,12 @@ segments) and views/check_*.json. Ported from v2/bends.py, loops.py, loops2.py a
 """
 from __future__ import annotations
 
-import networkx as nx
 import numpy as np
 from scipy.spatial import cKDTree
 
-from ..common import Case, Log, load, mc, step_main
+from ..common import Case, Log, load, mc, plen, step_main
 from ..geometry_core import geo_filter
+from ..loops import hole, small_loops
 from ..segnet import SegNet
 from ..stageio import model_polylines
 
@@ -67,57 +67,11 @@ def bends(M):
 def loops(M, sn):
     P, off, runs, D = M['P'], M['off'], M['runs'], M['D']
     S = sn.S
-    g = nx.Graph()
-    pts = {}
-    par = []
-    for c, a, b, q in runs.tolist():
-        p = P[off[c] + a:off[c] + b + 1]
-        pts[q] = p
-        L = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
-        u, v = S[q]['a'], S[q]['b']
-        if g.has_edge(u, v):
-            par.append((q, g[u][v]['q']))
-            L = min(L, g[u][v]['L'])
-        if not g.has_edge(u, v) or L < g[u][v]['L']:
-            g.add_edge(u, v, L=L, q=q)
-    ln = lambda q: np.linalg.norm(np.diff(pts[q], axis=0), axis=1).sum()
-    found = {}
-    for u, v, d in list(g.edges(data=True)):
-        g.remove_edge(u, v)
-        try:
-            w = nx.shortest_path(g, u, v, 'L')
-            t = nx.path_weight(g, w, 'L') + d['L']
-            if t < 70:
-                found[frozenset([d['q']] + [g[a][b]['q'] for a, b in zip(w[:-1], w[1:])])] = t
-        except nx.NetworkXNoPath:
-            pass
-        g.add_edge(u, v, **d)
-    for a, b in par:
-        found[frozenset((a, b))] = ln(a) + ln(b)
-
-    def hole(s):
-        s = list(s)
-        C = np.concatenate([pts[q] for q in s])
-        R = np.concatenate([np.full(len(pts[q]), D[q] / 2) for q in s])
-        c = C.mean(0)
-        best = 0
-        u, _, vt = np.linalg.svd(C - c)
-        n = vt[2]
-        r = np.linspace(-15, 15, 61)
-        for x in r:
-            for y in r:
-                o = c + vt[0] * x + vt[1] * y
-                e = C - o
-                e2 = e - (e @ n)[:, None] * n
-                best_ = (np.linalg.norm(e2, axis=1) - R).min()
-                a = np.arctan2(e @ vt[1], e @ vt[0])
-                h = np.histogram(a, 16, (-np.pi, np.pi))[0]
-                if (h > 0).sum() >= 13:
-                    best = max(best, best_)
-        return 2 * best
+    pts = {q: P[off[c] + a:off[c] + b + 1] for c, a, b, q in runs.tolist()}
+    found = small_loops([(q, S[q]['a'], S[q]['b'], plen(p)) for q, p in pts.items()], 70.)
     out = []
     for s, t in sorted(found.items(), key=lambda z: z[1]):
-        out.append(dict(segs=sorted(int(q) for q in s), around_um=round(float(t), 1), hole_um=round(float(hole(s)), 2),
+        out.append(dict(segs=sorted(int(q) for q in s), around_um=round(float(t), 1), hole_um=round(float(hole([pts[q] for q in s], [np.full(len(pts[q]), D[q] / 2) for q in s])), 2),
                         at=np.concatenate([pts[q] for q in s]).mean(0).round(1).tolist()))
     return out
 

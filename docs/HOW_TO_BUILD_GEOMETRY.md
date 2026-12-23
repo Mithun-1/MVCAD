@@ -178,8 +178,12 @@ The mask is upsampled twice, smoothed and thinned, so one lumen gives one path. 
 of constant cross-section; step 02 checks that every thick part of the mask lies near the skeleton and retries
 when it does not (stat `lost_mask_parts`).
 
-In a raw stack, step 03 first joins loose ends across short gaps (a dim stretch, or a break from the thinning) when the
-image shows vessel all the way: up to 20 µm ahead, signal at least 5 times the tissue noise on the whole path, and a
+In a raw stack, step 03 first traces every vessel over about 10 µm across again, as one line in the middle of its lumen:
+the thinned mask leaves a ladder of parallel lines in wide or flat veins, and each would become a tube of its own
+(`pipeline/wide.py`). Step 04 takes one link out of every small loop without a hole (`pipeline/loops.py`).
+
+Step 03 then joins loose ends across short gaps (a dim stretch, or a break from the thinning) when the
+image shows vessel all the way: up to 20 µm ahead (35 µm for long vessels), signal at least 5 times the tissue noise on the whole path, and a
 vessel crest, not just the glow of a big vessel. Without it one small gap takes out the whole capillary behind it.
 Skip it with `--no-bridge`; the paths are in `work/joins.npz`.
 

@@ -1,0 +1,253 @@
+"""One centerline per wide vessel (step 03, raw stacks).
+
+The thinned mask of a wide vessel is not one line: pits and tunnels in its wall leave a ladder of paths side by side in
+one lumen, and each would become a tube of its own. Here every lumen with a wall distance over CORE um is traced again
+(the TEASAR way): from the end that is farthest away, the most central path back to what is already traced, then the next
+end that is still uncovered, until the whole lumen is covered. Surface veins are often pressed flat (12 x 60 um), so a
+path is moved to the middle of its cross-section, and it covers every place that sees it through open lumen from not too
+far. The rest of the graph is cut where it comes into such a lumen, or into sight of the line, and joined to the line
+the straight way.
+"""
+from __future__ import annotations
+
+import numpy as np
+from scipy import ndimage as ndi
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components, dijkstra
+from scipy.spatial import cKDTree
+
+from . import netgraph as ng
+from .common import plen, resample
+
+CORE = 5.0          # um, wall distance: vessels over about 10 um across
+MIN_CORE = 200      # voxels; a smaller core is a junction blob, not a vessel
+WALL = 1.5          # um outside the lumen that still count as inside
+OFF = [(a, b, c) for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1) if (a, b, c) > (0, 0, 0)]
+
+
+def _voxel_graph(V, shape):
+    """26-neighbour pairs (i, j, distance) of the voxels V (sorted as np.argwhere gives them)"""
+    key = np.ravel_multi_index(V.T, shape)
+    I, J, L = [], [], []
+    for o in OFF:
+        W = V + o
+        ok = ((W >= 0) & (W < shape)).all(1)
+        k = np.ravel_multi_index(W[ok].T, shape)
+        j = np.searchsorted(key, k)
+        j[j == len(key)] = 0
+        hit = key[j] == k
+        I.append(np.nonzero(ok)[0][hit])
+        J.append(j[hit])
+        L.append(np.full(int(hit.sum()), np.linalg.norm(o)))
+    return np.concatenate(I), np.concatenate(J), np.concatenate(L)
+
+
+def reach(r):
+    """um from which a place may belong to the line of a vessel with wall distance r (flat vessels are wide to the side)"""
+    return np.maximum(np.minimum(4 * r + 5, 35), 1.5 * r + 5)
+
+
+def sees(P, Q, edt, room=1.0):
+    """does the straight line from each P to its Q stay inside the lumen (wall distance >= room)?"""
+    out = np.ones(len(P), bool)
+    if not len(P):
+        return out
+    d = np.linalg.norm(Q - P, axis=1)
+    n = max(2, int(np.ceil(d.max())) + 1)
+    top = np.array(edt.shape) - 1
+    for f in np.linspace(0, 1, n):
+        i = np.nonzero(out)[0]
+        x = np.clip(np.round(P[i] + (Q[i] - P[i]) * f).astype(int), 0, top)
+        out[i] = np.asarray(edt[tuple(x.T)]) >= room
+    return out
+
+
+def trace_core(V, r, I, J, L, edt):
+    """tree of central paths through one piece of core voxels V (wall distance r) -> list of voxel index paths; every
+    path after the first starts on an earlier one. Second value: the voxel positions, moved to the middle of the lumen"""
+    n = len(V)
+    way = csr_matrix((L, (I, J)), shape=(n, n))
+    far = lambda s: dijkstra(way, directed=False, indices=s)
+    D = far(int(np.argmax(r)))
+    root = int(np.argmax(D))
+    T = cKDTree(V)
+
+    def centre(i, D):
+        """the middle of the lumen at the end voxel i: from the widest voxel near it that is not farther back than half
+        its width to the middle of the cross-section there"""
+        k = np.array(T.query_ball_point(V[i], 1.5 * r[i] + 6))
+        k = k[D[k] >= D[i] - .5 * r[i] - 2]
+        i = int(k[np.argmax(r[k])])
+        k = np.array(T.query_ball_point(V[i], reach(r[i])))
+        k = k[np.abs(D[k] - D[i]) < np.maximum(.5 * np.linalg.norm(V[k] - V[i], axis=1), 1.5)]
+        return int(k[np.argmin(np.linalg.norm(V[k] - V[k].mean(0), axis=1))])
+    root = centre(root, D)
+    D = far(root)
+    w = L * (10. / (.5 * (r[I] + r[J]))) ** 4
+    _, pred = dijkstra(csr_matrix((w, (I, J)), shape=(n, n)), directed=False, indices=root, return_predecessors=True)
+    covered = np.zeros(n, bool)
+    on = np.zeros(n, bool)
+    on[root] = True
+    paths = []
+    X = V.astype(float)
+
+    def beside(p):
+        """voxels in the cross-sections of path p and the path index each belongs to: close to it, or (flat vessel) farther
+        off to the side but not farther along; a branch leads away from the root and stays uncovered"""
+        d, k = cKDTree(V[p]).query(V, distance_upper_bound=4 * r[p].max() + 5)
+        i = np.nonzero(np.isfinite(d))[0]
+        d, k = d[i], k[i]
+        ahead = np.abs(D[i] - D[p[k]])
+        # the voxel path length grows by 0.41 um per um to the side, and by 1 along a branch
+        ok = (d <= 1.2 * r[p[k]] + 3) | ((d <= 4 * r[p[k]] + 5) & (ahead < .5 * d))
+        side = ok & (ahead < np.maximum(.5 * d, 1.5))
+        return i[ok], i[side], k[side]
+    for i in np.argsort(-D, kind='stable'):
+        if covered[i]:
+            continue
+        p = [centre(i, D)]
+        while not on[p[-1]] and pred[p[-1]] >= 0:
+            p.append(int(pred[p[-1]]))
+        p = np.array(p[::-1])
+        long = np.linalg.norm(np.diff(V[p], axis=0), axis=1).sum() if len(p) > 1 else 0
+        near, side, k = beside(p)
+        covered[near] = True
+        covered[i] = True
+        if long < 1.5 * r[p[0]] + 5 and (paths or long < 10):
+            continue                      # a bulge of the wall
+        n_at = np.bincount(k, minlength=len(p)).astype(float)
+        mid = np.stack([np.bincount(k, weights=V[side, a], minlength=len(p)) for a in range(3)], 1)
+        w7 = np.ones(7)
+        n_at = np.convolve(n_at, w7, 'same')
+        mid = np.stack([np.convolve(mid[:, a], w7, 'same') for a in range(3)], 1) / np.maximum(n_at, 1)[:, None]
+        mid[n_at == 0] = V[p[n_at == 0]]
+        if len(p) > 6:                     # only to the side, so the ends stay where the lumen ends
+            wide = max(4., float(np.median(r[p])))
+            mid = ndi.gaussian_filter1d(mid, wide, axis=0, mode='nearest')
+            t = np.gradient(ndi.gaussian_filter1d(V[p].astype(float), wide, axis=0, mode='nearest'), axis=0)
+            t /= np.maximum(np.linalg.norm(t, axis=1), 1e-9)[:, None]
+            step = mid - V[p]
+            mid = V[p] + step - (step * t).sum(1)[:, None] * t
+        first = 1 if paths else 0          # a branch starts where its parent runs
+        X[p[first:]] = mid[first:]
+        on[p] = True
+        paths.append(p)
+        todo = np.nonzero(~covered)[0]
+        d, k = cKDTree(X[p]).query(V[todo], distance_upper_bound=36 + 1.5 * r[p].max())
+        ok = np.isfinite(d)
+        ok[ok] = d[ok] <= reach(r[p[k[ok]]])
+        todo, k = todo[ok], k[ok]
+        covered[todo[sees(V[todo].astype(float), X[p[k]], edt)]] = True
+    return paths, X
+
+
+def retrace(G, edt, log=print):
+    """replace what G has inside wide lumens by one centerline per vessel. Returns a new graph"""
+    from .bridge import _attach
+    core = np.asarray(edt) > CORE
+    V = np.argwhere(core)
+    del core
+    if not len(V):
+        return G
+    r = np.asarray(edt[tuple(V.T)], float)
+    I, J, L = _voxel_graph(V, edt.shape)
+    _, lab = connected_components(csr_matrix((np.ones(len(I), bool), (I, J)), shape=(len(V),) * 2), directed=False)
+    size = np.bincount(lab)
+    order = np.argsort(lab, kind='stable')
+    start = np.r_[0, np.cumsum(size)]
+    eo = np.argsort(lab[I], kind='stable')
+    es = np.r_[0, np.cumsum(np.bincount(lab[I], minlength=len(size)))]
+    new = np.empty(len(V), np.int64)
+    new[order] = np.arange(len(V)) - np.repeat(start[:-1], size)
+    N, E = {}, []
+    kept = []
+    for c in np.nonzero(size >= MIN_CORE)[0]:
+        v, e = order[start[c]:start[c + 1]], eo[es[c]:es[c + 1]]
+        paths, X = trace_core(V[v], r[v], new[I[e]], new[J[e]], L[e], edt)
+        if not paths:
+            continue
+        kept.append(v)
+        cut = {int(q) for p in paths for q in (p[0], p[-1])}
+        node = {}
+        for p in paths:                    # split at the voxels where later paths begin
+            k = [i for i, q in enumerate(p.tolist()) if q in cut]
+            for a, b in zip(k[:-1], k[1:]):
+                for q in (int(p[a]), int(p[b])):
+                    if q not in node:
+                        node[q] = len(N)
+                        N[node[q]] = X[q]
+                P = X[p[a:b + 1]]
+                E.append((node[int(p[a])], node[int(p[b])], P))
+    if not kept:
+        return G
+    n_tree = len(E)
+    wide_mm = sum(plen(P) for *_, P in E) / 1000
+    T = cKDTree(V[np.concatenate(kept)])
+    line = np.vstack([P for *_, P in E])
+    Tl = cKDTree(line)
+    top = np.array(edt.shape) - 1
+    rl = np.asarray(edt[tuple(np.clip(np.round(line).astype(int), 0, top).T)])
+    old_mm = 0.
+    base = len(N)
+    ids = {}
+
+    def keep(n):
+        if n not in ids:
+            ids[n] = base + len(ids)
+            N[ids[n]] = G.N[n]
+        return ids[n]
+    loose = []                             # (edge index, side) to be joined to the new lines
+    extra = 10 ** 9
+    for a, b, P in G.E.values():
+        d = T.query(P, distance_upper_bound=CORE + 4)[0]
+        inside = d <= CORE + WALL
+        dl, k = Tl.query(P)
+        near = np.nonzero(~inside & (dl <= reach(rl[k])))[0]
+        inside[near] = sees(P[near], line[k[near]], edt)
+        if not inside.any():
+            E.append((keep(a), keep(b), P))
+            continue
+        out = np.nonzero(~inside)[0]
+        old_mm += plen(P)
+        for run in np.split(out, np.nonzero(np.diff(out) > 1)[0] + 1) if len(out) else ():
+            i, j = int(run[0]), int(run[-1])
+            old_mm -= plen(P[i:j + 1])
+            ca, cb = i > 0, j < len(P) - 1
+            if ca and cb and (d[i:j + 1].max() < CORE + 4 or j - i < 4):
+                continue                   # only skims the wall
+            Q = P[max(i - 1, 0):j + 2]
+            if len(Q) < 2:
+                continue
+            na, nb = (extra, extra + 1)
+            extra += 2
+            if ca:
+                N[na] = Q[0]
+                loose.append((len(E), 0))
+            else:
+                na = keep(a)
+            if cb:
+                N[nb] = Q[-1]
+                loose.append((len(E), -1))
+            else:
+                nb = keep(b)
+            E.append((na, nb, Q))
+    H = ng.Net(N, E)
+    pts = [(e, H.E[e][2]) for e in range(n_tree)]
+    own = np.repeat([e for e, _ in pts], [len(P) for _, P in pts])
+    C = cKDTree(np.vstack([P for _, P in pts]))
+    pieces = {}
+    for e, side in loose:
+        p = H.E[e][2][side]
+        k = int(C.query(p)[1])
+        m, qm = _attach(H, pieces.setdefault(int(own[k]), [int(own[k])]), C.data[k])
+        a, b, P = H.E[e]
+        way = resample(np.array([p, qm]), 1.0) if np.linalg.norm(qm - p) > 1e-6 else np.array([p, qm])
+        old = a if side == 0 else b
+        H.E[e] = [m, b, np.vstack([way[::-1], P[1:]])] if side == 0 else [a, m, np.vstack([P, way[1:]])]
+        H.adj[old] = [x for x in H.adj[old] if x != e]
+        H.adj[m].append(e)
+    H.reindex()
+    H = ng.Net({k: v for k, v in H.N.items()}, [tuple(x) for x in H.E.values()])
+    log('wide vessels traced again: %d pieces, %.2f mm of centerline (%.2f mm before), %d branches joined to them'
+        % (len(kept), wide_mm, old_mm / 1000, len(loose)))
+    return H

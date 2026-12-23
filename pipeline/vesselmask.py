@@ -5,7 +5,9 @@ tissue 200): a high level loses the capillaries, a low one swells every vessel. 
 its own brightness:
 
 * floor: tissue median + FLOOR x noise of each slice (noise from the darker half, so vessels do not count);
-* body: over the floor and over half of the brightest voxel within 3 um, so the width follows the vessel itself;
+* body: over the floor and over half of the brightest voxel within 3 um, so the width follows the vessel itself, and over
+  half of the place it climbs to in CLIMB steps uphill, unless a ridge is within 2 um: the glow 10 um outside a very
+  bright vessel is not a vessel;
 * ridge: over the floor and the crest of a thin tube (two strongly negative second derivatives). It carries a dim
   capillary up to the wall of a bright vessel, where the half-brightness rule alone would leave a gap; the flank of a
   big vessel is no crest and stays out;
@@ -20,7 +22,8 @@ from scipy import ndimage as ndi
 
 FLOOR, SEED = 5.0, 9.0
 SIGMA = 1.5          # um, scale of the crest filter: capillaries of 3 to 7 um
-MARGIN = 8           # planes a slab needs on each side
+CLIMB = 8            # steps uphill, 1 to 1.7 um each
+MARGIN = 12          # planes a slab needs on each side
 
 
 def slice_noise(b, tissue):
@@ -68,6 +71,36 @@ def crest(b, where, threads=1):
     return out
 
 
+def hilltop(b, where):
+    """brightness of the voxel reached from each voxel of `where` in CLIMB steps to the brightest neighbour; 0 elsewhere"""
+    at = np.flatnonzero(where)
+    val = b.ravel()[at]
+    pos = np.stack(np.unravel_index(at, b.shape))
+    best, to = val.copy(), at.copy()
+    shape = np.array(b.shape)[:, None]
+    flat = b.ravel()
+    for o in np.ndindex(3, 3, 3):
+        o = np.array(o)[:, None] - 1
+        if not o.any():
+            continue
+        q = pos + o
+        ok = ((q >= 0) & (q < shape)).all(0)
+        i = np.ravel_multi_index(q[:, ok], b.shape)
+        x = flat[i]
+        up = x > best[ok]
+        k = np.flatnonzero(ok)[up]
+        best[k], to[k] = x[up], i[up]
+    row = np.full(b.size, -1, np.int32)
+    row[at] = np.arange(len(at), dtype=np.int32)
+    nxt = row[to]                        # a brighter neighbour is over the floor too
+    nxt = np.where(nxt < 0, np.arange(len(at)), nxt)
+    for _ in range(int(np.log2(CLIMB))):
+        nxt = nxt[nxt]
+    out = np.zeros(b.shape, np.float32)
+    out.ravel()[at] = val[nxt]
+    return out
+
+
 def candidates(b, med, noise, threads=1):
     """b: smoothed, background-subtracted slab; med, noise per plane -> (vessel candidates, seeds), bool"""
     med = np.asarray(med, np.float32)[:, None, None]
@@ -76,6 +109,7 @@ def candidates(b, med, noise, threads=1):
     body = over & (b > .5 * ndi.maximum_filter(b, 7))
     c = crest(b, over, threads)
     ridge = (c > noise) & (c > .5 * ndi.maximum_filter(c, 5))
+    body &= (b > .5 * hilltop(b, over)) | ndi.binary_dilation(ridge, iterations=2)
     return body | ridge, b > med + SEED * noise
 
 

@@ -2,10 +2,11 @@
 
     python -m pipeline.steps.s03_graph CASE [--upto 22_plus.json] [--no-edits] [--no-bridge]
 
-Merges duplicate junctions and paths, drops small triangles and spurs. In a raw stack, joins loose ends across short
-gaps where the image shows vessel all the way (pipeline/bridge.py; the paths are kept in work/joins.npz). Then applies every edits/NN_*.json in name order
-(see pipeline/edits.py for the edit kinds), cleans again, then removes dead ends (free ends that do not leave
-through a face) until none is left and drops pieces with fewer than two openings or under 60 um.
+Merges duplicate junctions and paths, drops small triangles and spurs. In a raw stack, traces every wide vessel again as
+one line (pipeline/wide.py) and joins loose ends across short gaps where the image shows vessel all the way
+(pipeline/bridge.py; the paths are kept in work/joins.npz). Then applies every edits/NN_*.json in name order (see
+pipeline/edits.py for the edit kinds), cleans again, then removes dead ends (free ends that do not leave through a face)
+until none is left and drops pieces with fewer than two openings or under 60 um.
 Writes work/net.npz and stage 03_graph; removed dead ends are shown flagged ("removed: dead end").
 Ported from cfd_model/scripts/s3_graph.py.
 """
@@ -19,6 +20,7 @@ import numpy as np
 from .. import bridge as br
 from .. import edits as ed
 from .. import netgraph as ng
+from .. import wide
 from ..common import Case, Log, load, load_volume, mc, plen, save, step_main, volume_info
 
 ID, TITLE = '03_graph', 'Vessel graph (cleaned, edits applied)'
@@ -27,12 +29,12 @@ ID, TITLE = '03_graph', 'Vessel graph (cleaned, edits applied)'
 def add_args(ap):
     ap.add_argument('--upto', help='apply edit files up to and including this name')
     ap.add_argument('--no-edits', action='store_true')
-    ap.add_argument('--no-bridge', action='store_true', help='raw stacks: do not join loose ends across short gaps')
+    ap.add_argument('--no-bridge', action='store_true', help='raw stacks: do not trace wide vessels again or join loose ends')
 
 
 def start_graph(case, edt, image, joining, log):
-    """the simplified raw graph with its gaps joined -> (graph, number of joins). It does not depend on the edits, so
-    it is kept in work/net_start.npz for the next audit round"""
+    """the simplified raw graph with one line per wide vessel and its gaps joined -> (graph, number of joins). It does
+    not depend on the edits, so it is kept in work/net_start.npz for the next audit round"""
     raw, kept = case.w('skel_raw.npz'), case.w('net_start.npz')
     key = [br.VERSION, bool(joining)] + [case.w(f).stat().st_mtime_ns for f in ('skel_raw.npz', 'image.npy', 'mask.npy', 'edt.npy')]
     if kept.exists():
@@ -43,6 +45,7 @@ def start_graph(case, edt, image, joining, log):
     G = ng.simplify(ng.Net.from_dict(load(raw)), edt, log)
     joins = []
     if joining:
+        G = ng.simplify(wide.retrace(G, edt, log), edt, log)
         joins = br.bridge(G, edt, image, np.load(case.w('mask.npy'), mmap_mode='r'), log)
         save(case.w('joins.npz'), dict(paths=[P for P, _ in joins] or [np.zeros((0, 3))], signal=np.array([s for _, s in joins])))
         G = ng.simplify(G, edt, log)

@@ -3,7 +3,8 @@
     python -m pipeline.steps.s04_geometry CASE
 
 Contracts links shorter than the vessel, drops short double paths and self loops, zips up branches that leave a
-junction side by side, straightens folded ends; reads a first radius at half maximum; pairs the best-aligned
+junction side by side, takes one link out of every small loop without a hole (pipeline/loops.py), leaves out
+short stubs that crowd another opening, straightens folded ends; reads a first radius at half maximum; pairs the best-aligned
 vessels at every junction into curves; runs open ends on to their domain face; fills false narrowings; then
 fairs (bend limit), relaxes (walls 1 um apart) and respaces in rounds, and thins tubes that still touch.
 Then wide vessels (r >= 6 um) that meet a face at an angle get a short square section and the gentlest arc that
@@ -23,6 +24,7 @@ from scipy.spatial import cKDTree
 from .. import geometry_core as gc
 from .. import netgraph as ng
 from ..common import Case, Log, arc, load, load_volume, mc, plen, resample, save, step_main
+from ..loops import drop_filled
 from ..segnet import SegNet
 from ..stageio import geo_polylines
 
@@ -48,6 +50,41 @@ def _prune_dead(G, ex, log, why):
         G.merge2()
     if gone:
         log('dead ends left by %s dropped (um):' % why, gone)
+
+
+def _crowded_stubs(G, ex, edt, log, room=4.1, stub=16.):
+    """lab rules 6 and 11: a short vessel that only runs from a junction to a face is left out when its opening has no
+    room beside another one (2 um around each rim). The shorter of two such stubs goes, one at a time.
+    ex: {exit node: face} -> number dropped"""
+    if not isinstance(ex, dict):
+        return 0
+    top = ng.SHAPE - 1
+    n = 0
+    while True:
+        N = [k for k in ex if k in G.N and G.deg(k) == 1]
+        if not N:
+            return n
+        X = np.array([G.N[k] for k in N])
+        r = edt[tuple(np.clip(np.round(X).astype(int), 0, top).T)]
+        face = np.array([ex[k] for k in N])
+        out = []
+        for f in sorted(set(face.tolist())):
+            I = np.nonzero(face == f)[0]
+            o = [a for a in range(3) if a != ng.FACE[f][0]]
+            P = X[I][:, o]
+            gap = np.abs(P[:, None] - P[None]).max(-1) - r[I][:, None] - r[I][None]
+            np.fill_diagonal(gap, np.inf)
+            for i in I[gap.min(1) < room] if len(I) > 1 else ():
+                a, b, Q = G.E[G.adj[N[i]][0]]
+                if plen(Q) < stub and G.deg(b if a == N[i] else a) >= 3:
+                    out.append((plen(Q), int(N[i])))
+        if not out:
+            if n:
+                log('short vessels to a crowded face opening left out', n)
+            return n
+        G.drop([G.adj[min(out)[1]][0]])
+        G.merge2()
+        n += 1
 
 
 def _prepare(G, edt, log, ex=None):
@@ -138,6 +175,9 @@ def _prepare(G, edt, log, ex=None):
         return nz
     log('parallel branch starts joined', zipup(G))
     G.merge2()
+    if drop_filled(G, edt, log):
+        _prune_dead(G, ex, log, 'filled loops')
+    _crowded_stubs(G, ex, edt, log)
     nf = 0
     for e in G.E:
         L0 = plen(G.E[e][2])
@@ -289,7 +329,7 @@ def run(case: Case, args=None):
         d = load(case.w('net.npz'))
         G = ng.Net.from_dict(d)
         ex = {int(n): f for n, f in zip(d['exit_node'], d['exit_face'])}
-        G = _prepare(G, edt, log, set(ex))
+        G = _prepare(G, edt, log, ex)
         g = gc.build(G, ex, V, edt, log)
         log('points', len(g.X), 'curves', len(g.C), 'exits', len(g.exits))
         D = 2 * np.array(list(g.rad.values()))

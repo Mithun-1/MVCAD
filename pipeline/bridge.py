@@ -4,7 +4,8 @@ A dim capillary drops under the mask level for a few um, or thinning breaks it. 
 and since no vessel may end there the clean-up would remove them, and whatever hangs on them, one after the other.
 Ported from the SSp1 build (bridge.py), with the signal measured against its surroundings:
 
-* a target is a point of another vessel, or another loose end, within REACH um and ahead of the end;
+* a target is a point of another vessel, or another loose end, within REACH um and ahead of the end (in a last round
+  up to REACH_LONG um straight ahead of the ends of long vessels);
 * the path is the cheapest way through the image to it (bright is cheap);
 * signal = (brightness - tissue around it) / noise of that tissue, both from the voxels near the end that are not
   in the mask. Averaged over 3 um it must stay at MIN_SIGNAL or more on the whole path (where the mask starts), and the
@@ -27,8 +28,9 @@ from . import netgraph as ng
 from . import vesselmask as vm
 from .common import plen, resample
 
-VERSION = 2            # raise it when the result changes: step 03 keeps the joined graph
+VERSION = 4            # raise it when the result changes: step 03 keeps the joined graph
 REACH = 20.0
+REACH_LONG, LONG = 35.0, 30.0   # the last round looks farther ahead, but only from vessels at least LONG um long
 MIN_SIGNAL = 5.0
 MIN_CREST = 0.6
 MIN_LOOP = 60.0
@@ -51,11 +53,11 @@ def loose_ends(G, edt):
     return out
 
 
-def best_path(p, t, targets, image, mask):
+def best_path(p, t, targets, image, mask, reach=REACH):
     """cheapest supported path from the end p (pointing along t) to one of the targets (points sorted by preference)
     -> (score, index in targets, path, signal) or None"""
     from skimage.graph import MCP_Geometric
-    R = int(REACH) + PAD
+    R = int(reach) + PAD
     c = np.round(p).astype(int)
     lo = np.maximum(c - R, 0)
     hi = np.minimum(c + R + 1, ng.SHAPE)
@@ -143,11 +145,13 @@ def _nearer(G, n, m, limit):
     return False
 
 
-def bridge(G, edt, image, mask, log=print, rounds=2):
+def bridge(G, edt, image, mask, log=print, rounds=3):
     """join the loose ends of G in place; returns the joins as [(path, signal)]"""
     done = []
     for rnd in range(rounds):
-        ends = loose_ends(G, edt)
+        far = rnd == 2
+        reach = REACH_LONG if far else REACH
+        ends = [x for x in loose_ends(G, edt) if not far or plen(x[2]) >= LONG]
         pts, own = [], []
         for e, (_, _, P) in G.E.items():
             Q = resample(P, 1.0)
@@ -163,12 +167,12 @@ def bridge(G, edt, image, mask, log=print, rounds=2):
             Qr = resample(Q, 1.0)
             t = Qr[0] - Qr[min(8, len(Qr) - 1)]
             t /= max(np.linalg.norm(t), 1e-6)
-            i = np.array(T.query_ball_point(p, REACH), int)
+            i = np.array(T.query_ball_point(p, reach), int)
             i = i[own[i] != e]
             d = pts[i] - p
             L = np.linalg.norm(d, axis=1)
             cos = (d @ t) / np.maximum(L, 1e-6)
-            ok = (L > .5) & (cos >= np.where(L < 8, .2, .4))
+            ok = (L > .5) & (cos >= np.where(L < 8, .2, np.where(L < REACH, .4, .7)))
             i, L, cos = i[ok], L[ok], cos[ok]
             if not len(i):
                 continue
@@ -179,7 +183,7 @@ def bridge(G, edt, image, mask, log=print, rounds=2):
                     pick.append(k)
                     if len(pick) == 5:
                         break
-            b = best_path(p, t, pts[i[pick]], image, mask)
+            b = best_path(p, t, pts[i[pick]], image, mask, reach)
             if b:
                 score, k, P, s = b
                 plan.append((score, n, int(own[i[pick[k]]]), pts[i[pick[k]]], P, s))
@@ -213,6 +217,4 @@ def bridge(G, edt, image, mask, log=print, rounds=2):
         log('loose ends %d, joined along the image %d (path median %.1f um, longest %.1f); left out as small loops %d'
             % (len(ends), len(made), np.median(L), max(L), loops))
         done += made
-        if not made:
-            break
     return done
