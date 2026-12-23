@@ -55,6 +55,15 @@ class LocalMask(unittest.TestCase):
         self.assertLess((self.mask & far).sum(), 20)
         self.assertLess(abs(int(self.mask[35, 65, 10:50].sum()) - 22), 4)
 
+    def test_glow_rule_spares_a_capillary_beside_a_brighter_one(self):
+        """two capillaries 7 um apart, one four times brighter: neither is glow"""
+        a, b = ((35, 30, 5), (35, 30, 115)), ((35, 37, 5), (35, 37, 115))
+        x = 8000. * tube(*a, 2) + 2000. * tube(*b, 2)
+        x = np.maximum(ndi.gaussian_filter(x.astype(np.float32), (2.2, 1.4, 1.4)), 0)
+        m = vm.candidates(x, np.zeros(N[0]), np.full(N[0], 40.))[0]
+        self.assertTrue(m[35, 30, 10:110].all())
+        self.assertTrue(m[35, 37, 10:110].all())
+
     def test_slabs_give_the_same_candidates(self):
         med, noise = np.full(N[0], 186.), np.full(N[0], 85.)
         one = vm.candidates(self.b, med, noise)[0]

@@ -5,9 +5,9 @@ tissue 200): a high level loses the capillaries, a low one swells every vessel. 
 its own brightness:
 
 * floor: tissue median + FLOOR x noise of each slice (noise from the darker half, so vessels do not count);
-* body: over the floor and over half of the brightest voxel within 3 um, so the width follows the vessel itself, and over
-  half of the place it climbs to in CLIMB steps uphill, unless a ridge is within 2 um: the glow 10 um outside a very
-  bright vessel is not a vessel;
+* body: over the floor and over half of the brightest voxel within 3 um, so the width follows the vessel itself. The glow
+  10 um outside a very bright vessel is left out: the place it climbs to in CLIMB steps uphill is over BRIGHT x noise
+  (no capillary is) and over 1 / GLOW times as bright, and no ridge is within 2 um;
 * ridge: over the floor and the crest of a thin tube (two strongly negative second derivatives). It carries a dim
   capillary up to the wall of a bright vessel, where the half-brightness rule alone would leave a gap; the flank of a
   big vessel is no crest and stays out;
@@ -22,6 +22,7 @@ from scipy import ndimage as ndi
 
 FLOOR, SEED = 5.0, 9.0
 SIGMA = 1.5          # um, scale of the crest filter: capillaries of 3 to 7 um
+BRIGHT, GLOW = 120., .5
 CLIMB = 8            # steps uphill, 1 to 1.7 um each
 MARGIN = 12          # planes a slab needs on each side
 
@@ -109,7 +110,8 @@ def candidates(b, med, noise, threads=1):
     body = over & (b > .5 * ndi.maximum_filter(b, 7))
     c = crest(b, over, threads)
     ridge = (c > noise) & (c > .5 * ndi.maximum_filter(c, 5))
-    body &= (b > .5 * hilltop(b, over)) | ndi.binary_dilation(ridge, iterations=2)
+    top = hilltop(b, over)
+    body &= (top < BRIGHT * noise) | (b > GLOW * top) | ndi.binary_dilation(ridge, iterations=2)
     return body | ridge, b > med + SEED * noise
 
 
