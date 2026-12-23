@@ -59,10 +59,13 @@ class BigVolTest(unittest.TestCase):
             np.save(p, soft)
             one, _ = bv.thin_slabs(p, soft.shape, workers=1, core=60, margin=0, log=lambda *a: None)
             many, _ = bv.thin_slabs(p, soft.shape, workers=1, core=20, margin=20, log=lambda *a: None)
+            blocks, _ = bv.thin_slabs(p, soft.shape, workers=1, core=20, margin=20, core1=8, log=lambda *a: None)
         a = {tuple(x) for x in one.tolist()}
         b = {tuple(x) for x in many.tolist()}
+        c = {tuple(x) for x in blocks.tolist()}
         self.assertGreater(len(a), 100)
         self.assertGreater(len(a & b) / len(a | b), 0.97)   # slab cuts may move a few voxels at the margins
+        self.assertGreater(len(a & c) / len(a | c), 0.97)
 
     def test_tiles_cover_the_surface(self):
         m = blobs((60, 60, 60), seed=9)

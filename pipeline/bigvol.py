@@ -6,11 +6,11 @@ the widest vessel radius (the SSp1 trial worked the same way):
 
 * fill_holes: background pieces that touch no face of the box, by labelling (one pass, no iterative dilation);
 * edt_slabs: wall distance slab by slab, margin 48 µm, float32;
-* thin_slabs: step 02's tube and 3D thinning on the 0.5 µm raster, slab by slab, in worker processes;
+* thin_slabs: step 02's tube and 3D thinning on the 0.5 µm raster, block by block, in worker processes;
 * skel_graph_points: step 02's skeleton graph from voxel coordinates, with sorted keys and sparse matrices instead
   of a full-size index volume and a networkx graph of every skeleton voxel.
 
-Peak memory at 980³: about 13 GB in step 01 (raw mode) and 10 GB per worker in step 02.
+Peak memory at 980³: about 13 GB in step 01 (raw mode) and about 3 GB per worker in step 02.
 """
 from __future__ import annotations
 
@@ -93,50 +93,53 @@ def edt_slabs(m, out=None, core=96, margin=48):
 
 # ------------------------------------------------------------------------------------------- step 02 thinning
 def _thin_slab(args):
-    path, a, b, lo, hi, U, dither, n0 = args
+    path, a, b, lo, hi, c, d, lo1, hi1, U, dither, n0, n1 = args
     from skimage.morphology import ball, skeletonize
     soft = np.load(path, mmap_mode='r')
-    sub = np.asarray(soft[lo:hi], np.float32)
+    sub = np.asarray(soft[lo:hi, lo1:hi1], np.float32)
     up = ndi.zoom(sub, U, order=1, grid_mode=True, mode='nearest')     # 0.5 um raster, voxel centres kept
     del sub
     sm = ndi.gaussian_filter(up, 1.4)
     del up
     if dither:
-        sm += dither * np.random.default_rng(1000 + a).uniform(-1, 1, sm.shape).astype(np.float32)
+        sm += dither * np.random.default_rng(1000 + a + 7919 * c).uniform(-1, 1, sm.shape).astype(np.float32)
     tube = sm >= 0.5
     del sm
-    cut = tuple(c for c in (((0, 0) if lo > 0 else None), ((0, -1) if hi < n0 else None)) if c)
+    cut = tuple(f for f, on in (((0, 0), lo > 0), ((0, -1), hi < n0), ((1, 0), lo1 > 0), ((1, -1), hi1 < n1)) if on)
     tube = fill_holes(tube, cut)
     tube = ndi.binary_closing(tube, ball(2)) | tube
     tube = drop_small(tube, 200 * U ** 3, cut)
-    nt = int(tube[(a - lo) * U:(b - lo) * U].sum())
+    core = (slice((a - lo) * U, (b - lo) * U), slice((c - lo1) * U, (d - lo1) * U))
+    nt = int(tube[core].sum())
     sk = skeletonize(tube)
     del tube
-    P = np.argwhere(sk[(a - lo) * U:(b - lo) * U]).astype(np.int32)
+    P = np.argwhere(sk[core]).astype(np.int32)
     P[:, 0] += a * U
-    return a, P, nt
+    P[:, 1] += c * U
+    return a, c, P, nt
 
 
-def thin_slabs(soft_path, shape, U=2, dither=0.0, workers=None, core=80, margin=24, log=print):
-    """skeleton voxels (int32 N x 3, on the 1/U um raster) of step 02's tube, slab by slab along axis 0"""
+def thin_slabs(soft_path, shape, U=2, dither=0.0, workers=None, core=80, margin=24, core1=240, log=print):
+    """skeleton voxels (int32 N x 3, on the 1/U um raster) of step 02's tube, block by block: slabs along axis 0,
+    each cut into strips of core1 um along axis 1 (memory per worker about 3 GB at 980 um wide)"""
     import concurrent.futures as cf
-    n0 = shape[0]
-    jobs = [(str(soft_path), a, b, lo, hi, U, dither, n0) for a, b, lo, hi in slabs(n0, core, margin)]
+    n0, n1 = shape[0], shape[1]
+    if n1 <= core1 + 2 * margin:
+        core1 = n1
+    jobs = [(str(soft_path), a, b, lo, hi, c, d, lo1, hi1, U, dither, n0, n1)
+            for a, b, lo, hi in slabs(n0, core, margin) for c, d, lo1, hi1 in slabs(n1, core1, margin)]
     if workers is None:
         workers = int(os.environ.get('MVCAD_WORKERS', '0')) or max(1, min(3, (os.cpu_count() or 2) // 2))
     out, total = {}, 0
-    if workers == 1:
-        it = map(_thin_slab, jobs)
-        for a, P, nt in it:
-            out[a] = P
+    ex = cf.ProcessPoolExecutor(workers) if workers > 1 else None
+    try:
+        for a, c, P, nt in (ex.map(_thin_slab, jobs) if ex else map(_thin_slab, jobs)):
+            out[(a, c)] = P
             total += nt
-            log('  slab at %d um: %d skeleton voxels' % (a, len(P)))
-    else:
-        with cf.ProcessPoolExecutor(workers) as ex:
-            for a, P, nt in ex.map(_thin_slab, jobs):
-                out[a] = P
-                total += nt
-                log('  slab at %d um: %d skeleton voxels' % (a, len(P)))
+            log('  block at %d, %d um: %d skeleton voxels' % (a, c, len(P)))
+    finally:
+        if ex:
+            ex.shutdown()
     P = np.concatenate([out[k] for k in sorted(out)]) if out else np.zeros((0, 3), np.int32)
     return P, total
 
