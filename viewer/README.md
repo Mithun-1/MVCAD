@@ -52,10 +52,11 @@ up live: the page listens for file changes and reloads only the piece that chang
 
 Side panels: drag an inner edge to resize, drag it to the window edge (or double-click it) to hide; Ctrl/⌘ B and Ctrl/⌘ Shift B toggle the left and right panels.
 
-Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). A click (no drag) plants a flag and reads the point.
+Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). With *Flags* open, a click (no drag) plants a flag and reads the point; in the
+other sections a click on the model does nothing, and a click on a planted flag opens it.
 Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc leaves a text box, lets go of an unsaved flag, then closes the right panel.
 
-**Reading a point.** Click the model: the body is hit-tested analytically (or, with the body hidden, the nearest
+**Reading a point.** Open *Flags* and click the model: the body is hit-tested analytically (or, with the body hidden, the nearest
 centerline point within 9 px), giving the point, segment id, label, local diameter, junction, flag.
 Click the reference: the surface or the stack plane (with pixel and intensity) and the nearest model
 segment within 25 µm. Click a slice: the image pixel, intensity and nearest segment. A typed point gives the

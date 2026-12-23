@@ -993,11 +993,11 @@ function sliceInfo(info) {
     ...(near ? { segment: near.seg.id, label: near.seg.label, flag: near.seg.flag, diameter: near.diameter, distance: r3(near.distance), junction: near.junction } : {}),
   };
 }
-// a click in a view plants a flag there and reads the point; a click in empty space (or Esc) lets go of it and
+// With Flags open, a click in a view plants a flag there and reads the point. In any section, a click in empty space (or Esc) lets go of it and
 // closes the right panel, unless that would lose a typed note or domain values that are not saved yet
 function pointPicked(info) {
-  if (info) plantFlag(info);
-  else dismiss();
+  if (!info) dismiss();
+  else if (flagging()) plantFlag(info);
 }
 function dismiss() {
   clearPoint();
@@ -1108,7 +1108,6 @@ note.text.addEventListener('keydown', (e) => {
 });
 // a second click moves the flag and keeps what was typed
 function plantFlag(info) {
-  if (!flagging()) setPanel('flags');
   showFlags(true);
   state.draft = info;
   state.selectedComment = null;

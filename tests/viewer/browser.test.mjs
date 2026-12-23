@@ -98,7 +98,8 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await shot(page, '02b_light.png');
     await page.click('.theme-toggle');
 
-    // a click on the model plants a flag, opens its note and reads the point; try until a segment is hit
+    // with Flags open, a click on the model plants a flag, opens its note and reads the point; try until a segment is hit
+    await page.click('#ribbon [data-panel="flags"]');
     const box = await page.locator('#right-host canvas').boundingBox();
     let probe = null;
     for (const [fx, fy] of [
@@ -148,6 +149,11 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     assert.ok(await state(page, 's.probe?.segment !== undefined'), 'a saved flag keeps showing its point');
     await page.click('#ribbon [data-panel="stages"]');
     assert.doesNotMatch(await page.locator('#right-host canvas').evaluate((c) => getComputedStyle(c).cursor), /url/);
+    // in another section a click on the model neither plants nor reads, and the section stays
+    await page.setChecked('#show-flags', false); // so the click meets the vessel and not the flag planted there
+    await page.mouse.click(box.x + px, box.y + py + 2);
+    assert.deepEqual(await page.evaluate(() => [window.__mvcad.state.draft, window.__mvcad.state.panel, document.querySelector('#main').classList.contains('right-closed')]), [null, 'stages', false]);
+    await page.setChecked('#show-flags', true);
 
     // Plot panel: layers and colour
     await setLayers(page, 'body');
@@ -222,6 +228,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
       assert.match(await page.textContent('#section-center-value'), /^\d+\.\d µm$/);
     }
     // flag on the slice
+    await page.click('#ribbon [data-panel="flags"]');
     const sb = await page.locator('#slice-host canvas').boundingBox();
     await page.mouse.click(sb.x + sb.width / 2, sb.y + sb.height / 2);
     await page.waitForFunction(() => window.__mvcad.state.probe?.panel === 'slice');
@@ -243,7 +250,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
       await page.waitForFunction(() => window.__mvcad.state.page === 'slice');
       await shot(page, '09_view_slice_overlay.png');
       // flags can be planted on the slice too
-      await page.click('#ribbon [data-panel="flags"]');
+      assert.equal(await state(page, 's.panel'), 'flags');
       await page.locator('#slice-host canvas').click({ position: { x: 200, y: 500 } });
       assert.equal(await state(page, 's.draft?.panel'), 'slice');
       assert.ok(await page.isVisible('#left-panel #flag-note'));
@@ -441,6 +448,7 @@ test('viewer performance at 15k segments / 1M points', { skip: skip || (process.
       await setLayers(page, mode);
       frames[mode] = await page.evaluate(() => window.__mvcad.benchmark({ frames: 12 }));
     }
+    await page.click('#ribbon [data-panel="flags"]');
     const box = await page.locator('#right-host canvas').boundingBox();
     const pick = {};
     for (const mode of ['body', 'lines']) {
