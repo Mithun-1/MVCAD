@@ -152,7 +152,7 @@ export function renderDomainForm(app, root) {
     const ls = val(lstar);
     fill(
       table,
-      h('tr', {}, ...['', 'µm', '/ L*'].map((t) => h('th', { text: t }))),
+      h('tr', {}, ...['', 'µm', 'non-dimensional'].map((t) => h('th', { text: t }))),
       ...[...AXES.map((a, k) => [`L${a}`, L[k], 3]), ['dx', box?.dx ?? null, 5]].map(([name, v, digits]) =>
         h('tr', {}, h('td', { text: name }), h('td', { text: v === null ? '–' : fmt.n(v, digits) }), h('td', { text: v === null || !(ls > 0) ? '–' : fmt.n(v / ls, digits) })),
       ),
@@ -180,18 +180,18 @@ export function renderDomainForm(app, root) {
       error.textContent = e.message;
     }
   };
-  const row = (name, input, unit = '') => [h('label', { for: input.id, text: name }), input, h('span', { text: unit })];
+  const row = (name, input, unit) => [h('label', { for: input.id, text: name }), unit ? h('div', { class: 'unit-input' }, input, h('span', { text: unit })) : input];
   fill(
     root,
     h('div', { class: 'panel-heading' }, h('h2', { text: 'Computational domain' })),
     h(
       'div',
       { class: 'form-body' },
-      h('div', { class: 'domain-grid' }, ...row('Lx', lx, 'µm'), ...row('L*', lstar, 'µm'), ...counts.flatMap((input, k) => row(`N${AXES[k]}`, input))),
-      h('label', { class: 'field', text: 'Computed' }),
+      h('div', { class: 'domain-grid' }, ...row('Lx', lx, 'µm'), ...row('L*', lstar), ...counts.flatMap((input, k) => row(`N${AXES[k]}`, input))),
+      h('label', { class: 'field', text: 'Computed Eulerian Mesh' }),
       table,
       h('p', { class: 'field-hint', text: 'dx = Lx / Nx, Ly = (Ny − 1) dx, Lz = Nz dx' }),
-      h('label', { class: 'field', for: 'mesh-size', text: 'Mesh size on the geometry (µm)' }),
+      h('label', { class: 'field', for: 'mesh-size', text: 'Lagrangian Mesh Size (µm)' }),
       mesh,
       meshHint,
       error,

@@ -1231,15 +1231,26 @@ label.field {
 }
 .domain-grid {
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) 26px;
+  grid-template-columns: 34px minmax(0, 1fr);
   align-items: center;
   gap: 6px;
 }
 .domain-grid label {
   font-weight: 600;
 }
-.domain-grid span {
+.unit-input {
+  position: relative;
+}
+.unit-input input {
+  padding-right: 30px;
+}
+.unit-input span {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
   color: var(--muted);
+  pointer-events: none;
 }
 .field-hint {
   margin-top: 5px;
