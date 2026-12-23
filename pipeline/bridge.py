@@ -7,8 +7,10 @@ Ported from the SSp1 build (bridge.py), with the signal measured against its sur
 * a target is a point of another vessel, or another loose end, within REACH um and ahead of the end;
 * the path is the cheapest way through the image to it (bright is cheap);
 * signal = (brightness - tissue around it) / noise of that tissue, both from the voxels near the end that are not
-  in the mask. Averaged over 3 um it must stay at MIN_SIGNAL or more on the whole path (the mask starts at 5), and the
+  in the mask. Averaged over 3 um it must stay at MIN_SIGNAL or more on the whole path (where the mask starts), and the
   path may be at most 1.6 times the straight distance + 2 um. A dark gap is not joined;
+* outside the mask the path must also run on a crest (vesselmask.crest, in units of the noise, at least MIN_CREST).
+  The glow around a big bright vessel is bright too, but it has no crest;
 * an end takes part in one join only;
 * a join that would close a loop shorter than MIN_LOOP um (or 6 lumen radii) is left out: that is a side stub of the
   thinning running back into its own vessel. The clean-up removes the stub.
@@ -22,11 +24,13 @@ from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
 
 from . import netgraph as ng
+from . import vesselmask as vm
 from .common import plen, resample
 
-VERSION = 1            # raise it when the result changes: step 03 keeps the joined graph
+VERSION = 2            # raise it when the result changes: step 03 keeps the joined graph
 REACH = 20.0
-MIN_SIGNAL = 3.0
+MIN_SIGNAL = 5.0
+MIN_CREST = 0.6
 MIN_LOOP = 60.0
 PAD = 6
 
@@ -56,8 +60,10 @@ def best_path(p, t, targets, image, mask):
     lo = np.maximum(c - R, 0)
     hi = np.minimum(c + R + 1, ng.SHAPE)
     sl = tuple(slice(a, b) for a, b in zip(lo, hi))
-    B = ndi.gaussian_filter(np.asarray(image[sl], np.float32), 1.0)
-    out = B[~np.asarray(mask[sl])][::3]
+    V = np.asarray(image[sl], np.float32)
+    B = ndi.gaussian_filter(V, 1.0)
+    M = np.asarray(mask[sl])
+    out = B[~M][::3]
     if out.size < 200:
         return None
     med = float(np.median(out))
@@ -70,8 +76,12 @@ def best_path(p, t, targets, image, mask):
     # only the box around the end and its targets
     l2 = np.maximum(np.minimum(a, ends.min(0)) - PAD, 0)
     h2 = np.maximum(a, ends.max(0)) + PAD + 1
-    sub = S[tuple(slice(x, y) for x, y in zip(l2, h2))]
-    g = MCP_Geometric(1 / (np.clip(sub / 10, 0, 2) + .04))
+    box = tuple(slice(x, y) for x, y in zip(l2, h2))
+    sub = S[box]
+    cr = vm.crest(V / noise, S > 1)[box]
+    g = MCP_Geometric(1 / (np.clip(sub / 10, 0, 2) + np.clip(cr / 3, 0, 1) + .04))
+    cr = ndi.maximum_filter(cr, 3)                                    # the path may be a voxel off the crest
+    cr[ndi.binary_dilation(M[box], iterations=1)] = np.inf            # in a lumen or at its wall
     g.find_costs([a - l2], [tuple(q) for q in np.unique(ends - l2, axis=0)])
     best = None
     for k, q in enumerate(ends - l2):
@@ -80,7 +90,8 @@ def best_path(p, t, targets, image, mask):
         d = targets[k] - p
         L = float(np.linalg.norm(d))
         long = plen(P)
-        if s.min() < MIN_SIGNAL or long > 1.6 * L + 2:
+        k3 = np.convolve(np.pad(np.minimum(cr[tuple(P.astype(int).T)], 99), 1, mode='edge'), np.ones(3) / 3, 'valid')
+        if s.min() < MIN_SIGNAL or k3.min() < MIN_CREST or long > 1.6 * L + 2:
             continue
         score = long * (1.6 - float(d @ t) / max(L, 1e-6)) / min(float(s.min()), 10.)
         if best is None or score < best[0]:
