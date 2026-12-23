@@ -267,9 +267,9 @@ class Geo:
                 d = np.linalg.norm(X[i] - X[j], axis=1)
                 k = (d < R[i] + R[j] + gap + slack) & ((R[j] < R[i]) | ((R[j] == R[i]) & (j < i)) | ((R[j] >= lo) & (R[i] > R[j]))) & (i != j)
                 out.append(np.c_[i[k], j[k]])
-        if out:     # same rows and order as np.unique(axis=0), much faster on 1D keys
+        if out:     # every pair is found once (from its thicker point), so sorting is enough: by i, then j
             Q = np.vstack(out).astype(np.int64)
-            key = np.unique(Q[:, 0] * len(X) + Q[:, 1])
+            key = np.sort(Q[:, 0] * len(X) + Q[:, 1])
             I, J = key // len(X), key % len(X)
         else:
             I = J = np.empty(0, np.int64)
@@ -581,8 +581,8 @@ def bend(P, r):
 
 def fair(g, kmax=.6, rounds=16, passes=2, soft=None, sz=None, lim=None):
     """give every curve the least extra stiffness that keeps its bend radius above r/kmax.
-    soft/sz/lim: the variant of the final centerline step (stiffness scale, per-curve stiffness profile, and how far
-    a point may leave the image axis before it is held harder)."""
+    soft/sz/lim: the variant of the final centerline step (stiffness scale, per-curve stiffness profile, and lim(ci):
+    how far each point of curve ci may leave the image axis before it is held harder)."""
     from scipy.linalg import solveh_banded
     lock = {}
     for x in g.exits:
@@ -613,7 +613,7 @@ def fair(g, kmax=.6, rounds=16, passes=2, soft=None, sz=None, lim=None):
                 lm = None
             else:
                 lam = soft * np.clip(ndi.gaussian_filter1d(r, 4, mode='nearest')[1:-1] / 2.6, 1, 6) ** 4 * sz(g, ci, c)[1:-1]
-                lm = lim(g)[c]
+                lm = lim(ci)
             y = x
             for it in range(rounds):
                 k = bend(y, r)

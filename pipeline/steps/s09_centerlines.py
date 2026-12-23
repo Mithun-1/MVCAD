@@ -169,15 +169,47 @@ def geom(g0, sn, D, log):
         I_, J = g.pairs(1.)
         log(t, '| moved from image axis median %.2f p95 %.2f p99 %.2f max %.2f' % tuple(np.percentile(m, [50, 95, 99, 100])), '| pairs under 1 um', len(I_))
 
+    exits_of = {}
+    for x in g.exits:
+        exits_of.setdefault(x['curve'], []).append(x)
+
     def limits():
         """how far each point may sit from the image axis: a few um, more where a vessel is turned square to a face"""
         L = 4 + .3 * g.R
         for x in g.exits:
-            c = g.C[x['curve']]
-            c = c if x['end'] == 0 else c[::-1]
-            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g.X[c], axis=0), axis=1))]
-            L[c] = np.maximum(L[c], 8 * np.clip(2 - s / (12 + 4 * g.R[c[0]]), 0, 1))
+            c, v = at_exit(x)
+            L[c] = np.maximum(L[c], v)
         return L
+
+    def at_exit(x):
+        c = g.C[x['curve']]
+        c = c if x['end'] == 0 else c[::-1]
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g.X[c], axis=0), axis=1))]
+        return c, 8 * np.clip(2 - s / (12 + 4 * g.R[c[0]]), 0, 1)
+
+    def curve_limits():
+        """limits() for one curve at a time, for gc.fair: only the exits of the curve itself and of the curves it shares a
+        point with count, so the cost does not grow with curves x exits"""
+        by_point = {}
+        count = np.bincount(np.concatenate(g.C), minlength=len(g.X))
+        for x in g.exits:
+            c = g.C[x['curve']]
+            for i in c[count[c] > 1]:
+                by_point.setdefault(int(i), []).append(x)
+
+        def one(ci):
+            c = g.C[ci]
+            L = 4 + .3 * g.R[c]
+            for x in exits_of.get(ci, ()):
+                v = at_exit(x)[1]
+                L = np.maximum(L, v if x['end'] == 0 else v[::-1])
+            for k in np.nonzero(count[c] > 1)[0]:
+                for x in by_point.get(int(c[k]), ()):
+                    if x['curve'] != ci:
+                        e, v = at_exit(x)
+                        L[k] = max(L[k], v[e == c[k]].max())
+            return L
+        return one
 
     def relax(n):
         for k in range(0, n, 15):
@@ -193,16 +225,15 @@ def geom(g0, sn, D, log):
 
     def soft(g, ci, c):
         f = np.ones(len(c))
-        for x in g.exits:
-            if x['curve'] == ci:
-                e = c if x['end'] == 0 else c[::-1]
-                s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g.X[e], axis=0), axis=1))]
-                r = g.R[e[0]]
-                h = .06 + .94 * np.clip((s - 5 * r) / (3 * r), 0, 1)
-                f = np.minimum(f, h if x['end'] == 0 else h[::-1])
+        for x in exits_of.get(ci, ()):
+            e = c if x['end'] == 0 else c[::-1]
+            s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g.X[e], axis=0), axis=1))]
+            r = g.R[e[0]]
+            h = .06 + .94 * np.clip((s - 5 * r) / (3 * r), 0, 1)
+            f = np.minimum(f, h if x['end'] == 0 else h[::-1])
         return f
     SOFT = [5.]
-    fair2 = lambda kmax, passes=2: gc.fair(g, kmax, passes=passes, soft=SOFT[0], sz=soft, lim=lambda g: limits())
+    fair2 = lambda kmax, passes=2: gc.fair(g, kmax, passes=passes, soft=SOFT[0], sz=soft, lim=curve_limits())
     for x in g.exits:          # the first geometry already found good turns at the faces: aim for those there, for the image axis elsewhere
         c = g.C[x['curve']]
         c = c if x['end'] == 0 else c[::-1]
