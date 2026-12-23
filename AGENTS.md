@@ -28,6 +28,8 @@ What is in this folder:
 | `docs/HOW_TO_BUILD_GEOMETRY.md` | **The build guide.** Read it before building a geometry. |
 | `docs/CASE_FORMAT.md` | The case folder contract: every file, every field. |
 | `examples/` | A small synthetic case and the recipe for Armaan's in vivo network. |
+| `SourceFiles/` | Where the human puts the TIFF files, one folder per stack. Only read them. Gitignored. |
+| `STARTING_PROMPT.md` | The prompt the human copies to start a case with you. |
 | `cases/` | Where cases live by default. Not part of the kit's history (gitignored). |
 
 ## Pick up here
@@ -71,7 +73,8 @@ true.
 ## The way of working
 
 1. **Ask for the inputs and make the case.** You need the image stack, the pixel size, the slice spacing and which
-   channel holds the vessels. Ask the human for anything the files do not say. `node mvcad.mjs init cases/<name>`.
+   channel holds the vessels. The images are usually in a folder in `SourceFiles/`; when the human names no folder, look
+   there, and ask if there is more than one. Ask the human for anything the files do not say. `node mvcad.mjs init cases/<name>`.
 2. **Set up the TIFF reference.** `python tools/stack_setup.py PATH` prints what the files say (slices, channels, pixel
    size, mask or raw). With `--case cases/<name>` it writes the frame and a first box into `case.json` and prints the
    step 01 command, which makes the left panel: the slices, and a 3D surface of the vessels. Look at both before you go

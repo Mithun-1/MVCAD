@@ -74,7 +74,7 @@ late means redoing everything after step 01.
 
 The reference is what the human compares the model with, and what every later step reads. Do it in this order:
 
-1. **Look at the files.** `python tools/stack_setup.py PATH` (a folder of single-slice TIFFs, one multi-page TIFF or a
+1. **Look at the files.** `python tools/stack_setup.py PATH` (usually `SourceFiles/<folder>`; a folder of single-slice TIFFs, one multi-page TIFF or a
    `.npy`) prints the slices, the channels, the grey levels, whether it looks like a mask or raw brightness, and the
    pixel size and spacing when the file carries them in µm. It never writes to the image folder.
 2. **Settle what is missing.** Channel (`--channel 2`, or `--pages 1::2` when channels take turns page by page), pixel

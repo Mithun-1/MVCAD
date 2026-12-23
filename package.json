@@ -1,6 +1,6 @@
 {
   "name": "mvcad",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "MVCAD agent kit: CFD-ready vessel network geometry from image stacks, built by a coding agent and reviewed in a local browser viewer",

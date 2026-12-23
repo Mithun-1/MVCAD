@@ -1,5 +1,8 @@
 # Cases are your data; they live outside the kit's history.
 cases/
+# So are your images; only the note that explains the folder is part of the kit.
+/SourceFiles/*
+!/SourceFiles/README.md
 # Kernel compiled on this computer, Zig and its caches
 .tools/
 .zig-cache/
