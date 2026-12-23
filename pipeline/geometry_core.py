@@ -267,8 +267,12 @@ class Geo:
                 d = np.linalg.norm(X[i] - X[j], axis=1)
                 k = (d < R[i] + R[j] + gap + slack) & ((R[j] < R[i]) | ((R[j] == R[i]) & (j < i)) | ((R[j] >= lo) & (R[i] > R[j]))) & (i != j)
                 out.append(np.c_[i[k], j[k]])
-        Q = np.unique(np.vstack(out), axis=0) if out else np.empty((0, 2), int)
-        I, J = Q[:, 0], Q[:, 1]
+        if out:     # same rows and order as np.unique(axis=0), much faster on 1D keys
+            Q = np.vstack(out).astype(np.int64)
+            key = np.unique(Q[:, 0] * len(X) + Q[:, 1])
+            I, J = key // len(X), key % len(X)
+        else:
+            I = J = np.empty(0, np.int64)
         if not len(I):
             return I, J
         lim = GEO * (R[I] + R[J] + max(0., gap - 1.3)) + 2.0

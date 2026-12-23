@@ -368,6 +368,43 @@ def export(g, sn, DM, fr, drop_pts, log):
 
 # ----------------------------------------------------------------------------------------------- smooth
 @njit
+def related_grouped(I, K, hops, ptr, idx, n):
+    """same answer as related(), with one breadth-first search per distinct I (pairs sorted by I)"""
+    dist = np.full(n, -1, np.int64)
+    out = np.zeros(len(I), np.bool_)
+    q = np.empty(n, np.int64)
+    z0 = 0
+    while z0 < len(I):
+        i = I[z0]
+        z1 = z0
+        L = 0
+        while z1 < len(I) and I[z1] == i:
+            L = max(L, hops[z1])
+            z1 += 1
+        t = 1
+        q[0] = i
+        dist[i] = 0
+        h = 0
+        while h < t:
+            v = q[h]
+            h += 1
+            if dist[v] >= L:
+                continue
+            for e in range(ptr[v], ptr[v + 1]):
+                w = idx[e]
+                if dist[w] < 0:
+                    dist[w] = dist[v] + 1
+                    q[t] = w
+                    t += 1
+        for z in range(z0, z1):
+            out[z] = dist[K[z]] >= 0 and dist[K[z]] <= hops[z]
+        for a in range(t):
+            dist[q[a]] = -1
+        z0 = z1
+    return out
+
+
+@njit
 def related(I, K, hops, ptr, idx, n):
     mark = np.full(n, -1)
     out = np.zeros(len(I), np.bool_)
@@ -458,13 +495,27 @@ def smooth(A, ITER, ANCHOR, log):
     E = np.concatenate([np.c_[i[:-1], i[1:]] for i in node])
     G = sp.coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), (N, N)).tocsr()
 
+    # per point: the vessel it is an inner point of (-1 at joints) and its place along it
+    cidN = np.full(N, -1, np.int64)
+    posN = np.zeros(N, np.int64)
+    for c, i in enumerate(node):
+        own = i >= nj
+        cidN[i[own]] = c
+        posN[i[own]] = np.nonzero(own)[0]
+
     def pairs(slack=1.):
         I, K = cKDTree(X).query_pairs(2 * r.max() + GAP + slack, output_type='ndarray').T
         d = np.linalg.norm(X[I] - X[K], axis=1)
         k = d < r[I] + r[K] + GAP + slack
         I, K, d = I[k], K[k], d[k]
-        k = ~related(I.astype(np.int64), K.astype(np.int64), np.ceil(3 * (r[I] + r[K] + GAP) / H).astype(np.int64), G.indptr.astype(np.int64), G.indices.astype(np.int64), N)
-        return I[k], K[k], d[k]
+        hops = np.ceil(3 * (r[I] + r[K] + GAP) / H).astype(np.int64)
+        # two points of one vessel that few enough points apart are related along the vessel itself: no search needed
+        rel = (cidN[I] >= 0) & (cidN[I] == cidN[K]) & (np.abs(posN[I] - posN[K]) <= hops)
+        z = np.nonzero(~rel)[0]
+        if len(z):
+            o = z[np.argsort(I[z], kind='stable')]
+            rel[o] = related_grouped(I[o].astype(np.int64), K[o].astype(np.int64), hops[o], G.indptr.astype(np.int64), G.indices.astype(np.int64), N)
+        return I[~rel], K[~rel], d[~rel]
     # distance from each point to the open end of its vessel
     face = {}
     ends = {}
