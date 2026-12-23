@@ -267,6 +267,22 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.waitForFunction(() => window.__mvcad.state.case?.name === 'Renamed case');
     assert.equal(JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8')).name, 'Renamed case');
 
+    // the mouse shows as a ring at the same place in the other view, while the cameras are linked
+    const rings = () => page.evaluate(() => ['left', 'right'].map((side) => {
+      const host = document.querySelector(`#${side}-host`).getBoundingClientRect();
+      const ring = document.querySelector(`#${side}-host .mirror-cursor`).getBoundingClientRect();
+      return ring.width ? [ring.x + ring.width / 2 - host.x - host.width / 2, ring.y + ring.height / 2 - host.y] : null;
+    }));
+    const host = await page.locator('#right-host').boundingBox();
+    await page.mouse.move(host.x + host.width / 2 + 40, host.y + 150);
+    let [inLeft, inRight] = await rings();
+    assert.equal(inRight, null, 'no ring beside the real cursor');
+    assert.ok(Math.abs(inLeft[0] - 40) < 1.5 && Math.abs(inLeft[1] - 150) < 1.5, `the ring is where the mouse is: ${inLeft}`);
+    await page.uncheck('#link-cameras');
+    await page.mouse.move(host.x + host.width / 2 + 50, host.y + 160);
+    assert.deepEqual(await rings(), [null, null], 'no ring when the cameras are not linked');
+    await page.check('#link-cameras');
+
     // a typed point, like Tecplot's Probe At
     await page.click('#ribbon [data-panel="build"]'); // pressing the open panel's button would close it
     await page.click('#ribbon [data-panel="flags"]');

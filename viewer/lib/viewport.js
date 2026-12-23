@@ -296,6 +296,7 @@ export class Viewport {
   setTheme({ background, box, ground, hemisphere, light, fade }) {
     if (this.failed) return;
     this.scene.fog.color.set(background);
+    this.renderer.setClearColor(background, 1);
     this.hemisphere.groundColor.set(ground);
     this.hemisphere.intensity = hemisphere;
     this.light.intensity = light;
@@ -519,4 +520,35 @@ export function linkCameras(a, b) {
       if (on) sync(source, source === a ? b : a)();
     },
   };
+}
+
+// Show where the mouse is in the other of two linked viewports: a dashed ring, so it is never taken for the real
+// cursor. Linked orthographic cameras see the same point at the same distance from the middle, in view heights.
+export function mirrorCursor(a, b, enabled = () => true) {
+  for (const [from, to] of [
+    [a, b],
+    [b, a],
+  ]) {
+    if (from.failed || to.failed) continue;
+    const ring = document.createElement('div');
+    ring.className = 'mirror-cursor hidden';
+    ring.setAttribute('aria-hidden', 'true');
+    ring.innerHTML = '<svg viewBox="-15 -15 30 30" width="30" height="30"><g fill="none"><circle class="rim" r="10.5"/><circle class="dash" r="10.5"/></g><circle class="point" r="2.2"/></svg>';
+    to.host.append(ring);
+    const el = from.renderer.domElement;
+    const hide = () => ring.classList.add('hidden');
+    el.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch' || !enabled() || !to.host.clientWidth) return hide();
+      const rect = el.getBoundingClientRect(),
+        scale = to.size.height / rect.height;
+      const x = to.size.width / 2 + (e.clientX - rect.left - rect.width / 2) * scale,
+        y = (e.clientY - rect.top) * scale;
+      // the views can differ in width: nothing to show beyond the edge, nor while a drag leaves this view
+      const out = x < 0 || y < 0 || x > to.size.width || y > to.size.height || e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom;
+      ring.classList.toggle('hidden', out);
+      ring.style.transform = `translate(${x}px, ${y}px)`;
+    });
+    el.addEventListener('pointerleave', hide);
+    el.addEventListener('pointercancel', hide);
+  }
 }

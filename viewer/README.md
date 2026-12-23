@@ -20,7 +20,8 @@ up live: the page listens for file changes and reloads only the piece that chang
   show open flags and the build state.
 - **Plot panel** (left), after Tecplot's Plot sidebar:
   - *View*: Side by side, In vivo reference, or Model. A flag is drawn in every
-    panel, so a point picked in one view shows in the other. *Link cameras* (side by side only).
+    panel, so a point picked in one view shows in the other. *Link cameras* (side by side only)
+    moves both views together, and a dashed ring shows in one view where the mouse is in the other.
   - *Snap to orientation view*: X/Z, X/Y, Y/Z, isometric, Fit.
   - *View Controls*. *In-Vivo*: the TIFF slice (a slider picks the slice; *Binary* shows it
     in black and white, cut at the `threshold` in `stack.json`, instead of the raw gray values), the 3D raw STL mesh (a slider
@@ -31,8 +32,9 @@ up live: the page listens for file changes and reloads only the piece that chang
   - *Section view*: clips all panels to an axis-aligned slab; sliders set its position and width, and
     along the stack axis it also moves the TIFF slice.
 - **Workspace**: the in vivo reference (`reference/references.json`: STL/GLB surfaces, the stack as an
-  image plane at the current slice) and the model (the selected stage). Centerlines are drawn exactly; the
-  body is a quick tube preview. Flagged segments are orange with a ring marker; segments highlighted by a
+  image plane at the current slice) and the model (the selected stage). Centerlines are drawn exactly, as
+  round lines with a dot at every junction; where two pass each other the one in front cuts a gap in the one behind.
+  The body is a quick tube preview. Flagged segments are orange with a ring marker; segments highlighted by a
   view or with *Mark seg* are magenta. The numbers at the top of the model view switch stage. Each view has a
   scale bar.
 - **Colours**: dark unless light is picked (the button at the right end of the status bar; kept in this browser).
@@ -66,14 +68,18 @@ sphere per junction, end and sharp bend. It takes the finest of three detail lev
 under 1 M triangles: 24 sides, 14 sides, or, for very big networks, one instanced 8-sided cylinder per
 span (chord within 0.3 r, at most 10 r long). Diameters come from `d` or `dp` (per point; missing = 3 µm
 shown). It is enough to see blobs, wrong junctions and wrong connections; it is not the CFD surface.
-On big networks (more than 1.5 M body triangles or 300 k spans) the panels draw coarse lines along the
-simplified spans while the camera moves and the full picture when it stops.
+
+Centerlines go through every point of the stage file, one instanced quad per span, shaded in the shader (`buildLines`).
+Their width is a few pixels and grows a little with the diameter; it is not the vessel's width. Above 100 k spans a
+second set leaves out the points a straight line passes within 0.6 µm; it is drawn when that is less than a pixel, and
+while the camera moves. On big networks (more than 1.5 M body triangles or 300 k spans) the body is hidden while the
+camera moves.
 
 Measured on the 15k-segment / 1.0 M-point synthetic case (`tests/viewer/make_large_case.mjs`), headless
 Chrome with **SwiftShader (CPU rendering, no GPU)**: page ready in about 1 s (28.5 MB JSON: fetch 0.2 s,
-parse 0.1 s, graph 0.08 s, lines 0.04 s, body 0.18 s), reading a point 18 ms (body) / 34 ms (lines). Frame times
-on the CPU renderer: 57 ms while moving (coarse lines), 0.35 s lines, 0.6 s body, 1.4 s both. A real GPU
-is many times faster on the full frames; those numbers are not measured here.
+parse 0.1 s, graph 0.08 s, lines 0.25 s, body 0.18 s), reading a point 18 ms (body) / 34 ms (lines). One
+model view of 475 x 800 at twice the pixels, on the CPU renderer: 0.5 s while moving, 0.7 s lines, 1.1 s lines and body.
+A real GPU is many times faster; those numbers are not measured here.
 
 ## Case files the viewer reads
 
@@ -181,7 +187,7 @@ from the same origin, so it can use the API and the viewer's modules without any
 | `lib/centerlines.js` | `parseCenterlines(json)`, `buildLines(cl, opts)`, `buildBody(cl, opts)`, `segmentColorer`, `pickBody`, `pickNearestPoint`, `nearestOnCenterline`, `segmentsBox`, `segmentMidpoint`, `LABEL_COLORS`, `setLabelTheme(dark)` |
 | `lib/flag.js` | `drawFlag(ctx, x, y, size, color)`, `flagCursor(color)`, `flagIcon(color)` |
 | `lib/slice.js` | `sliceSections(cl, axis, value)` (cross-section circles), `SliceView` (2D slice canvas with overlay, zoom, click), `SLICE_COLORS` |
-| `lib/viewport.js` | `Viewport` (renderer, ortho camera z-up, orbit controls, clip slab, domain box, pins, `fit`, `view`, `flyTo`, `getCamera/setCamera`, `setTheme`, `scaleBar`), `linkCameras(a, b)` |
+| `lib/viewport.js` | `Viewport` (renderer, ortho camera z-up, orbit controls, clip slab, domain box, pins, `fit`, `view`, `flyTo`, `getCamera/setCamera`, `setTheme`, `scaleBar`), `linkCameras(a, b)`, `mirrorCursor(a, b, enabled)` |
 
 three.js r186 is vendored in `vendor/` (`three.module.min.js` is `build/three.module.js` bundled and
 minified with esbuild; the addons are copied unchanged except their `from 'three'` import, which points

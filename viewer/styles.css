@@ -1161,6 +1161,31 @@ code {
 body.flagging :is(.canvas-host, .slice-host) canvas {
   cursor: var(--flag-cursor) !important;
 }
+/* where the mouse of the other, linked view is (lib/viewport.js) */
+.mirror-cursor {
+  position: absolute;
+  z-index: 8;
+  top: -15px;
+  left: -15px;
+  pointer-events: none;
+}
+.mirror-cursor svg {
+  display: block;
+}
+.mirror-cursor .rim {
+  stroke: var(--view);
+  stroke-width: 4;
+}
+.mirror-cursor .dash {
+  stroke: var(--ink);
+  stroke-width: 1.8;
+  stroke-dasharray: 5.5 5.5;
+}
+.mirror-cursor .point {
+  fill: var(--ink);
+  stroke: var(--view);
+  stroke-width: 1.4;
+}
 .flag-note {
   position: absolute;
   z-index: 10;

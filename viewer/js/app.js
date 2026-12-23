@@ -19,7 +19,7 @@ import {
   HIGHLIGHT_COLOR,
 } from '../lib/centerlines.js';
 import { FLAG_BOX, FLAG_CLOTH, flagCursor, flagIcon } from '../lib/flag.js';
-import { Viewport, linkCameras } from '../lib/viewport.js';
+import { Viewport, linkCameras, mirrorCursor } from '../lib/viewport.js';
 import { SliceView, SLICE_COLORS } from '../lib/slice.js';
 import { $, $$, h, toast, fmt, emptyState, codeSplit, fill } from './dom.js';
 import * as pages from './pages.js';
@@ -97,6 +97,7 @@ window.__mvcad = app;
 const left = new Viewport($('#left-host'), { name: 'reference', label: 'In vivo reference' });
 const right = new Viewport($('#right-host'), { name: 'model', label: 'Model' });
 const link = linkCameras(left, right);
+mirrorCursor(left, right, () => link.on);
 const sliceView = new SliceView($('#slice-host'), {
   onProbe: (info) => pointPicked(sliceInfo(info)),
   onDraw: () => placeNote(),
@@ -372,8 +373,8 @@ async function buildVisual(vp, entry) {
     visual.body = buildBody(data.cl, options);
     const t2 = performance.now();
     visual.colorKey = colorKey();
-    group.add(visual.lines.object, visual.body.object, visual.body.lod);
-    // big networks draw coarse lines while the camera moves
+    group.add(visual.lines.object, visual.body.object);
+    // big networks draw simplified lines while the camera moves
     visual.heavy = visual.body.stats.triangles > 1.5e6 || data.cl.stats.spans > 300000;
     visual.box = data.cl.box.clone();
     visual.timing = { ...(data.timing ?? {}), lines: t1 - t0, body: t2 - t1 };
@@ -526,6 +527,7 @@ function applyDisplay(visual) {
   if (visual.kind !== 'centerlines') return;
   const d = state.display;
   visual.lines.object.visible = d.lines;
+  visual.lines.setRim(!d.body);
   visual.body.object.visible = d.body;
   const key = colorKey();
   if (visual.colorKey !== key) {
@@ -1014,14 +1016,11 @@ function onMotion(moving, source) {
   for (const vp of link.on ? viewports : [source]) {
     for (const v of vp.visuals.values()) {
       if (v.kind !== 'centerlines' || !v.heavy || !v.group.visible) continue;
+      v.lines.setMoving(moving);
       if (moving) {
-        v.lines.object.visible = false;
+        v.lines.object.visible = true;
         v.body.object.visible = false;
-        v.body.lod.visible = true;
-      } else {
-        v.body.lod.visible = false;
-        applyDisplay(v);
-      }
+      } else applyDisplay(v);
     }
     vp.requestRender();
   }
