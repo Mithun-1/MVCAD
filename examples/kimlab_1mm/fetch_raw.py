@@ -7,6 +7,11 @@ Reads `raw_bbox` (cols, rows, slices) and `source` from the frame file and write
 box are fetched with HTTP range requests; when the server accepts several ranges in one request only the
 columns of the box come over the wire. Slices already in OUT_DIR are skipped, so it can be run again after a
 break. Only the standard library and numpy.
+
+    python examples/kimlab_1mm/fetch_raw.py FRAME OUT_DIR --local TIFF_DIR
+
+crops whole slices that are already on disk instead (e.g. a copy of the data from another share, where the
+TIFFs may be compressed): TIFF_DIR holds files named like the source (Z1550_ch02.tif). Needs tifffile.
 """
 from __future__ import annotations
 
@@ -128,6 +133,7 @@ def main():
     ap.add_argument('frame')
     ap.add_argument('out')
     ap.add_argument('--workers', type=int, default=6)
+    ap.add_argument('--local', help='folder of whole slices already on disk; crop those instead of downloading')
     a = ap.parse_args()
     F = json.load(open(a.frame))
     bb = F['raw_bbox']
@@ -137,6 +143,8 @@ def main():
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     src = F['source']
+    if a.local:
+        return crop_local(Path(a.local), src.rsplit('/', 1)[-1], out, c0, c1, r0, r1, s0, s1, a.workers)
     url0 = src.format(n=s0)
     test = fetch_slice(url0, c0, c0 + 8, r0, r0 + 4, True)
     multi = test is not None
@@ -162,6 +170,39 @@ def main():
             print(f'Z{s} {msg}  {done}/{s1 - s0}  {time.time() - t:.0f}s', flush=True)
     json.dump(dict(cols=[c0, c1 - 1], rows=[r0, r1 - 1], slices=[s0, s1 - 1], source=src),
               open(out / 'crop.json', 'w'), indent=1)
+
+
+def crop_local(d, name, out, c0, c1, r0, r1, s0, s1, workers):
+    import tifffile
+    t = time.time()
+
+    def job(s):
+        f = out / f'Z{s:04d}.npy'
+        if f.exists():
+            return s, 'had'
+        p = d / name.format(n=s)
+        if not p.exists():
+            return s, 'MISSING ' + p.name
+        with tifffile.TiffFile(p) as tf:
+            page = tf.pages[0]
+            if page.shape[0] < r1 or page.shape[1] < c1:
+                return s, f'TOO SMALL {page.shape}'
+            arr = page.asarray()[r0:r1, c0:c1]
+        arr = np.ascontiguousarray(arr, dtype=np.uint16)
+        tmp = out / f'Z{s:04d}.tmp.npy'
+        np.save(tmp, arr)
+        os.replace(tmp, f)
+        return s, f'p99 {np.percentile(arr, 99):.0f}'
+    bad = 0
+    done = 0
+    with cf.ThreadPoolExecutor(min(workers, 4)) as ex:
+        for s, msg in ex.map(job, range(s0, s1)):
+            done += 1
+            bad += msg.startswith(('MISSING', 'TOO'))
+            print(f'Z{s} {msg}  {done}/{s1 - s0}  {time.time() - t:.0f}s', flush=True)
+    json.dump(dict(cols=[c0, c1 - 1], rows=[r0, r1 - 1], slices=[s0, s1 - 1], source=str(d / name)),
+              open(out / 'crop.json', 'w'), indent=1)
+    return 1 if bad else 0
 
 
 if __name__ == '__main__':

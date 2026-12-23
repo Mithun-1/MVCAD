@@ -23,3 +23,12 @@ python tools/stack_setup.py SourceFiles/KimLab_U504_BoxB --case cases/KimLab_Box
 Stack axes: columns along the cortical surface in the coronal plane, rows down into the tissue (row 0 is the pia
 side), slices rostral. The raw images are a reference, not ground truth: the 5 µm steps fuse vessels that cross
 close together, and the 50 µm physical sections leave faint steps (see the build guide's crossing rules).
+
+### When the Brain Image Library download host is down
+
+A copy of the same raw ch2 slices (compressed TIFFs, whole slices) can come from another share. Put the slices
+Z1410 to Z1651 in one folder and crop them with `--local`:
+
+```bash
+python examples/kimlab_1mm/fetch_raw.py examples/kimlab_1mm/boxB_frame.json ../raw_boxB --local ../raw_boxB_full
+```
