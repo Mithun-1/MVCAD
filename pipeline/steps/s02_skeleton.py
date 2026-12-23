@@ -8,8 +8,9 @@ Safety net: 3D thinning (Lee) can delete a whole branch whose cross-section is t
 masks: a perfectly straight, axis-aligned tube). If mask parts thicker than 1.5 um lie farther than r + 2.5 um from
 the skeleton (r: wall distance at the nearest skeleton point), the thinning is repeated with a +-0.01 dither of the smoothed mask and the better result kept.
 Memory: about 40 bytes per 1 um voxel of the volume (8 sub-voxels). Ported from cfd_model/scripts/a1_skeleton.py.
-Big volumes (pipeline/bigvol.py, about 1 mm3): the same, slab by slab with 24 um margins in worker processes
-(MVCAD_WORKERS, default 3), about 10 GB per worker at 980^3.
+Big volumes (pipeline/bigvol.py, about 1 mm3): the same, block by block with 24 um margins in worker processes
+(MVCAD_WORKERS, default 3), about 4 GB per worker at 980^3. The skeleton voxels are kept in work/skel_vox.npy and used
+again while the mask is older. Instead of thinning twice, a path is traced through each thin vessel left empty.
 """
 from __future__ import annotations
 
@@ -58,17 +59,16 @@ def run(case: Case, args=None):
         shape = np.load(case.w('soft.npy'), mmap_mode='r').shape
         if bv.is_big(shape):
             log('big volume', shape, ': slab by slab')
-            sk, nt = bv.thin_slabs(case.w('soft.npy'), shape, U, log=log)
-            log('tube voxels', nt, 'skeleton voxels', len(sk))
+            vox, soft = case.w('skel_vox.npy'), case.w('soft.npy')
+            if vox.exists() and vox.stat().st_mtime > soft.stat().st_mtime:      # the long part, kept from an earlier run
+                sk = np.load(vox)
+                log('skeleton voxels', len(sk), 'from work/skel_vox.npy (newer than the mask)')
+            else:
+                sk, nt = bv.thin_slabs(soft, shape, U, log=log)
+                np.save(vox, sk)
+                log('tube voxels', nt, 'skeleton voxels', len(sk))
             mask, edt = load_volume(case, 'mask', 'edt')
-            lost = lost_parts(sk, mask, edt)
-            if lost:
-                log('thinning lost %d mask parts (%d um3); trying again with a dithered threshold' % (len(lost), sum(lost)))
-                sk2, _ = bv.thin_slabs(case.w('soft.npy'), shape, U, dither=0.01, log=log)
-                lost2 = lost_parts(sk2, mask, edt)
-                log('dithered: lost %d parts (%d um3)' % (len(lost2), sum(lost2)))
-                if sum(lost2) < sum(lost):
-                    sk, lost = sk2, lost2
+            sk, lost = bv.trace_lost(sk, mask, edt, U, log=log)
             del mask, edt
             st.stats(lost_mask_parts=len(lost))
             nodes, edges = bv.skel_graph_points(sk, tuple(n * U for n in shape))

@@ -67,6 +67,25 @@ class BigVolTest(unittest.TestCase):
         self.assertGreater(len(a & b) / len(a | b), 0.97)   # slab cuts may move a few voxels at the margins
         self.assertGreater(len(a & c) / len(a | c), 0.97)
 
+    def test_trace_lost_restores_a_thin_vessel_only(self):
+        z, y, x = np.mgrid[:60, :60, :90]
+        flat = ((z - 30) / 8) ** 2 + ((y - 20) / 16) ** 2 <= 1          # a wide, flat vessel along x
+        thin = (z - 30) ** 2 + (x - 45) ** 2 <= 5                       # a capillary leaving it along y
+        m = flat | (thin & (y >= 20))
+        edt = bv.edt_slabs(m)
+        off = np.array([[60, 24, k] for k in range(180)], np.int32)  # skeleton of the flat vessel, off centre
+        sk, left = bv.trace_lost(off, m, edt, log=lambda *a: None)
+        self.assertEqual(left, [])
+        new = {tuple(v) for v in sk.tolist()} - {tuple(v) for v in off.tolist()}
+        P = np.array(sorted(new)).reshape(-1, 3) / 2
+        self.assertGreater(P[:, 1].max(), 56)                           # reaches the end of the capillary
+        out = P[P[:, 1] > 37]
+        self.assertLess(np.abs(out[:, [0, 2]] - [30, 45]).max(), 1.6)   # along its middle
+        nodes, edges = bv.skel_graph_points(sk, tuple(2 * n for n in m.shape))
+        self.assertEqual(len(edges), 3)                                 # one branch, joined, no spurs in the flat vessel
+        flat_only = bv.trace_lost(off, flat, bv.edt_slabs(flat), log=lambda *a: None)[0]
+        self.assertEqual(len(flat_only), len(off))
+
     def test_tiles_cover_the_surface(self):
         m = blobs((60, 60, 60), seed=9)
         with tempfile.TemporaryDirectory() as d:

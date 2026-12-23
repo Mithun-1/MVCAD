@@ -6,6 +6,7 @@ the widest vessel radius (the SSp1 trial worked the same way):
 
 * fill_holes: background pieces that touch no face of the box, by labelling (one pass, no iterative dilation);
 * edt_slabs: wall distance slab by slab, margin 48 µm, float32;
+* trace_lost: puts a centerline back into thin vessels that thinning removed whole;
 * thin_slabs: step 02's tube and 3D thinning on the 0.5 µm raster, block by block, in worker processes;
 * skel_graph_points: step 02's skeleton graph from voxel coordinates, with sorted keys and sparse matrices instead
   of a full-size index volume and a networkx graph of every skeleton voxel.
@@ -142,6 +143,142 @@ def thin_slabs(soft_path, shape, U=2, dither=0.0, workers=None, core=80, margin=
             ex.shutdown()
     P = np.concatenate([out[k] for k in sorted(out)]) if out else np.zeros((0, 3), np.int32)
     return P, total
+
+
+# ------------------------------------------------------------------------------------------- lost vessels
+def lost_labels(sk, mask, edt, U=2, margin=2.5, min_vox=60, max_r=6.0, min_length=8.0, chunk=4_000_000):
+    """the thin vessels thinning left without a skeleton. First the mask pieces farther than r + margin from it (r: wall
+    distance at the nearest skeleton point). Most of those are no lost vessels but the flanks of wide or flat vessels
+    whose skeleton runs off centre. So the lumen of vessels wider than max_r is cut away, and what is left counts only
+    when it has a lumen of its own: a crest of the wall distance at least min_length um long, with a median radius of
+    1.5 um or more (a flank slopes towards the wider vessel and has no crest).
+    Returns [(bounding box, bool piece in it)], biggest first."""
+    from scipy.spatial import cKDTree
+    S = (sk + .5) / U - .5
+    Rs = edt[tuple(np.clip(np.round(S).astype(int), 0, np.array(edt.shape) - 1).T)] if len(S) else np.zeros(0)
+    F = np.zeros(mask.shape, bool)
+    t = cKDTree(S) if len(S) else None
+    step = max(1, chunk // (mask.shape[1] * mask.shape[2]) * 20)
+    for a in range(0, mask.shape[0], step):       # a few planes at a time: the voxel list of the whole mask is big
+        V = np.argwhere(mask[a:a + step])
+        if not len(V):
+            continue
+        V[:, 0] += a
+        if t is None:
+            F[tuple(V.T)] = True
+            continue
+        d, i = t.query(V, distance_upper_bound=40, workers=-1)
+        far = ~np.isfinite(d)
+        far[~far] = d[~far] > Rs[i[~far]] + margin
+        F[tuple(V[far].T)] = True
+    lab, n = ndi.label(F, np.ones((3, 3, 3)))
+    del F
+    out = []
+    for k, box in enumerate(ndi.find_objects(lab), 1):
+        p = lab[box] == k
+        c = int(p.sum())
+        if c < min_vox:
+            continue
+        pad = int(max_r) + 3
+        lo = [max(b.start - pad, 0) for b in box]
+        e = np.asarray(edt[tuple(slice(a, b.stop + pad) for a, b in zip(lo, box))], np.float32)
+        q = np.zeros(e.shape, bool)
+        q[tuple(slice(b.start - a, b.stop - a) for b, a in zip(box, lo))] = p
+        core = e > max_r
+        if core.any():        # cut the lumen of wide vessels away: a capillary often hangs on such a flank
+            q &= ndi.distance_transform_edt(~core) > max_r + 1.5
+        top = ndi.maximum_filter(e, 5)
+        crest = (e >= 1) & (e >= top - .3)
+        parts, _ = ndi.label(q, np.ones((3, 3, 3)))
+        for v, o in enumerate(ndi.find_objects(parts), 1):
+            g = parts[o] == v
+            c = int(g.sum())
+            if c < min_vox:
+                continue
+            line, _ = ndi.label(g & crest[o], np.ones((3, 3, 3)))
+            for u, w in enumerate(ndi.find_objects(line), 1):
+                if (np.linalg.norm([t.stop - t.start - 1 for t in w]) >= min_length
+                        and np.median(e[o][w][line[w] == u]) >= 1.5):
+                    out.append((c, tuple(slice(a + t.start, a + t.stop) for a, t in zip(lo, o)), g))
+                    break
+    out.sort(key=lambda x: (-x[0], x[1][0].start, x[1][1].start, x[1][2].start))
+    return [(b, p) for _, b, p in out]
+
+
+def _voxel_line(P):
+    """integer voxels of a polyline, 26-connected"""
+    out = [P[:1]]
+    for a, b in zip(P[:-1], P[1:]):
+        n = int(np.abs(b - a).max())
+        if n:
+            out.append(np.round(a + (b - a) * (np.arange(1, n + 1) / n)[:, None]).astype(np.int64))
+    return np.concatenate(out)
+
+
+def trace_lost(sk, mask, edt, U=2, rounds=4, pad=14, log=print):
+    """Thinning (Lee) can remove a whole thin vessel. Put a centerline back into every one it left empty (lost_labels):
+    the path through the mask, held to the middle of the lumen, from the skeleton to the far end of the piece (from end
+    to end when the piece has no skeleton at all). Repeated, for pieces that branch.
+    Returns the skeleton voxels with the paths added, and the volumes (um3) of the pieces still empty."""
+    from skimage.graph import MCP_Geometric
+    shape = np.array(mask.shape)
+    sk = np.asarray(sk, np.int64)
+    for rnd in range(rounds + 1):
+        lost = lost_labels(sk, mask, edt, U)
+        vol = [int(p.sum()) for _, p in lost]
+        log('  thin vessels without a centerline: %d (%d um3)%s' % (len(lost), sum(vol), '' if rnd == rounds or not lost else ', tracing'))
+        if not lost or rnd == rounds:
+            break
+        order = np.argsort(sk[:, 0], kind='stable')
+        sk = sk[order]
+        z = sk[:, 0]
+        new = []
+        for box, piece in lost:
+            for w in (pad, 3 * pad, 6 * pad):      # a capillary on a wide vessel can be far from that vessel's skeleton
+                lo = np.maximum([b.start - w for b in box], 0)
+                hi = np.minimum([b.stop + w for b in box], shape)
+                m = mask[tuple(slice(a, b) for a, b in zip(lo, hi))]
+                tgt = np.zeros(m.shape, bool)
+                tgt[tuple(slice(b.start - a, b.stop - a) for b, a in zip(box, lo))] = piece
+                lab, _ = ndi.label(m, np.ones((3, 3, 3)))
+                here = lab == lab[tgt][0]
+                near = sk[np.searchsorted(z, lo[0] * U):np.searchsorted(z, hi[0] * U)]
+                near = near[((near >= lo * U) & (near < hi * U)).all(1)]
+                src = near // U - lo
+                ok = here[tuple(src.T)] if len(src) else np.zeros(0, bool)
+                near, src = near[ok], src[ok]
+                if len(src):
+                    break
+            e = edt[tuple(slice(a, b) for a, b in zip(lo, hi))]
+            mid = tgt & (e >= ndi.maximum_filter(e, 5) - .3)       # paths end in the middle of the lumen, not at its wall
+            if mid.any():
+                tgt = mid
+            cost = np.where(here, 1 + 30. / np.maximum(e, .5) ** 2, -1)
+            length = np.where(here, 1., -1.)
+            if len(src):
+                start = np.unique(src, axis=0)
+            else:              # no skeleton anywhere in this piece: start at one of its far ends
+                a = np.argwhere(tgt)[0]
+                D = MCP_Geometric(length).find_costs([a])[0]
+                D[~tgt] = -1
+                start = np.array([np.unravel_index(np.argmax(D), D.shape)])
+            D = MCP_Geometric(length).find_costs(start)[0]
+            D[~tgt | ~np.isfinite(D)] = -1
+            end = np.unravel_index(np.argmax(D), D.shape)
+            if D[end] < 3:
+                continue
+            g = MCP_Geometric(cost)
+            g.find_costs(start, [end])
+            P = np.array(g.traceback(end), np.int64)
+            Q = (P + lo) * U + U // 2
+            if len(src):       # begin on the skeleton voxel itself, so the graph joins there
+                k = np.nonzero((src == P[0]).all(1))[0][0]
+                Q = np.vstack([near[k], Q])
+            new.append(_voxel_line(Q))
+        if not new:
+            break
+        sk = np.unique(np.vstack([sk] + new), axis=0)
+    return sk.astype(np.int32), vol
 
 
 # ------------------------------------------------------------------------------------------- skeleton graph
