@@ -132,6 +132,7 @@ test('flags round trip, atomic file, unknown fields kept', async () => {
   const file = join(caseDir, 'review', 'flags.json');
   const data = JSON.parse(await readFile(file, 'utf8'));
   data.flags[0].agent_field = 42;
+  data.flags[0].seen = data.flags[0].working = '2026-12-20T00:00:00Z';
   data.flags[0].status = 'addressed';
   data.flags[0].replies.push({ author: 'agent', created: '2026-12-20T00:00:00Z', text: 'split it' });
   data.top_level = 'also kept';
@@ -140,11 +141,14 @@ test('flags round trip, atomic file, unknown fields kept', async () => {
   assert.equal(patched.status, 200);
   assert.equal(patched.json.status, 'resolved');
   assert.equal(patched.json.agent_field, 42);
+  assert.ok(!patched.json.working, 'done, so nobody works on it');
   assert.equal(patched.json.extra, 'kept');
   assert.deepEqual(patched.json.replies.map((r) => r.author), ['agent', 'human']);
   const after = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(after.top_level, 'also kept');
   assert.equal(after.flags[0].id, c.id);
+  assert.ok(after.flags[0].seen);
+  assert.ok(!(await request(`/api/flags/${c.id}`, { method: 'PATCH', body: { status: 'open' } })).json.seen, 'reopened: the agent has not seen it yet');
   assert.equal((await request('/api/flags/f_nope', { method: 'PATCH', body: { status: 'open' } })).status, 404);
   assert.equal((await request(`/api/flags/${c.id}`, { method: 'PATCH', body: { status: 'bad' } })).status, 400);
   // concurrent posts are all kept

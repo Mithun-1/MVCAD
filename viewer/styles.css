@@ -1157,6 +1157,38 @@ code {
   font-weight: 600;
   color: var(--ink);
 }
+/* how far the agent is with a flag */
+.flag-track {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin: 7px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+.flag-track li {
+  padding-top: 4px;
+  border-top: 2px solid var(--edge);
+}
+.flag-track .done {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.flag-track .now {
+  animation: flag-now 1.6s ease-in-out infinite alternate;
+}
+@keyframes flag-now {
+  to {
+    border-color: var(--edge);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flag-track .now {
+    animation: none;
+  }
+}
 /* planting: the cursor is the flag, its arrow tip is the point (js/app.js) */
 body.flagging :is(.canvas-host, .slice-host) canvas {
   cursor: var(--flag-cursor) !important;

@@ -20,7 +20,10 @@ usage: node mvcad.mjs <command> ...
         Where the case stands and what to do next. Start here when you pick up a case.
   flags <case> [--all] [--json] [--wait [--timeout SEC]]
         The flags the human planted in the viewer (review/flags.json): the open ones, with the point,
-        the segment and the note. --wait returns when there is an open flag.
+        the segment and the note. --wait returns when there is an open flag. The human sees that
+        they were seen.
+  flags <case> --working ID
+        Say that you start on a flag, so that the human sees it.
   flags <case> --reply ID "text" [--status addressed|wontfix|open]
         Answer a flag. It becomes "addressed" unless you say otherwise; only the human resolves it.
   check <case> [--json]

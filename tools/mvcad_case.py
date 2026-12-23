@@ -693,6 +693,18 @@ def open_flags(case) -> list[dict]:
     return read_flags(case, 'open')
 
 
+def mark_seen(case, flags):
+    """Show the human in the viewer that the agent has read these open flags."""
+    ids = {c.get('id') for c in flags if c.get('status', 'open') == 'open' and not c.get('seen')}
+
+    def fn(data):
+        for c in data['flags']:
+            if c.get('id') in ids:
+                c.setdefault('seen', now())
+    if ids:
+        _edit_flags(case, fn)
+
+
 def _edit_flags(case, fn):
     """Read-modify-write review/flags.json, retrying when the viewer wrote it meanwhile."""
     p = _flags_path(case)
@@ -720,6 +732,8 @@ def reply(case, flag_id, text, status='addressed', author='agent') -> dict:
         c.setdefault('replies', []).append({'author': author, 'created': now(), 'text': text})
         if status is not None:
             c['status'] = status
+        c.setdefault('seen', now())
+        c.pop('working', None)
         c['updated'] = now()
         return c
     return _edit_flags(case, fn)
@@ -800,7 +814,9 @@ def _main(argv=None):
         print(json.dumps(set_stage(args.case, args.id, title=args.title, kind=args.kind, status=args.status,
                                    notes=args.notes), indent=1))
     elif args.cmd == 'flags':
-        print(json.dumps(read_flags(args.case, None if args.status == 'all' else args.status), indent=1))
+        found = read_flags(args.case, None if args.status == 'all' else args.status)
+        mark_seen(args.case, found)
+        print(json.dumps(found, indent=1))
     elif args.cmd == 'reply':
         print(json.dumps(reply(args.case, args.id, args.text, status=args.status), indent=1))
     elif args.cmd == 'surface':

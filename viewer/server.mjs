@@ -602,6 +602,10 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
             { author: (typeof reply === 'object' && reply.author) || 'human', created: new Date().toISOString(), text: text.trim() },
           ];
         }
+        // `working` ends when the status changes; a flag that goes back to the agent, or has a new reply, is not seen yet
+        const moved = next.status !== data.flags[index].status;
+        if (moved) delete next.working;
+        if (next.status === 'open' && (moved || reply !== undefined)) delete next.seen;
         data.flags[index] = next;
         await writeJsonAtomic(casePath('review', 'flags.json'), data);
         sendJson(res, 200, next);

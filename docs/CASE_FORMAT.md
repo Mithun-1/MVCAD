@@ -187,6 +187,9 @@ and `flags <case> --reply ID "text"` (or `tools/mvcad_case.py flags` and `reply`
 - `status`: `open` | `addressed` | `wontfix` | `resolved`.
 - The agent works on `open` flags, then adds a reply and sets `addressed` (or `wontfix`, with the reason).
   Only the human sets `resolved`, in the viewer.
+- `seen` and `working` (ISO times, both optional) show the human how far the agent is. `flags <case>` sets `seen` on the
+  open flags it prints, `flags <case> --working ID` sets `working`, and a reply from the agent removes `working`. The
+  viewer removes `seen` when the human replies or reopens the flag.
 - `text` can be empty: a flag without a note means "check this place".
 - `panel`: `model` | `reference` | `slice`, where the human clicked. `position` is in the model frame, µm; `segment` is an
   id in the file of `stage`. `clip` and `slice` (`{axis, index}`, index from 0) say what they were looking at.

@@ -1183,7 +1183,7 @@ function renderComments() {
   const count = $('#comments-count');
   count.textContent = open.length ? String(open.length) : '';
   count.classList.toggle('alert', state.comments.some((c) => c.status === 'addressed'));
-  count.title = 'open + addressed flags';
+  count.title = 'Flags that are not resolved';
   const shown = (state.commentFilter === 'all' ? state.comments : open).slice().reverse();
   $$('#comment-filter button').forEach((b) => b.classList.toggle('active', b.dataset.value === state.commentFilter));
   if (!shown.length) {
@@ -1198,15 +1198,33 @@ function renderComments() {
     );
     return;
   }
+  const typing = document.activeElement?.matches('#comment-list .reply-form textarea') ? document.activeElement : null;
+  const at = typing && [typing.closest('.comment-item').dataset.id, typing.selectionStart, typing.selectionEnd];
   fill(list, ...shown.map((c) => commentItem(c, { compact: true })));
+  const box = at && $(`#comment-list [data-id="${CSS.escape(at[0])}"] .reply-form textarea`);
+  if (box) box.focus({ preventScroll: true }), box.setSelectionRange(at[1], at[2]);
 }
+// where a flag stands: the agent sets `seen` and `working` (lib/flags.mjs), the human resolves
+const flagLabel = (c) => ({ addressed: 'Answered', wontfix: 'Kept as is', resolved: 'Resolved' })[c.status] ?? (c.working ? 'Agent is working on it' : c.seen ? 'Seen by the agent' : 'Not seen yet');
+function flagTrack(c) {
+  const answer = (c.replies ?? []).filter((r) => r.author === 'agent').at(-1)?.created;
+  const at = c.status === 'addressed' ? 3 : c.working ? 2 : c.seen ? 1 : 0;
+  const steps = [['Seen', c.seen], ['Working', c.working], ['Answered', answer], ['Resolved']];
+  return h(
+    'ol',
+    { class: 'flag-track', 'aria-label': flagLabel(c) },
+    ...steps.map(([name, when], k) => h('li', { class: `${k < at ? 'done' : ''} ${k === 1 && at === 2 ? 'now' : ''}`, title: k < at && when ? fmt.when(when) : '', text: name })),
+  );
+}
+const replyDrafts = new Map(); // typed replies survive a redraw of the list
 function commentItem(c, { compact = false } = {}) {
   const selected = c.id === state.selectedComment;
   const li = h(
     'li',
     { class: `comment-item ${selected ? 'selected' : ''}`, dataset: { id: c.id }, onclick: (e) => (e.target.closest('button,textarea,a') ? null : selectComment(c.id)) },
-    h('div', { class: 'comment-head' }, h('span', { class: 'flag-status' }, flagIcon(STATUS_COLORS[c.status] ?? STATUS_COLORS.open), c.status ?? 'open'), h('span', { text: [c.stage, c.segment !== null && c.segment !== undefined ? `seg ${c.segment}` : null, c.panel].filter(Boolean).join(' · ') }), h('span', { class: 'when', text: fmt.when(c.created) })),
+    h('div', { class: 'comment-head' }, h('span', { class: 'flag-status' }, flagIcon(STATUS_COLORS[c.status] ?? STATUS_COLORS.open), flagLabel(c)), h('span', { text: [c.stage, c.segment !== null && c.segment !== undefined ? `seg ${c.segment}` : null, c.panel].filter(Boolean).join(' · ') }), h('span', { class: 'when', text: fmt.when(c.created) })),
     h('div', { class: `comment-text ${c.text ? '' : 'muted'}`, text: c.text || 'No note' }),
+    ['resolved', 'wontfix'].includes(c.status) ? null : flagTrack(c),
   );
   const replies = Array.isArray(c.replies) ? c.replies : [];
   if (replies.length && (selected || !compact))
@@ -1214,7 +1232,8 @@ function commentItem(c, { compact = false } = {}) {
   else if (replies.length) li.append(h('div', { class: 'muted small', style: { marginTop: '4px' } }, `${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}${replies.some((r) => r.author === 'agent') ? ' from the agent' : ''}`));
   if (selected || !compact) {
     const resolved = ['resolved', 'wontfix'].includes(c.status);
-    const replyBox = h('textarea', { placeholder: 'Reply…', rows: 2 });
+    const replyBox = h('textarea', { placeholder: 'Reply…', rows: 2, oninput: (e) => replyDrafts.set(c.id, e.target.value) });
+    replyBox.value = replyDrafts.get(c.id) ?? '';
     li.append(
       h(
         'div',
@@ -1231,7 +1250,9 @@ function commentItem(c, { compact = false } = {}) {
               class: 'link-button',
               onclick: async () => {
                 if (!replyBox.value.trim()) return replyBox.focus();
-                await patch(c, { reply: { text: replyBox.value, author: 'human' }, ...(c.status === 'addressed' ? { status: 'open' } : {}) });
+                replyDrafts.delete(c.id);
+                const sent = await patch(c, { reply: { text: replyBox.value, author: 'human' }, ...(c.status === 'addressed' ? { status: 'open' } : {}) });
+                if (!sent) replyDrafts.set(c.id, replyBox.value);
               },
             },
             'Reply',
@@ -1246,8 +1267,10 @@ async function patch(c, changes) {
   try {
     await C.patchFlag(c.id, changes);
     await reloadComments();
+    return true;
   } catch (error) {
     toast(error.message, { error: true });
+    return false;
   }
 }
 const patchStatus = (c, status) => patch(c, { status });

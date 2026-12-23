@@ -74,9 +74,10 @@ To try the whole chain first, run `python examples/synthetic/run_synthetic.py` (
    most first. Then ask them to press **Flags** and click on anything that looks wrong.
 4. **Read the flags.** The human's flags are in `review/flags.json`, and nowhere else. `node mvcad.mjs flags
    cases/<name>` prints the open ones with the point, the segment and its diameter, the nearest junction, the slice and
-   the note. A flag without a note means "check this place". `--wait` returns as soon as there is an open flag, `--json`
+   the note, and shows the human that you have seen them. A flag without a note means "check this place". `--wait` returns as soon as there is an open flag, `--json`
    gives everything. Look again before every rebuild and before the full build.
-5. **Resolve each flag.** Compare the place with the image. Fix the cause in the pipeline (an edit file in `edits/`, a
+5. **Resolve each flag.** Say that you start on it (`flags cases/<name> --working ID`): the human sees Seen, Working and
+   Answered on every flag. Compare the place with the image. Fix the cause in the pipeline (an edit file in `edits/`, a
    label, a parameter), never by patching an output by hand; a flag's position is in the model frame and can go straight
    into an edit file. Rebuild from the step it affects, look at the result there, then answer:
 
@@ -134,6 +135,7 @@ node mvcad.mjs init <case> [--name N] [--model FILE.mvcad]
 node mvcad.mjs serve <case> [--port 5180] [--no-open]
 node mvcad.mjs status <case> [--json]
 node mvcad.mjs flags <case> [--all] [--json] [--wait [--timeout SEC]]
+node mvcad.mjs flags <case> --working ID
 node mvcad.mjs flags <case> --reply ID "text" [--status addressed|wontfix|open]
 node mvcad.mjs check <case> [--json]
 node mvcad.mjs build <case> [--background] [--size UM] [--threads N] [--out DIR]
