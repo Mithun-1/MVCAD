@@ -928,16 +928,6 @@ export function segmentEnds(cl, seg) {
     segments: cl.junction[i] ? cl.segments.filter((s) => s !== seg && s.p.includes(i)).map((s) => s.id) : [],
   }));
 }
-export function segmentLength(cl, seg) {
-  const P = cl.points;
-  let L = 0;
-  for (let k = 1; k < seg.p.length; k++) {
-    const i = 3 * seg.p[k - 1],
-      j = 3 * seg.p[k];
-    L += Math.hypot(P[j] - P[i], P[j + 1] - P[i + 1], P[j + 2] - P[i + 2]);
-  }
-  return L;
-}
 
 // Bounding box of some segments (by id), for flying the camera to them.
 export function segmentsBox(cl, ids) {

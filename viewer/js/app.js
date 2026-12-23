@@ -13,7 +13,6 @@ import {
   segmentMidpoint,
   segmentsBox,
   segmentEnds,
-  segmentLength,
   diameterAtPoint,
   LABEL_COLORS,
   setLabelTheme,
@@ -1251,17 +1250,10 @@ function renderVessel() {
   const ends = segmentEnds(cl, seg).map((e) => ({ at: e.at.map(r3), segments: e.segments, ...(onFace(e.at) ? { opening: true } : {}) }));
   const was = diameterAtPoint(cl, seg.p[Math.floor(seg.p.length / 2)], seg.index);
   const input = h('input', { type: 'number', id: 'edit-diameter', min: 1, max: 200, step: 0.1, value: was === null ? '' : String(Math.round(was * 100) / 100), 'aria-label': 'Diameter in µm' });
-  const rows = [
-    ['Segment', `${seg.id}${seg.label ? ` · ${seg.label}` : ''}`],
-    ['Length', `${fmt.n(segmentLength(cl, seg), 1)} µm`],
-    ...ends.map((e, k) => [`End ${k + 1}`, e.segments.length ? `meets ${e.segments.join(', ')}` : e.opening ? 'opening' : 'free']),
-  ];
-  const list = h('dl', {}, ...rows.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]));
-  if (shownStage()?.role === 'comparison') return fill(body, list, h('p', { class: 'muted' }, 'This is the delivered model, for comparison only. Pick one of the stages to edit it.'));
+  if (shownStage()?.role === 'comparison') return fill(body, h('p', { class: 'muted' }, 'This is the delivered model, for comparison only. Pick one of the stages to edit it.'));
   const base = { stage: stageOf(right), segment: seg.id, label: seg.label, was, position: segmentMidpoint(cl, seg).toArray().map(r3), ends };
   fill(
     body,
-    list,
     h(
       'form',
       {
@@ -1311,7 +1303,7 @@ function renderEdits() {
   count.textContent = open.length ? String(open.length) : '';
   count.classList.toggle('alert', open.some((c) => c.status === 'addressed'));
   count.title = 'Edits that are not resolved';
-  fillList($('#edit-list'), edits, 'Click a vessel to change its diameter or remove it. The agent is told about every edit.');
+  fillList($('#edit-list'), edits, 'Click a vessel to change its diameter or remove it.');
 }
 
 // ---------------------------------------------------------------- flags (sidebar list; saved in review/flags.json)
