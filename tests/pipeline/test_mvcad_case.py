@@ -161,6 +161,8 @@ class CaseTest(unittest.TestCase):
     def test_flags(self):
         c = mc.add_flag(self.case, 'blob here?', position=[1, 2, 3], author='human', stage='04_geometry')
         self.assertEqual([x['id'] for x in mc.open_flags(self.case)], [c['id']])
+        mc.mark_seen(self.case, mc.open_flags(self.case))
+        self.assertTrue(mc.open_flags(self.case)[0]['seen'])
         r = mc.reply(self.case, c['id'], 'dissolved it in edits/21.json')
         self.assertEqual(r['status'], 'addressed')
         self.assertEqual(r['replies'][-1]['text'], 'dissolved it in edits/21.json')

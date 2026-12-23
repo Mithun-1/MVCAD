@@ -56,6 +56,18 @@ background process; it opens the browser unless you pass `--no-open`.
 
 To try the whole chain first, run `python examples/synthetic/run_synthetic.py` (about a minute).
 
+**Keep the message board current.** The viewer has a small board for you, below Section view. Use it to tell the human what
+you are doing now, in one or two short plain sentences (at most 200 characters):
+
+```bash
+node mvcad.mjs say cases/MyNet "Rebuilding from step 03 after your removal of segment 48. About 8 minutes."
+```
+
+Write it when you start on something, when you turn to something else, before every long run (with the time you expect),
+and when you stop: say then what you wait for ("Waiting for your review of the two flags I answered."). Each text replaces
+the last one. No history, no file names, no numbers that do not matter to the human. Never leave a text that is no longer
+true.
+
 ## The way of working
 
 1. **Ask for the inputs and make the case.** You need the image stack, the pixel size, the slice spacing and which
@@ -74,9 +86,10 @@ To try the whole chain first, run `python examples/synthetic/run_synthetic.py` (
    most first. Then ask them to press **Flags** and click on anything that looks wrong.
 4. **Read the flags.** The human's flags are in `review/flags.json`, and nowhere else. `node mvcad.mjs flags
    cases/<name>` prints the open ones with the point, the segment and its diameter, the nearest junction, the slice and
-   the note. A flag without a note means "check this place". `--wait` returns as soon as there is an open flag, `--json`
+   the note, and shows the human that you have seen them. A flag without a note means "check this place". `--wait` returns as soon as there is an open flag, `--json`
    gives everything. Look again before every rebuild and before the full build.
-5. **Resolve each flag.** Compare the place with the image. Fix the cause in the pipeline (an edit file in `edits/`, a
+5. **Resolve each flag.** Say that you start on it (`flags cases/<name> --working ID`): the human sees Seen, Working and
+   Answered on every flag. Compare the place with the image. Fix the cause in the pipeline (an edit file in `edits/`, a
    label, a parameter), never by patching an output by hand; a flag's position is in the model frame and can go straight
    into an edit file. Rebuild from the step it affects, look at the result there, then answer:
 
@@ -84,6 +97,10 @@ To try the whole chain first, run `python examples/synthetic/run_synthetic.py` (
    node mvcad.mjs flags cases/<name> --reply f_2026... "Cut the bridge in edits/25_review.json; the trunk now passes over."
    node mvcad.mjs flags cases/<name> --reply f_2026... "Kept: the slices 12 to 15 show the lumens joining." --status wontfix
    ```
+
+   A flag marked EDIT is a change the human made in the viewer's **Edits** section: a new diameter, or a vessel removed. It
+   is already saved in `edits/`; keep it, rebuild from the step the flag names, and change the vessels around it when they
+   need it (guide, [Resolving flags](docs/HOW_TO_BUILD_GEOMETRY.md#resolving-flags)). Answer it like any other flag.
 
    Answer every flag, one by one. The answer shows in the viewer; **only the human resolves a flag** there. Repeat 3 to 5
    until they have no open flags and say the geometry is right.
@@ -110,8 +127,9 @@ cases/<name>/
   stages/stages.json         ordered stages: id, title, kind, file, status, updated, notes, stats
   stages/<id>.json           centerlines: flat points + segments {id, p, d|dp, label, flag}
   views/<id>.json            your review views; views/<id>/index.html for custom pages
-  review/flags.json          the human's flags; you reply and set status
-  edits/                     your corrections, applied by the pipeline on every rebuild
+  review/flags.json          the human's flags and edits; you reply and set status
+  review/board.json          your message board in the viewer (node mvcad.mjs say)
+  edits/                     your corrections and the human's edits, applied by the pipeline on every rebuild
   work/                      the pipeline's own files
   model/<name>.mvcad         the project the full build uses
   model/full/                full build outputs + build_status.json + build.log + verify.json
@@ -134,7 +152,9 @@ node mvcad.mjs init <case> [--name N] [--model FILE.mvcad]
 node mvcad.mjs serve <case> [--port 5180] [--no-open]
 node mvcad.mjs status <case> [--json]
 node mvcad.mjs flags <case> [--all] [--json] [--wait [--timeout SEC]]
+node mvcad.mjs flags <case> --working ID
 node mvcad.mjs flags <case> --reply ID "text" [--status addressed|wontfix|open]
+node mvcad.mjs say <case> "what you are doing now"
 node mvcad.mjs check <case> [--json]
 node mvcad.mjs build <case> [--background] [--size UM] [--threads N] [--out DIR]
 node mvcad.mjs verify <case> [--json]
@@ -189,6 +209,7 @@ These apply to every network unless Mithun says otherwise. They come from the bu
 9. Do not test or size anything against the current red cell banks. New mouse cells are coming.
 10. Mesh names follow `BG1-2_Mesh` for the wall and `BG1-2_CentMesh` for the centerlines, without a file ending.
 11. Two branches that leave a vessel at almost the same point (a + junction), and a large non-round blob where several vessels meet, are almost always vessels passing over or under each other, usually an image artifact. Do not connect them there. If one of the two branches is a short vessel that only runs to a face, leave it out.
+12. Two vessels stay at least 3 µm apart, measured wall to wall, everywhere except where they join at a junction.
 
 And for agents in particular:
 

@@ -15,12 +15,14 @@ up live: the page listens for file changes and reloads only the piece that chang
 
 ## Layout
 
-- **Title bar**: the case name (click to edit) and four buttons: *Stages*, *Flags*,
-  *Domain*, *Build*. A button opens its section in the right panel; pressing it again closes the panel. Badges
+- **Title bar**: the case name (click to edit) and five buttons: *Stages*, *Flags*,
+  *Edits*, *Domain*, *Build*. A button opens its section in the right panel; pressing it again closes the panel, and so does Esc or a click
+  in empty space in a view (not while a flag note or domain values are typed but not saved). Badges
   show open flags and the build state.
 - **Plot panel** (left), after Tecplot's Plot sidebar:
   - *View*: Side by side, In vivo reference, or Model. A flag is drawn in every
-    panel, so a point picked in one view shows in the other. *Link cameras* (side by side only).
+    panel, so a point picked in one view shows in the other. *Link cameras* (side by side only)
+    moves both views together, and a dashed ring shows in one view where the mouse is in the other.
   - *Snap to orientation view*: X/Z, X/Y, Y/Z, isometric, Fit.
   - *View Controls*. *In-Vivo*: the TIFF slice (a slider picks the slice; *Binary* shows it
     in black and white, cut at the `threshold` in `stack.json`, instead of the raw gray values), the 3D raw STL mesh (a slider
@@ -30,9 +32,12 @@ up live: the page listens for file changes and reloads only the piece that chang
     (good for seeing wrong connections).
   - *Section view*: clips all panels to an axis-aligned slab; sliders set its position and width, and
     along the stack axis it also moves the TIFF slice.
+  - *Agent*: the agent's message board, what it is doing now and how long ago it said so
+    (`review/board.json`, written with `node mvcad.mjs say <case> "text"`).
 - **Workspace**: the in vivo reference (`reference/references.json`: STL/GLB surfaces, the stack as an
-  image plane at the current slice) and the model (the selected stage). Centerlines are drawn exactly; the
-  body is a quick tube preview. Flagged segments are orange with a ring marker; segments highlighted by a
+  image plane at the current slice) and the model (the selected stage). Centerlines are drawn exactly, as
+  round lines with a dot at every junction; where two pass each other the one in front cuts a gap in the one behind.
+  The body is a quick tube preview. Flagged segments are orange with a ring marker; segments highlighted by a
   view or with *Mark seg* are magenta. The numbers at the top of the model view switch stage. Each view has a
   scale bar.
 - **Colours**: dark unless light is picked (the button at the right end of the status bar; kept in this browser).
@@ -43,16 +48,18 @@ up live: the page listens for file changes and reloads only the piece that chang
 | Section | What it shows |
 | --- | --- |
 | **Pipeline stages** | The stage checklist (`stages/stages.json`); the eye shows a stage in the model panel. |
-| **Flags** | Click the model, the reference or a slice: a flag goes there, the panel shows the point (position, segment, diameter, junction, image pixel) and an optional note opens beside it. Enter or *Save flag* keeps the flag (`review/flags.json`), with or without a note; Esc or another click lets it go. X/Y/Z can be typed (µm, model frame), like Tecplot's Probe At. Below is the list with status, agent replies, reply box, resolve / reopen. Yellow is open, light blue is answered by the agent. While the panel is open the cursor is a flag. |
+| **Flags** | Click the model, the reference or a slice: a flag goes there, the panel shows the point (position, segment, diameter, junction, image pixel) and an optional note opens beside it. Enter or *Save flag* keeps the flag (`review/flags.json`), with or without a note; Esc or another click lets it go. X/Y/Z can be typed (µm, model frame), like Tecplot's Probe At. Below is the list with status, agent replies, reply box, resolve / reopen. Yellow is open, light blue is answered by the agent. Four steps under each flag show how far it is: Seen, Working, Answered, Resolved. While the panel is open the cursor is a flag. |
+| **Edits** | Click a vessel, then type another diameter (*Apply* or Enter) or press *Remove vessel*. The model shows the change at once; the agent gets each edit as a flag (with the vessels that met a removed one) and rebuilds. Below is the list of edits with the same four steps as the flags, and *Undo*. |
 | **Domain** | Set Lx (µm), L* (µm), Nx, Ny, Nz and the Lagrangian (surface) mesh size (µm). The Eulerian mesh follows as in the solver: dx = Lx / Nx, Ly = (Ny − 1) dx, Lz = Nz dx, shown in µm and non-dimensional (divided by L*). The box starts at 0 and is drawn live in both panels (orange). Save writes `case.json` (PUT /api/case). |
 | **Build** | Pick the folder to save the model in (*Browse…* lists the folders on this computer; saved as `output_dir` in `case.json`), start the full build in the background (`node mvcad.mjs build <case> --background`), see its state, the outputs and the log. |
 
 Side panels: drag an inner edge to resize, drag it to the window edge (or double-click it) to hide; Ctrl/⌘ B and Ctrl/⌘ Shift B toggle the left and right panels.
 
-Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). A click (no drag) plants a flag and reads the point.
-Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc lets go of the point.
+Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). With *Flags* open, a click (no drag) plants a flag and reads the point; with *Edits* open it picks a vessel; in the
+other sections a click on the model does nothing, and a click on a planted flag opens it.
+Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc leaves a text box, lets go of an unsaved flag, then closes the right panel.
 
-**Reading a point.** Click the model: the body is hit-tested analytically (or, with the body hidden, the nearest
+**Reading a point.** Open *Flags* and click the model: the body is hit-tested analytically (or, with the body hidden, the nearest
 centerline point within 9 px), giving the point, segment id, label, local diameter, junction, flag.
 Click the reference: the surface or the stack plane (with pixel and intensity) and the nearest model
 segment within 25 µm. Click a slice: the image pixel, intensity and nearest segment. A typed point gives the
@@ -66,21 +73,25 @@ sphere per junction, end and sharp bend. It takes the finest of three detail lev
 under 1 M triangles: 24 sides, 14 sides, or, for very big networks, one instanced 8-sided cylinder per
 span (chord within 0.3 r, at most 10 r long). Diameters come from `d` or `dp` (per point; missing = 3 µm
 shown). It is enough to see blobs, wrong junctions and wrong connections; it is not the CFD surface.
-On big networks (more than 1.5 M body triangles or 300 k spans) the panels draw coarse lines along the
-simplified spans while the camera moves and the full picture when it stops.
+
+Centerlines go through every point of the stage file, one instanced quad per span, shaded in the shader (`buildLines`).
+Their width is a few pixels and grows a little with the diameter; it is not the vessel's width. Above 100 k spans a
+second set leaves out the points a straight line passes within 0.6 µm; it is drawn when that is less than a pixel, and
+while the camera moves. On big networks (more than 1.5 M body triangles or 300 k spans) the body is hidden while the
+camera moves.
 
 Measured on the 15k-segment / 1.0 M-point synthetic case (`tests/viewer/make_large_case.mjs`), headless
 Chrome with **SwiftShader (CPU rendering, no GPU)**: page ready in about 1 s (28.5 MB JSON: fetch 0.2 s,
-parse 0.1 s, graph 0.08 s, lines 0.04 s, body 0.18 s), reading a point 18 ms (body) / 34 ms (lines). Frame times
-on the CPU renderer: 57 ms while moving (coarse lines), 0.35 s lines, 0.6 s body, 1.4 s both. A real GPU
-is many times faster on the full frames; those numbers are not measured here.
+parse 0.1 s, graph 0.08 s, lines 0.25 s, body 0.18 s), reading a point 18 ms (body) / 34 ms (lines). One
+model view of 475 x 800 at twice the pixels, on the CPU renderer: 0.5 s while moving, 0.7 s lines, 1.1 s lines and body.
+A real GPU is many times faster; those numbers are not measured here.
 
 ## Case files the viewer reads
 
 The contract is in `AGENTS.md` / the kit spec: `case.json`, `reference/references.json`,
 `reference/stack/stack.json`, `stages/stages.json` + stage files, `views/<id>.json`,
 `views/<id>/index.html`, `review/flags.json`, `model/full/build_status.json`. The viewer never writes
-anything but `case.json` (Domain panel) and `review/flags.json` (flags), both atomically (temp file
+anything but `case.json` (Domain panel), `review/flags.json` (flags) and the human's edits in `edits/`, all atomically (temp file
 + rename) and without dropping fields it does not know.
 
 ### Extensions to the contract (all optional, all backwards compatible)
@@ -117,10 +128,13 @@ All JSON. Errors are `{"error": "message"}` with a 4xx/5xx status.
 | `PUT /api/case` | merge the given top-level keys into `case.json` (`grid` and `mesh` merge one level deeper), validate (domain max > min, L* > 0 or null, dx > 0, N whole > 0, mesh size > 0, units "um"), write atomically. 400 with `errors` when invalid. |
 | `GET /api/stages` | `stages/stages.json`, or `{stages: [], missing: true}` |
 | `GET /api/references` | `reference/references.json`, or `{items: [], missing: true}` |
+| `GET /api/board` | `review/board.json`, or `{text: ""}` |
 | `GET /api/flags` | `review/flags.json`, or `{flags: []}` |
 | `POST /api/flags` | body `{text, position?, panel?, stage?, view?, segment?, camera?, ...}`; the server adds `id` (`f_YYYYMMDDTHHMMSS_xxxx`), `created`, `author` ("human"), `status` ("open"), `replies` ([]). 201 with the flag. |
 | `GET /api/flags/:id` | one flag |
 | `PATCH /api/flags/:id` | merge fields (e.g. `{status: "resolved"}`); `reply: "text"` or `{text, author}` appends a reply. Unknown fields are kept. |
+| `POST /api/edits` | body `{op: "diameter" \| "remove", stage, segment, position, d?, was?, label?, ends?}`; writes the edit for the pipeline (`edits/diameters.json` or `edits/NN_human.json`) and a flag with an `edit` (`docs/CASE_FORMAT.md`). 201 with the flag. |
+| `DELETE /api/edits/:id` | takes the edit out of its file. The flag goes too, or stays with `edit.undone` when the agent has read it. |
 | `GET /api/views` | `{views: [...], errors: [{file, error}]}`: every `views/*.json` (with `id`, `file`, `page`) plus page-only folders |
 | `GET /api/folders?path=P` | `{path, parent, relative, sep, case_dir, folders, exists}`: the subfolder names of `P` (default the case folder; a relative `P` is taken from the case folder; a missing `P` lists its nearest existing parent). For the Build page's folder picker. |
 | `GET /api/build` | `{status: <build_status.json or {state: "idle"}>, log_tail, cli_available, last_spawn}` |
@@ -177,11 +191,11 @@ from the same origin, so it can use the API and the viewer's modules without any
 
 | Module | Exports |
 | --- | --- |
-| `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getFlags/postFlag/patchFlag/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
+| `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getBoard/getFlags/postFlag/patchFlag/postEdit/undoEdit/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
 | `lib/centerlines.js` | `parseCenterlines(json)`, `buildLines(cl, opts)`, `buildBody(cl, opts)`, `segmentColorer`, `pickBody`, `pickNearestPoint`, `nearestOnCenterline`, `segmentsBox`, `segmentMidpoint`, `LABEL_COLORS`, `setLabelTheme(dark)` |
 | `lib/flag.js` | `drawFlag(ctx, x, y, size, color)`, `flagCursor(color)`, `flagIcon(color)` |
 | `lib/slice.js` | `sliceSections(cl, axis, value)` (cross-section circles), `SliceView` (2D slice canvas with overlay, zoom, click), `SLICE_COLORS` |
-| `lib/viewport.js` | `Viewport` (renderer, ortho camera z-up, orbit controls, clip slab, domain box, pins, `fit`, `view`, `flyTo`, `getCamera/setCamera`, `setTheme`, `scaleBar`), `linkCameras(a, b)` |
+| `lib/viewport.js` | `Viewport` (renderer, ortho camera z-up, orbit controls, clip slab, domain box, pins, `fit`, `view`, `flyTo`, `getCamera/setCamera`, `setTheme`, `scaleBar`), `linkCameras(a, b)`, `mirrorCursor(a, b, enabled)` |
 
 three.js r186 is vendored in `vendor/` (`three.module.min.js` is `build/three.module.js` bundled and
 minified with esbuild; the addons are copied unchanged except their `from 'three'` import, which points

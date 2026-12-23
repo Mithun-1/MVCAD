@@ -490,6 +490,26 @@ code {
 .plot-group .plot-field {
   align-self: stretch;
 }
+/* the agent's message board */
+.board {
+  margin: 7px -14px 0;
+  padding: 10px 14px 0;
+  border-top: 1px solid var(--line);
+}
+.board-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.board-head span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.board p {
+  margin: 5px 0 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
 .check:has(:disabled) {
   cursor: default;
   color: var(--muted);
@@ -1157,9 +1177,90 @@ code {
   font-weight: 600;
   color: var(--ink);
 }
+/* how far the agent is with a flag */
+.flag-track {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin: 7px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+.flag-track li {
+  padding-top: 4px;
+  border-top: 2px solid var(--edge);
+}
+.flag-track .done {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+.flag-track .now {
+  animation: flag-now 1.6s ease-in-out infinite alternate;
+}
+@keyframes flag-now {
+  to {
+    border-color: var(--edge);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .flag-track .now {
+    animation: none;
+  }
+}
 /* planting: the cursor is the flag, its arrow tip is the point (js/app.js) */
 body.flagging :is(.canvas-host, .slice-host) canvas {
   cursor: var(--flag-cursor) !important;
+}
+/* editing: a click picks a vessel */
+body.editing :is(.canvas-host, .slice-host) canvas {
+  cursor: pointer !important;
+}
+.edit-diameter {
+  display: grid;
+  grid-template-columns: 1fr 62px auto;
+  white-space: nowrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+.edit-diameter input {
+  height: 27px;
+  padding: 0 6px;
+  text-align: right;
+}
+.danger {
+  color: var(--bad);
+}
+.comment-item.undone .comment-text {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+/* where the mouse of the other, linked view is (lib/viewport.js) */
+.mirror-cursor {
+  position: absolute;
+  z-index: 8;
+  top: -15px;
+  left: -15px;
+  pointer-events: none;
+}
+.mirror-cursor svg {
+  display: block;
+}
+.mirror-cursor .rim {
+  stroke: var(--view);
+  stroke-width: 4;
+}
+.mirror-cursor .dash {
+  stroke: var(--ink);
+  stroke-width: 1.8;
+  stroke-dasharray: 5.5 5.5;
+}
+.mirror-cursor .point {
+  fill: var(--ink);
+  stroke: var(--view);
+  stroke-width: 1.4;
 }
 .flag-note {
   position: absolute;

@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { closeVessels } from '../../lib/clearance.mjs';
 import { saveProject } from '../../lib/network.mjs';
 import { crossingWalls, readSurf, surfaceTopology } from '../../lib/verify.mjs';
 import { bifurcation } from './fixtures.mjs';
@@ -55,6 +56,12 @@ test('flags: the agent sees what is at each open flag, answers it, and cannot re
     for (const part of [/2 open flag/, /segment 4, label A, 5 µm wide/, /2 µm from the junction of segments 4, 5, 6 at \[10, 0, 0\]/, /slice 3/, /note: crossing\?/, /no note/]) assert.match(out, part);
     assert.doesNotMatch(out, /f_3/);
     assert.match(next(dir), /2 open flag/);
+    // listing marks the open ones as seen, --working shows which one the agent is on
+    assert.deepEqual(json(file).flags.map((f) => !!f.seen), [true, true, false]);
+    assert.equal(run('flags', dir, '--working', 'f_1').status, 0);
+    assert.ok(json(file).flags[0].working);
+    assert.match(run('flags', dir).stdout, /an agent started on it/);
+    assert.equal(run('flags', dir, '--working', 'f_3').status, 1, 'resolved by the human');
 
     assert.equal(run('flags', dir, '--reply', 'f_1', 'cut it in edits/25_review.json').status, 0);
     assert.equal(run('flags', dir, '--reply', 'f_2', 'both lumens join', '--status', 'wontfix').status, 0);
@@ -62,10 +69,37 @@ test('flags: the agent sees what is at each open flag, answers it, and cannot re
     assert.equal(data.extra, 'kept');
     assert.deepEqual(data.flags.map((f) => f.status), ['addressed', 'wontfix', 'resolved']);
     assert.equal(data.flags[0].replies[0].author, 'agent');
+    assert.ok(data.flags[0].seen && !data.flags[0].working);
     assert.equal(run('flags', dir, '--reply', 'f_1', 'done', '--status', 'resolved').status, 1);
     assert.equal(run('flags', dir, '--reply', 'f_9', 'done').status, 1);
     assert.equal(run('flags', dir, '--reply', 'f_1').status, 1);
     assert.equal(run('check', dir).status, 0);
+  }));
+
+test('flags: an edit of the human names its file and the step to rebuild from', () =>
+  withFolder(async (_, dir) => {
+    run('init', dir);
+    const edit = (op, file, more) => ({ position: [0, 0, 0], segment: 7, text: `${op} 7`, edit: { op, file, ...more } });
+    await save(join(dir, 'review', 'flags.json'), {
+      flags: [flag('f_1', edit('remove', 'edits/27_human.json')), flag('f_2', edit('diameter', 'edits/diameters.json')), flag('f_3', edit('remove', 'edits/27_human.json', { undone: '2026-12-20T00:00:00Z' }))],
+    });
+    const out = run('flags', dir).stdout;
+    for (const part of [/27_human\.json: keep it, and rebuild from step 03/, /diameters\.json: keep it, and rebuild from step 08/, /took this edit back/, /edit: remove 7/]) assert.match(out, part);
+  }));
+
+test('say: one short text on the board, replaced and cleared', () =>
+  withFolder(async (_, dir) => {
+    const board = join(dir, 'review', 'board.json');
+    assert.notEqual(run('say', dir, 'too early').status, 0);
+    run('init', dir);
+    assert.equal(run('say', dir, ' Rebuilding from\n step 03. ').status, 0);
+    assert.equal(json(board).text, 'Rebuilding from step 03.');
+    assert.ok(Date.parse(json(board).updated));
+    const long = run('say', dir, 'x'.repeat(201));
+    assert.notEqual(long.status, 0);
+    assert.match(long.stderr, /200 characters, this has 201/);
+    assert.equal(run('say', dir, '').status, 0);
+    assert.equal(json(board).text, '');
   }));
 
 test('flags --wait returns when the human plants one', () =>
@@ -106,7 +140,7 @@ test('status names the next step, and verify checks the finished mesh', () =>
     assert.equal(verify.status, 0, verify.stdout + verify.stderr);
     const result = json(join(dir, 'model', 'full', 'verify.json'));
     const of = (name) => result.checks.find((c) => c.name.startsWith(name)).result;
-    for (const name of ['Build is', 'Closed wall', 'Open sides', 'Pairs of triangles', 'Openings', 'Euler', 'Tecplot', 'Vessels that end']) assert.equal(of(name), 'pass', name);
+    for (const name of ['Build is', 'Closed wall', 'Open sides', 'Pairs of triangles', 'Openings', 'Euler', 'Tecplot', 'Vessels that end', 'Places where']) assert.equal(of(name), 'pass', name);
     assert.equal(of('Crossing audit'), 'look'); // no pipeline files in this case
     assert.equal(result.state, 'look');
 
@@ -136,3 +170,20 @@ test('status names the next step, and verify checks the finished mesh', () =>
     assert.match(next(dir), /older than the model/);
     assert.ok(existsSync(join(dir, 'model', 'full', 'verify.json')));
   }));
+
+test('vessels closer than 3 um are listed, except where they join', () => {
+  // the fixture's trunk (d 12, along x) and a vessel (d 4) that passes over it at x = 12, or along it
+  const over = (gap, along) => {
+    const doc = bifurcation(),
+      steps = [0, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40];
+    steps.forEach((s, i) => doc.pointSets[0].points.push({ id: `o${i}`, name: `O${i}`, ...(along ? { x: s / 2, y: 20 } : { x: 12, y: s }), z: 30 - 6 - 2 - gap }));
+    doc.curves.push({ id: 'Over', name: 'Over', visible: true, nodes: steps.map((_, i) => ({ id: `n${i}`, point: { setId: 'line', pointId: `o${i}` }, connection: 'spline', ...(i ? { diameter: 4 } : {}) })) });
+    return closeVessels(doc);
+  };
+  assert.deepEqual(closeVessels(bifurcation()), []);
+  const [place, ...rest] = over(2.5);
+  assert.deepEqual([place.gap, place.vessels, rest.length], [2.5, ['Trunk', 'Over'], 0]);
+  assert.deepEqual(place.at.map(Math.round), [12, 20, 25]); // midway between the centerlines
+  assert.deepEqual(over(3.01), []);
+  assert.equal(over(1, true)[0].gap, 1);
+});

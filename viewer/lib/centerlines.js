@@ -4,7 +4,7 @@
 //   const cl = parseCenterlines(await loadJson('stages/02_final.json'));
 //   scene.add(buildLines(cl).object, buildBody(cl).object);
 //
-// Lines are drawn exactly (one LineSegments over all points). The "body" is a quick look only: a
+// Lines are drawn exactly, through every point, as round lines a few pixels wide. The "body" is a quick look only: a
 // round tube swept along a lightly simplified copy of each polyline, plus instanced spheres at
 // junctions, ends and sharp bends. Networks too big for that get instanced 8-sided cylinders. It is meant to show blobs, wrong junctions and wrong
 // connections at a glance, at 15k segments / 1M points, not to be the real surface.
@@ -169,41 +169,251 @@ export function segmentColorer(cl, { mode = 'label', highlight = null, showFlags
 }
 
 // ---------- lines ----------
-export function buildLines(cl, options = {}) {
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(cl.points, 3));
-  const index = new Uint32Array(cl.spans.count * 2);
-  for (let j = 0; j < cl.spans.count; j++) {
-    index[2 * j] = cl.spans.a[j];
-    index[2 * j + 1] = cl.spans.b[j];
-  }
-  geometry.setIndex(new THREE.BufferAttribute(index, 1));
-  geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(cl.points.length), 3));
-  geometry.boundingBox = cl.box.clone();
-  geometry.boundingSphere = cl.box.getBoundingSphere(new THREE.Sphere());
-  const material = new THREE.LineBasicMaterial({ vertexColors: true, clippingPlanes: options.clippingPlanes ?? null });
-  const object = new THREE.LineSegments(geometry, material);
-  object.name = 'centerlines';
-  object.raycast = () => {}; // picking is analytic, see pickNearestPoint
-  const lines = {
-    object,
-    colorize(colorer) {
-      const color = geometry.attributes.color;
-      const arr = color.array;
-      for (const s of cl.segments)
-        for (let k = 0; k < s.p.length; k++) {
-          const c = colorer(s, k);
-          const i = s.p[k] * 3;
-          arr[i] = c.r;
-          arr[i + 1] = c.g;
-          arr[i + 2] = c.b;
-        }
-      color.needsUpdate = true;
+// Every span of the polylines, exactly, as a shaded round line of a few pixels: one instanced quad per span whose
+// ends are round, so a path has no gaps at its bends. Around each line runs a thin rim in the background colour that
+// lies RIM_DEPTH behind it: it cuts the lines that pass farther back, so a crossing shows which vessel is in
+// front, while vessels that meet stay joined. Junctions get a dot. A dot is a span of no length.
+const LINE = {
+  um: 1.5, // width in the model, for a vessel of 5 um
+  minPx: 1.7, // CSS px, whatever the zoom
+  maxPx: 5.5,
+  rimPx: 1.6,
+  dot: 1.9, // junction dot over line width
+};
+const RIM_DEPTH = 1.5; // um
+// Big networks have a second set of spans that leaves out the points a straight line passes within `um`. It is drawn
+// when that is less than `px` device pixels on the screen, and while the camera moves.
+const COARSE = { um: 0.6, px: 0.8, len: 40, from: 100000 };
+const lineWidth = (d) => (d === null ? 1 : Math.min(1.9, Math.max(0.85, Math.sqrt(d / 5)))); // wider vessels a little wider
+const lineVertex = /* glsl */ `
+  #include <common>
+  #include <fog_pars_vertex>
+  #include <clipping_planes_pars_vertex>
+  attribute vec4 start; // position, width
+  attribute vec4 end;
+  attribute vec3 startColor;
+  attribute vec3 endColor;
+  uniform vec2 canvas; // device px
+  uniform float dpr;
+  uniform vec4 width; // um, least px, most px, rim px
+  varying vec2 vAt; // px along and across, from the start
+  varying float vLength;
+  varying float vRadius;
+  varying float vPxPerUm;
+  varying vec3 vStartColor;
+  varying vec3 vEndColor;
+  varying vec2 vAcross;
+  void main() {
+    vec4 a = modelViewMatrix * vec4(start.xyz, 1.0);
+    vec4 b = modelViewMatrix * vec4(end.xyz, 1.0);
+    vec4 ca = projectionMatrix * a;
+    vec4 cb = projectionMatrix * b;
+    vec2 pa = 0.5 * canvas * ca.xy / ca.w;
+    vec2 pb = 0.5 * canvas * cb.xy / cb.w;
+    vLength = distance(pa, pb);
+    vec2 along = vLength > 1e-3 ? (pb - pa) / vLength : vec2(1.0, 0.0);
+    vAcross = vec2(-along.y, along.x);
+    vPxPerUm = 0.5 * canvas.y * projectionMatrix[1][1];
+    float size = position.x < 0.5 ? start.w : end.w;
+    vRadius = 0.5 * size * clamp(width.x * vPxPerUm, width.y * dpr, width.z * dpr);
+    float reach = vRadius + width.w * dpr + 1.0;
+    vAt = vec2(position.x < 0.5 ? -reach : vLength + reach, position.y * reach);
+    vec4 mvPosition = position.x < 0.5 ? a : b;
+    gl_Position = position.x < 0.5 ? ca : cb;
+    gl_Position.xy += (along * (position.x < 0.5 ? -reach : reach) + vAcross * vAt.y) * 2.0 / canvas * gl_Position.w;
+    vStartColor = startColor;
+    vEndColor = endColor;
+    #include <clipping_planes_vertex>
+    #include <fog_vertex>
+  }`;
+const lineFragment = /* glsl */ `
+  #undef ALPHA_TO_COVERAGE // the clipping chunk's soft cut fails on the far-away planes of a slab that is off
+  #include <common>
+  #include <fog_pars_fragment>
+  #include <clipping_planes_pars_fragment>
+  uniform vec4 width;
+  uniform float dpr;
+  uniform float depthPerUm; // in depth-buffer units
+  varying vec2 vAt;
+  varying float vLength;
+  varying float vRadius;
+  varying float vPxPerUm;
+  varying vec3 vStartColor;
+  varying vec3 vEndColor;
+  varying vec2 vAcross;
+  void main() {
+    #include <clipping_planes_fragment>
+    float t = clamp(vAt.x, 0.0, vLength);
+    vec2 off = vec2(vAt.x - t, vAt.y);
+    float away = length(off);
+    float edge = smoothstep(vRadius - 0.6, vRadius + 0.6, away); // 0 on the line, 1 on the rim
+    bool dot_ = vLength < 1e-3;
+    bool cap = dot_ || off.x != 0.0;
+    // the round ends have no rim: it would cut the next span of a path that runs away from the viewer
+    bool rim = !cap && width.w > 0.0;
+    float reach = rim ? vRadius + width.w * dpr : vRadius;
+    float cover = 1.0 - smoothstep(reach - 0.6, reach + 0.6, away);
+    if (cover <= 0.0) discard;
+    // lit like a round rod (a dot like a ball), from the upper left of the viewer
+    vec2 n = vAcross * vAt.y / vRadius;
+    if (dot_) n = vAt / vRadius;
+    vec3 normal = vec3(n, sqrt(max(0.0, 1.0 - dot(n, n))));
+    float light = 0.62 + 0.46 * max(0.0, dot(normal, normalize(vec3(-0.35, 0.55, 1.0))));
+    vec3 color = mix(vStartColor, vEndColor, vLength > 0.0 ? t / vLength : 0.0);
+    gl_FragColor = vec4(min(color * light, 1.0), cover);
+    #include <colorspace_fragment>
+    #include <fog_fragment>
+    if (rim) gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, edge); // the fog colour is the background
+    float back = dot_ ? -1.5 * vRadius / vPxPerUm : rim ? edge * ${RIM_DEPTH.toFixed(1)} : 0.0;
+    gl_FragDepth = gl_FragCoord.z + back * depthPerUm;
+  }`;
+
+// start, end: x, y, z and width per span. shown(px per um): draw this set at this zoom?
+function lineMesh(start, end, box, options, shown) {
+  const geometry = new THREE.InstancedBufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, -1, 0, 1, -1, 0, 1, 1, 0, 0, 1, 0], 3));
+  geometry.setIndex([0, 1, 2, 0, 2, 3]);
+  geometry.setAttribute('start', new THREE.InstancedBufferAttribute(start, 4));
+  geometry.setAttribute('end', new THREE.InstancedBufferAttribute(end, 4));
+  const [startColor, endColor] = ['startColor', 'endColor'].map((name) => {
+    const attribute = new THREE.InstancedBufferAttribute(new Float32Array((3 * start.length) / 4), 3);
+    geometry.setAttribute(name, attribute);
+    return attribute;
+  });
+  geometry.boundingBox = box.clone();
+  geometry.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+  const material = new THREE.ShaderMaterial({
+    vertexShader: lineVertex,
+    fragmentShader: lineFragment,
+    uniforms: {
+      ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog),
+      canvas: { value: new THREE.Vector2(1, 1) },
+      dpr: { value: 1 },
+      width: { value: new THREE.Vector4(LINE.um, LINE.minPx, LINE.maxPx, LINE.rimPx) },
+      depthPerUm: { value: 0 },
     },
+    fog: true,
+    alphaToCoverage: true,
+    // alpha is only the coverage: it adds to the opaque background, so soft edges do not let the page show through
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.ZeroFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneFactor,
+    clipping: true,
+    clippingPlanes: options.clippingPlanes ?? null,
+  });
+  const object = new THREE.Mesh(geometry, material);
+  object.frustumCulled = false;
+  object.raycast = () => {}; // picking is analytic, see pickNearestPoint
+  object.onBeforeRender = (renderer, scene, camera) => {
+    const u = material.uniforms;
+    renderer.getDrawingBufferSize(u.canvas.value);
+    u.dpr.value = renderer.getPixelRatio();
+    u.depthPerUm.value = 1 / (camera.far - camera.near); // orthographic: depth is linear
+    material.uniformsNeedUpdate = true;
+    const pxPerUm = 0.5 * u.canvas.value.y * camera.projectionMatrix.elements[5];
+    geometry.instanceCount = shown(pxPerUm) ? start.length / 4 : 0;
+  };
+  return {
+    object,
+    startColor,
+    endColor,
+    setRim: (on) => (material.uniforms.width.value.w = on ? LINE.rimPx : 0),
     dispose() {
       geometry.dispose();
       material.dispose();
     },
+  };
+}
+
+export function buildLines(cl, options = {}) {
+  const P = cl.points;
+  const width = (s, k) => lineWidth(s.dp ? s.dp[k] : s.d);
+  const dots = [];
+  const dotWidth = new Float32Array(cl.junction.length);
+  for (const s of cl.segments) for (let k = 0; k < s.p.length; k++) if (cl.junction[s.p[k]]) dotWidth[s.p[k]] = Math.max(dotWidth[s.p[k]], width(s, k));
+  for (let i = 0; i < cl.junction.length; i++) if (cl.junction[i] && cl.pointSeg[i] >= 0) dots.push(i);
+  let moving = false;
+  const coarseAt = (pxPerUm) => moving || pxPerUm * COARSE.um < COARSE.px;
+  const object = new THREE.Group();
+  object.name = 'centerlines';
+
+  // One set of spans: `ks(segment)` lists the positions along the segment that are kept.
+  const spanSet = (ks, shown) => {
+    const segs = [],
+      from = [],
+      to = [];
+    for (const s of cl.segments) {
+      const keep = ks(s);
+      for (let m = 1; m < keep.length; m++) segs.push(s.index), from.push(keep[m - 1]), to.push(keep[m]);
+    }
+    const count = segs.length,
+      n = count + dots.length;
+    const start = new Float32Array(4 * n),
+      end = new Float32Array(4 * n);
+    const put = (array, j, i, w) => {
+      array[4 * j] = P[3 * i];
+      array[4 * j + 1] = P[3 * i + 1];
+      array[4 * j + 2] = P[3 * i + 2];
+      array[4 * j + 3] = w;
+    };
+    for (let j = 0; j < count; j++) {
+      const s = cl.segments[segs[j]];
+      put(start, j, s.p[from[j]], width(s, from[j]));
+      put(end, j, s.p[to[j]], width(s, to[j]));
+    }
+    dots.forEach((i, k) => {
+      put(start, count + k, i, dotWidth[i] * LINE.dot);
+      put(end, count + k, i, dotWidth[i] * LINE.dot);
+    });
+    const mesh = lineMesh(start, end, cl.box, options, shown);
+    object.add(mesh.object);
+    const colorize = (colorer) => {
+      const c0 = mesh.startColor.array,
+        c1 = mesh.endColor.array;
+      const set = (array, j, c) => {
+        array[3 * j] = c.r;
+        array[3 * j + 1] = c.g;
+        array[3 * j + 2] = c.b;
+      };
+      for (let j = 0; j < count; j++) {
+        const s = cl.segments[segs[j]];
+        set(c0, j, colorer(s, from[j]));
+        set(c1, j, colorer(s, to[j]));
+      }
+      dots.forEach((i, k) => {
+        const c = colorer(cl.segments[cl.pointSeg[i]], cl.pointPos[i]);
+        set(c0, count + k, c);
+        set(c1, count + k, c);
+      });
+      mesh.startColor.needsUpdate = mesh.endColor.needsUpdate = true;
+    };
+    return { ...mesh, count, colorize };
+  };
+  const big = cl.spans.count > COARSE.from;
+  const sets = [spanSet((s) => Array.from(s.p, (_, k) => k), (px) => !big || !coarseAt(px))];
+  if (big) {
+    const level = { tol: 0, minTol: COARSE.um, len: 0, minLen: COARSE.len, dr: 0.2 };
+    sets.push(spanSet((s) => simplify(cl, s, [], level), coarseAt));
+  }
+  let rim = true;
+  const setRim = () => sets.forEach((m) => m.setRim(rim && !moving));
+  const lines = {
+    object,
+    stats: { spans: sets[0].count, coarse: sets[1]?.count ?? null, junctions: dots.length },
+    colorize: (colorer) => sets.forEach((m) => m.colorize(colorer)),
+    // the rim is off while the body is drawn around the lines
+    setRim(on) {
+      rim = on;
+      setRim();
+    },
+    // light drawing while the camera moves
+    setMoving(on) {
+      moving = on;
+      setRim();
+    },
+    dispose: () => sets.forEach((m) => m.dispose()),
   };
   lines.colorize(segmentColorer(cl, options));
   return lines;
@@ -512,24 +722,9 @@ export function buildBody(cl, options = {}) {
   object.name = 'body';
   object.add(tubes, balls3);
   const spanArr = Float32Array.from(spans);
-  // Coarse lines along the simplified spans: drawn instead of everything while the camera moves
-  // on big networks (see Viewport 'motion').
-  const lodGeometry = new THREE.BufferGeometry();
-  const lodPos = new Float32Array(ns * 6);
-  for (let s = 0; s < ns; s++) lodPos.set(spanArr.subarray(7 * s, 7 * s + 6), 6 * s);
-  lodGeometry.setAttribute('position', new THREE.BufferAttribute(lodPos, 3));
-  lodGeometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(ns * 6), 3));
-  lodGeometry.boundingBox = cl.box.clone();
-  lodGeometry.boundingSphere = cl.box.getBoundingSphere(new THREE.Sphere());
-  const lodMaterial = new THREE.LineBasicMaterial({ vertexColors: true, clippingPlanes: options.clippingPlanes ?? null });
-  const lod = new THREE.LineSegments(lodGeometry, lodMaterial);
-  lod.name = 'centerlines (coarse)';
-  lod.visible = false;
-  lod.raycast = () => {};
   const body = {
     object,
     material,
-    lod,
     stats: { cylinders: ns, spheres: nb, sides: level.sides, triangles: 2 * level.sides * ns + (nb * unitSphere(level.ball).index.count) / 3 },
     spans: spanArr,
     spanSeg: Int32Array.from(spanSeg),
@@ -537,8 +732,8 @@ export function buildBody(cl, options = {}) {
     balls: Float32Array.from(balls),
     ballSeg: Int32Array.from(ballSeg),
     colorize(colorer) {
-      const c1 = swept ? new Float32Array(ns * 3) : tubes.instanceColor.array;
-      for (let s = 0; s < ns; s++) {
+      const c1 = swept ? null : tubes.instanceColor.array;
+      for (let s = 0; s < (swept ? 0 : ns); s++) {
         const c = colorer(cl.segments[spanSeg[s]], spanK[s]);
         c1[3 * s] = c.r;
         c1[3 * s + 1] = c.g;
@@ -559,13 +754,6 @@ export function buildBody(cl, options = {}) {
         }
         swept.geometry.attributes.color.needsUpdate = true;
       } else tubes.instanceColor.needsUpdate = true;
-      const lc = lodGeometry.attributes.color.array;
-      for (let s = 0; s < ns; s++) {
-        const c = c1.subarray(3 * s, 3 * s + 3);
-        lc.set(c, 6 * s);
-        lc.set(c, 6 * s + 3);
-      }
-      lodGeometry.attributes.color.needsUpdate = true;
       const c2 = balls3.instanceColor.array;
       for (let s = 0; s < nb; s++) {
         const c = colorer(cl.segments[ballSeg[s]], 0);
@@ -582,8 +770,6 @@ export function buildBody(cl, options = {}) {
       } else tubes.dispose();
       balls3.dispose();
       material.dispose();
-      lodGeometry.dispose();
-      lodMaterial.dispose();
     },
   };
   body.colorize(segmentColorer(cl, options));
@@ -661,6 +847,7 @@ export function pickNearestPoint(cl, camera, x, y, width, height, tolerance = 8,
   const hw = width / 2,
     hh = height / 2;
   for (let i = 0, n = P.length / 3; i < n; i++) {
+    if (cl.pointSeg[i] < 0) continue; // a point no vessel uses
     const px = P[3 * i],
       py = P[3 * i + 1],
       pz = P[3 * i + 2];
@@ -732,6 +919,14 @@ export function nearestOnCenterline(cl, p, maxDistance = Infinity) {
     diameter: diameterAtPoint(cl, index, segment.index) ?? null,
     junction: !!cl.junction[index],
   };
+}
+
+// Where a segment ends: the point, the other segments that meet it there.
+export function segmentEnds(cl, seg) {
+  return [seg.p[0], seg.p.at(-1)].map((i) => ({
+    at: [cl.points[3 * i], cl.points[3 * i + 1], cl.points[3 * i + 2]],
+    segments: cl.junction[i] ? cl.segments.filter((s) => s !== seg && s.p.includes(i)).map((s) => s.id) : [],
+  }));
 }
 
 // Bounding box of some segments (by id), for flying the camera to them.

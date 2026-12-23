@@ -98,7 +98,8 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await shot(page, '02b_light.png');
     await page.click('.theme-toggle');
 
-    // a click on the model plants a flag, opens its note and reads the point; try until a segment is hit
+    // with Flags open, a click on the model plants a flag, opens its note and reads the point; try until a segment is hit
+    await page.click('#ribbon [data-panel="flags"]');
     const box = await page.locator('#right-host canvas').boundingBox();
     let probe = null;
     for (const [fx, fy] of [
@@ -140,6 +141,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     assert.ok(await page.evaluate(() => document.activeElement.id === 'comment-text'));
     await page.keyboard.press('Escape');
     assert.equal(await state(page, 's.draft'), null);
+    assert.ok(await page.isVisible('#right-sidebar'), 'Esc on a flag that is not saved only lets go of the flag');
     await page.mouse.click(box.x + px, box.y + py + 2);
     await shot(page, '03b_flag_note.png');
     await page.keyboard.press('Enter'); // the note is optional
@@ -147,6 +149,11 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     assert.ok(await state(page, 's.probe?.segment !== undefined'), 'a saved flag keeps showing its point');
     await page.click('#ribbon [data-panel="stages"]');
     assert.doesNotMatch(await page.locator('#right-host canvas').evaluate((c) => getComputedStyle(c).cursor), /url/);
+    // in another section a click on the model neither plants nor reads, and the section stays
+    await page.setChecked('#show-flags', false); // so the click meets the vessel and not the flag planted there
+    await page.mouse.click(box.x + px, box.y + py + 2);
+    assert.deepEqual(await page.evaluate(() => [window.__mvcad.state.draft, window.__mvcad.state.panel, document.querySelector('#main').classList.contains('right-closed')]), [null, 'stages', false]);
+    await page.setChecked('#show-flags', true);
 
     // Plot panel: layers and colour
     await setLayers(page, 'body');
@@ -221,6 +228,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
       assert.match(await page.textContent('#section-center-value'), /^\d+\.\d µm$/);
     }
     // flag on the slice
+    await page.click('#ribbon [data-panel="flags"]');
     const sb = await page.locator('#slice-host canvas').boundingBox();
     await page.mouse.click(sb.x + sb.width / 2, sb.y + sb.height / 2);
     await page.waitForFunction(() => window.__mvcad.state.probe?.panel === 'slice');
@@ -242,7 +250,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
       await page.waitForFunction(() => window.__mvcad.state.page === 'slice');
       await shot(page, '09_view_slice_overlay.png');
       // flags can be planted on the slice too
-      await page.click('#ribbon [data-panel="flags"]');
+      assert.equal(await state(page, 's.panel'), 'flags');
       await page.locator('#slice-host canvas').click({ position: { x: 200, y: 500 } });
       assert.equal(await state(page, 's.draft?.panel'), 'slice');
       assert.ok(await page.isVisible('#left-panel #flag-note'));
@@ -266,6 +274,22 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.press('#case-title', 'Enter');
     await page.waitForFunction(() => window.__mvcad.state.case?.name === 'Renamed case');
     assert.equal(JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8')).name, 'Renamed case');
+
+    // the mouse shows as a ring at the same place in the other view, while the cameras are linked
+    const rings = () => page.evaluate(() => ['left', 'right'].map((side) => {
+      const host = document.querySelector(`#${side}-host`).getBoundingClientRect();
+      const ring = document.querySelector(`#${side}-host .mirror-cursor`).getBoundingClientRect();
+      return ring.width ? [ring.x + ring.width / 2 - host.x - host.width / 2, ring.y + ring.height / 2 - host.y] : null;
+    }));
+    const host = await page.locator('#right-host').boundingBox();
+    await page.mouse.move(host.x + host.width / 2 + 40, host.y + 150);
+    let [inLeft, inRight] = await rings();
+    assert.equal(inRight, null, 'no ring beside the real cursor');
+    assert.ok(Math.abs(inLeft[0] - 40) < 1.5 && Math.abs(inLeft[1] - 150) < 1.5, `the ring is where the mouse is: ${inLeft}`);
+    await page.uncheck('#link-cameras');
+    await page.mouse.move(host.x + host.width / 2 + 50, host.y + 160);
+    assert.deepEqual(await rings(), [null, null], 'no ring when the cameras are not linked');
+    await page.check('#link-cameras');
 
     // a typed point, like Tecplot's Probe At
     await page.click('#ribbon [data-panel="build"]'); // pressing the open panel's button would close it
@@ -318,15 +342,80 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.waitForFunction(() => window.__mvcad.state.stages.some((s) => s.id === '05_live'), null, { timeout: 15000 });
     const comments = JSON.parse(await readFile(join(caseDir, 'review', 'flags.json'), 'utf8'));
     const mine = comments.flags.find((x) => x.text === 'e2e: is this junction real?');
+    // the agent has seen it and works on it: the track under the flag follows, and a half-typed reply stays
+    const track = () => page.evaluate((id) => [...document.querySelectorAll(`#comment-list [data-id="${id}"] .flag-track .done`)].map((e) => e.textContent).join(), mine.id);
+    const write = () => writeFile(join(caseDir, 'review', 'flags.json'), JSON.stringify(comments));
+    await page.click('#ribbon [data-panel="flags"]');
+    await page.click(`#comment-list [data-id="${mine.id}"] .comment-text`);
+    await page.fill(`#comment-list [data-id="${mine.id}"] textarea`, 'half a rep');
+    assert.equal(await track(), '');
+    mine.seen = mine.working = new Date().toISOString();
+    await write();
+    await page.waitForFunction((id) => window.__mvcad.state.comments.find((c) => c.id === id).working, mine.id, { timeout: 15000 });
+    assert.equal(await track(), 'Seen,Working');
+    assert.match(await page.textContent(`#comment-list [data-id="${mine.id}"] .flag-status`), /working on it/);
+    await page.keyboard.type('ly');
+    assert.equal(await page.inputValue(`#comment-list [data-id="${mine.id}"] textarea`), 'half a reply');
+    await shot(page, '12b_flag_working.png');
+    delete mine.working;
     mine.status = 'addressed';
     mine.replies.push({ author: 'agent', created: new Date().toISOString(), text: 'e2e: split it in 05_live' });
-    await writeFile(join(caseDir, 'review', 'flags.json'), JSON.stringify(comments));
+    await write();
     await page.waitForFunction(() => window.__mvcad.state.comments.some((c) => c.replies?.some((r) => r.text === 'e2e: split it in 05_live')), null, { timeout: 15000 });
+    assert.equal(await track(), 'Seen,Working,Answered');
+    await page.click('#ribbon [data-panel="stages"]');
     await page.click('.stage-row[data-id="05_live"]');
     await page.waitForFunction(() => window.__mvcad.state.perf.stage?.id === '05_live');
     await page.click('#ribbon [data-panel="flags"]');
     await page.click('#comment-filter button[data-value="all"]');
     await shot(page, '13_live_reload.png');
+
+    // the agent's message board follows its file
+    assert.equal(await page.textContent('#board-text'), 'No message yet.');
+    await writeFile(join(caseDir, 'review', 'board.json'), JSON.stringify({ text: 'Rebuilding from step 03. About 8 minutes.', updated: new Date().toISOString() }));
+    await page.waitForFunction(() => document.querySelector('#board-text').textContent.startsWith('Rebuilding'), null, { timeout: 15000 });
+    assert.equal(await page.textContent('#board-when'), 'just now');
+
+    // Edits: a click picks a vessel; a new diameter and a removal show at once and reach the agent
+    await page.click('#ribbon [data-panel="stages"]');
+    await page.click(`.stage-row[data-id="${stageId}"]`);
+    await page.waitForFunction((id) => window.__mvcad.state.perf.stage?.id === id, stageId);
+    await page.click('#ribbon [data-panel="edits"]');
+    await page.evaluate(() => window.__mvcad.right.fit?.());
+    const pick = async () => {
+      for (const [fx, fy] of [[0.5, 0.5], [0.45, 0.4], [0.55, 0.6], [0.4, 0.55], [0.6, 0.45], [0.5, 0.3]]) {
+        await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+        await page.waitForTimeout(150);
+        if ((await state(page, 's.vessel')) !== null) return state(page, 's.vessel');
+      }
+    };
+    const shown = (id) => page.evaluate((k) => window.__mvcad.right.shown.find((v) => v.kind === 'centerlines').data.cl.byId.get(k)?.d ?? null, id);
+    const inFile = async () => JSON.parse(await readFile(join(caseDir, 'review', 'flags.json'), 'utf8')).flags.filter((f) => f.edit);
+    const count = (await state(page, 's.comments')).length;
+    const vessel = await pick();
+    assert.ok(vessel !== undefined, 'a click picks a vessel');
+    assert.equal(await page.isVisible('#flag-note'), false);
+    const old = await shown(vessel);
+    await page.fill('#edit-diameter', '7.7');
+    await page.press('#edit-diameter', 'Enter');
+    await page.waitForFunction((k) => window.__mvcad.right.shown.find((v) => v.kind === 'centerlines')?.data.cl.byId.get(k)?.d === 7.7, vessel);
+    assert.equal((await inFile())[0].edit.d, 7.7);
+    assert.equal(JSON.parse(await readFile(join(caseDir, 'edits', 'diameters.json'), 'utf8')).segments[0].d, 7.7);
+    await shot(page, '13b_edits.png');
+    await page.click('#edit-remove');
+    await page.waitForFunction((k) => !window.__mvcad.right.shown.find((v) => v.kind === 'centerlines')?.data.cl.byId.has(k), vessel);
+    assert.match(await page.textContent('#edit-list .selected'), new RegExp(`Removed segment ${vessel}`));
+    assert.equal(await page.textContent('#edits-count'), '2');
+    assert.equal(await page.isVisible('#edit-body'), false);
+    await shot(page, '13c_removed.png');
+    // Undo brings the vessel back, then its first diameter
+    await page.click('#edit-list .selected button:text("Undo")');
+    await page.waitForFunction((k) => window.__mvcad.right.shown.find((v) => v.kind === 'centerlines')?.data.cl.byId.has(k), vessel);
+    await page.click('#edit-list .comment-text');
+    await page.click('#edit-list .selected button:text("Undo")');
+    await page.waitForFunction((n) => window.__mvcad.state.comments.length === n, count);
+    assert.equal(await shown(vessel), old);
+    assert.ok(!existsSync(join(caseDir, 'edits', 'diameters.json')));
 
     // build page (the CLI is a missing stand-in here, so the button reports that)
     await page.click('#ribbon [data-panel="build"]');
@@ -351,6 +440,41 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     const closed = (cls) => page.evaluate((c) => document.querySelector('#main').classList.contains(c), cls);
     await page.click('#ribbon [data-panel="build"]');
     assert.ok(await closed('right-closed'));
+    await page.keyboard.press('Control+Shift+b');
+    assert.ok(!(await closed('right-closed')));
+    // and so does a click in empty space, but not a drag, nor a click while something typed is not saved
+    const empty = async () => {
+      const b = await page.locator('#right-host canvas').boundingBox();
+      return [b.x + 6, b.y + b.height / 2];
+    };
+    let [ex, ey] = await empty();
+    await page.mouse.move(ex, ey);
+    await page.mouse.down();
+    await page.mouse.move(ex + 30, ey + 10, { steps: 3 });
+    await page.mouse.up();
+    assert.ok(!(await closed('right-closed')), 'a drag keeps the panel');
+    await page.click('#view-buttons button >> nth=0');
+    await page.mouse.click(ex, ey);
+    assert.ok(await closed('right-closed'), 'a click in empty space closes the panel');
+    assert.equal(await state(page, 's.draft'), null);
+    await page.click('#ribbon [data-panel="domain"]');
+    const lx = await page.inputValue('#domain-lx');
+    await page.fill('#domain-lx', String(Number(lx) + 1));
+    [ex, ey] = await empty();
+    await page.mouse.click(ex, ey);
+    assert.ok(!(await closed('right-closed')), 'typed domain values are kept');
+    assert.equal(await page.inputValue('#domain-lx'), String(Number(lx) + 1));
+    await page.click('#domain-form-section .secondary-button');
+    await page.mouse.click(ex, ey);
+    assert.ok(await closed('right-closed'));
+    assert.equal(await state(page, 's.page'), 'review');
+    // Esc leaves a text box first, then closes the panel
+    await page.click('#ribbon [data-panel="domain"]');
+    await page.click('#domain-lx');
+    await page.keyboard.press('Escape');
+    assert.ok(!(await closed('right-closed')));
+    await page.keyboard.press('Escape');
+    assert.ok(await closed('right-closed'), 'Esc closes the panel');
     await page.keyboard.press('Control+Shift+b');
     assert.ok(!(await closed('right-closed')));
     // Ctrl+B hides and shows the Plot panel
@@ -389,6 +513,7 @@ test('viewer performance at 15k segments / 1M points', { skip: skip || (process.
       await setLayers(page, mode);
       frames[mode] = await page.evaluate(() => window.__mvcad.benchmark({ frames: 12 }));
     }
+    await page.click('#ribbon [data-panel="flags"]');
     const box = await page.locator('#right-host canvas').boundingBox();
     const pick = {};
     for (const mode of ['body', 'lines']) {

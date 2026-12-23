@@ -119,7 +119,12 @@ export function solverBox(lx, [nx, ny, nz]) {
   return { dx: lx / nx, L: [lx, round(((ny - 1) * lx) / nx), round((nz * lx) / nx)] };
 }
 
+// true while the open domain form holds typed values that are not saved
+let typed = false;
+export const domainFormTyped = () => typed;
+
 export function renderDomainForm(app, root) {
+  typed = false;
   const c = app.state.case;
   if (!c) {
     fill(root, h('div', { class: 'panel-heading' }, h('h2', { text: 'Computational domain' })), h('p', { class: 'empty-note' }, ...codeSplit(app.state.caseError ? `case.json: ${app.state.caseError}` : 'No `case.json` yet: run `node mvcad.mjs init <case>`.')));
@@ -156,7 +161,11 @@ export function renderDomainForm(app, root) {
     meshHint.textContent = box && size > box.dx * 1.014 ? `Larger than the grid cell (${fmt.n(box.dx, 4)} µm).` : '';
     error.textContent = '';
   };
-  for (const i of inputs) i.addEventListener('input', update);
+  for (const i of inputs)
+    i.addEventListener('input', () => {
+      typed = true;
+      update();
+    });
   const save = async () => {
     const box = solverBox(val(lx), counts.map(val));
     if (!box) return void (error.textContent = 'Lx must be above 0, Nx and Nz whole numbers from 1, Ny a whole number from 2.');

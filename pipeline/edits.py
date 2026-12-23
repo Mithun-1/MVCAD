@@ -264,6 +264,21 @@ def _nearest_link(G, ends):
     return best
 
 
+def _whole(G, e):
+    """e and the edges that continue it, up to the next junction or free end: an earlier edit can leave a node in the
+    middle of what is one vessel on the screen"""
+    chain = [e]
+    for n in G.E[e][:2]:
+        while G.deg(n) == 2:
+            on = [k for k in G.adj[n] if k not in chain]
+            if not on:
+                break
+            chain.append(on[0])
+            a, b = G.E[on[0]][:2]
+            n = b if a == n else a
+    return chain
+
+
 def _part(G, nn, E):
     """move the two vessels nearest E['keep'] off node nn onto a new node shifted by E['shift']"""
     SHAPE = ng.SHAPE
@@ -301,7 +316,8 @@ def apply(G, edits, edt, image_vol, log=print):
                     log('  delete: nothing near', np.round(E['at'], 1).tolist(), src)
                     ok = False
                 else:
-                    G.E.pop(e)
+                    for k in _whole(G, e) if E.get('whole') else [e]:
+                        G.E.pop(k)
                     G.reindex()
             elif op == 'cut':      # the vessel whose two ends are nearest the two given points
                 d, e = _nearest_link(G, E['ends'])

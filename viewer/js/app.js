@@ -12,6 +12,7 @@ import {
   nearestOnCenterline,
   segmentMidpoint,
   segmentsBox,
+  segmentEnds,
   diameterAtPoint,
   LABEL_COLORS,
   setLabelTheme,
@@ -19,7 +20,7 @@ import {
   HIGHLIGHT_COLOR,
 } from '../lib/centerlines.js';
 import { FLAG_BOX, FLAG_CLOTH, flagCursor, flagIcon } from '../lib/flag.js';
-import { Viewport, linkCameras } from '../lib/viewport.js';
+import { Viewport, linkCameras, mirrorCursor } from '../lib/viewport.js';
 import { SliceView, SLICE_COLORS } from '../lib/slice.js';
 import { $, $$, h, toast, fmt, emptyState, codeSplit, fill } from './dom.js';
 import * as pages from './pages.js';
@@ -68,6 +69,7 @@ const state = {
   probe: null, // what is known about the flagged point: position, segment, diameter, ...
   draft: null, // the same, while its flag is not saved yet
   selectedComment: null,
+  vessel: null, // id of the segment picked in Edits
   commentFilter: 'open',
   refHidden: new Set(),
   refOpacity: {},
@@ -97,6 +99,7 @@ window.__mvcad = app;
 const left = new Viewport($('#left-host'), { name: 'reference', label: 'In vivo reference' });
 const right = new Viewport($('#right-host'), { name: 'model', label: 'Model' });
 const link = linkCameras(left, right);
+mirrorCursor(left, right, () => link.on);
 const sliceView = new SliceView($('#slice-host'), {
   onProbe: (info) => pointPicked(sliceInfo(info)),
   onDraw: () => placeNote(),
@@ -147,9 +150,25 @@ window.addEventListener('mvcad-theme', () => {
 const version = (rel) => state.fileVersion.get(rel) ?? 0;
 const dataCache = new Map(); // key -> Promise<data>
 
+const fileKey = (stage) => `${stage.id}|${stage.file}|${stage.updated ?? ''}|${version(`stages/${stage.file}`)}`;
 function stageKey(stage) {
-  return `stage:${stage.id}|${stage.file}|${stage.updated ?? ''}|${version(`stages/${stage.file}`)}`;
+  return `stage:${fileKey(stage)}|${newEdits(stage).map((c) => c.id + c.edit.changed).join()}`;
 }
+// Edits made after the stage was written show at once, before the agent has rebuilt it
+function newEdits(stage) {
+  return state.comments.filter((c) => c.edit && !c.edit.undone && c.status !== 'wontfix' && c.stage === stage.id && !(Date.parse(c.edit.changed) <= Date.parse(stage.updated)));
+}
+function withEdits(json, edits) {
+  if (!edits.length || !Array.isArray(json.segments)) return json;
+  const removed = new Set(edits.filter((c) => c.edit.op === 'remove').map((c) => c.segment)),
+    diameter = new Map(edits.filter((c) => c.edit.op === 'diameter').map((c) => [c.segment, c.edit.d]));
+  const segments = json.segments
+    .map((s, k) => ({ ...s, id: s.id ?? k }))
+    .filter((s) => !removed.has(s.id))
+    .map((s) => (diameter.has(s.id) ? { ...s, d: diameter.get(s.id), dp: undefined } : s));
+  return { ...json, segments };
+}
+let lastJson = null; // the stage shown last, as read, so that an edit does not load it again
 function refKey(item) {
   return `ref:${item.id}|${item.file}|${version(`reference/${item.file}`)}|${version('reference/references.json')}`;
 }
@@ -162,15 +181,23 @@ async function loadStageData(stage) {
       const rel = `stages/${stage.file}`;
       const t0 = performance.now();
       if (stage.kind === 'centerlines' || (!stage.kind && extOf(stage.file) === 'json')) {
-        const response = await fetch(C.caseUrl(rel), { cache: 'no-store' });
-        if (!response.ok) throw new Error(`${rel}: ${response.status === 404 ? 'file not found' : response.statusText}`);
-        const text = await response.text();
-        const t1 = performance.now();
-        const json = JSON.parse(text);
+        const edits = newEdits(stage),
+          of = fileKey(stage);
+        let t1 = t0,
+          bytes = 0;
+        if (lastJson?.of !== of) {
+          const response = await fetch(C.caseUrl(rel), { cache: 'no-store' });
+          if (!response.ok) throw new Error(`${rel}: ${response.status === 404 ? 'file not found' : response.statusText}`);
+          const text = await response.text();
+          t1 = performance.now();
+          bytes = text.length;
+          lastJson = { of, json: JSON.parse(text) };
+        }
+        const { json } = lastJson;
         const t2 = performance.now();
-        const cl = parseCenterlines(json, { name: rel });
+        const cl = parseCenterlines(withEdits(json, edits), { name: rel });
         const t3 = performance.now();
-        return { kind: 'centerlines', cl, timing: { fetch: t1 - t0, json: t2 - t1, parse: t3 - t2, bytes: text.length } };
+        return { kind: 'centerlines', cl, timing: { fetch: t1 - t0, json: t2 - t1, parse: t3 - t2, bytes } };
       }
       if (stage.kind === 'points') {
         const json = await C.loadJson(rel);
@@ -299,7 +326,32 @@ async function reloadComments() {
   }
   renderComments();
   updatePins();
+  // the edits show in the model
+  const now = state.stages.map(stageKey).join();
+  if (shownStages !== null && now !== shownStages) {
+    for (const key of dataCache.keys()) if (key.startsWith('stage:') && !isCurrentKey(key)) dataCache.delete(key);
+    await renderPanels();
+  }
+  shownStages = now;
 }
+let shownStages = null;
+// The agent's message board (node mvcad.mjs say <case> "text")
+let board = {};
+async function reloadBoard() {
+  try {
+    board = await C.getBoard();
+  } catch (error) {
+    board = {};
+    console.warn('review/board.json', error);
+  }
+  renderBoard();
+}
+function renderBoard() {
+  $('#board-text').textContent = board.text || 'No message yet.';
+  $('#board-text').classList.toggle('muted', !board.text);
+  $('#board-when').textContent = board.text ? fmt.when(board.updated) : '';
+}
+setInterval(renderBoard, 30000); // the age
 async function reloadBuild() {
   try {
     state.build = await C.getBuild();
@@ -372,8 +424,8 @@ async function buildVisual(vp, entry) {
     visual.body = buildBody(data.cl, options);
     const t2 = performance.now();
     visual.colorKey = colorKey();
-    group.add(visual.lines.object, visual.body.object, visual.body.lod);
-    // big networks draw coarse lines while the camera moves
+    group.add(visual.lines.object, visual.body.object);
+    // big networks draw simplified lines while the camera moves
     visual.heavy = visual.body.stats.triangles > 1.5e6 || data.cl.stats.spans > 300000;
     visual.box = data.cl.box.clone();
     visual.timing = { ...(data.timing ?? {}), lines: t1 - t0, body: t2 - t1 };
@@ -519,13 +571,14 @@ async function updateSlicePlane(mesh, index) {
 }
 
 function colorOptions() {
-  return { mode: state.display.color, highlight: state.highlight.segments, showFlags: state.display.flags };
+  return { mode: state.display.color, highlight: marked(), showFlags: state.display.flags };
 }
-const colorKey = () => `${isDark()}|${state.display.color}|${state.display.flags}|${[...state.highlight.segments].join(',')}`;
+const colorKey = () => `${isDark()}|${state.display.color}|${state.display.flags}|${[...marked()].join(',')}`;
 function applyDisplay(visual) {
   if (visual.kind !== 'centerlines') return;
   const d = state.display;
   visual.lines.object.visible = d.lines;
+  visual.lines.setRim(!d.body);
   visual.body.object.visible = d.body;
   const key = colorKey();
   if (visual.colorKey !== key) {
@@ -618,12 +671,13 @@ async function renderPanels() {
   updateHighlights();
   updatePins();
   updateSliceView();
+  renderVessel();
   if (firstFit && (state.case?.domain || !modelBounds().isEmpty())) {
     firstFit = false;
     fitAll('iso');
   }
   // the selected flag reads the stage that is now shown
-  const flag = !state.draft && state.comments.find((c) => c.id === state.selectedComment);
+  const flag = !state.draft && state.comments.find((c) => c.id === state.selectedComment && !c.edit);
   if (flag?.position) setProbe(pointAt(flag.position));
   updateStatus();
 }
@@ -742,7 +796,7 @@ function legendFor(visual, slice = false) {
     out.push(h('span', {}, `${fmt.n(r?.[0])} µm`, h('i', { class: 'ramp' }), `${fmt.n(r?.[1])} µm`));
   } else out.push(h('span', {}, 'one colour per segment'));
   if (state.display.flags && visual.flagged.length) out.push(h('span', {}, h('i', { style: { background: FLAG_COLOR } }), `agent marks (${visual.flagged.length})`));
-  if (state.highlight.segments.size) out.push(h('span', {}, h('i', { style: { background: slice ? SLICE_COLORS.highlight : HIGHLIGHT_COLOR } }), 'highlighted'));
+  if (marked().size) out.push(h('span', {}, h('i', { style: { background: slice ? SLICE_COLORS.highlight : HIGHLIGHT_COLOR } }), 'highlighted'));
   return out;
 }
 
@@ -767,7 +821,7 @@ function updateHighlights() {
 }
 function updatePins() {
   const pins = state.comments
-    .filter((c) => state.display.flags && Array.isArray(c.position) && (state.commentFilter === 'all' || !['resolved', 'wontfix'].includes(c.status)))
+    .filter((c) => state.display.flags && !c.edit && Array.isArray(c.position) && (state.commentFilter === 'all' || !['resolved', 'wontfix'].includes(c.status)))
     .map((c) => ({ position: c.position, color: STATUS_COLORS[c.status] ?? STATUS_COLORS.open, id: c.id, selected: c.id === state.selectedComment }));
   if (state.draft) pins.push({ position: state.draft.position, color: STATUS_COLORS.open, draft: true });
   for (const vp of viewports) {
@@ -860,7 +914,7 @@ function updateSliceView() {
   if (!frame) return;
   sliceView.setFrame(frame);
   sliceView.setModel(currentModel(right)?.data.cl ?? null);
-  sliceView.highlight = state.highlight.segments;
+  sliceView.highlight = marked();
   sliceView.marks = state.highlight.points;
   sliceView.setSlice(state.sliceIndex);
 }
@@ -991,16 +1045,23 @@ function sliceInfo(info) {
     ...(near ? { segment: near.seg.id, label: near.seg.label, flag: near.seg.flag, diameter: near.diameter, distance: r3(near.distance), junction: near.junction } : {}),
   };
 }
-// a click in a view plants a flag there and reads the point; a click beside the vessels lets go of it
+// With Flags open, a click in a view plants a flag there and reads the point. In any section, a click in empty space (or Esc) lets go of it and
+// closes the right panel, unless that would lose a typed note or domain values that are not saved yet
 function pointPicked(info) {
-  if (info) plantFlag(info);
-  else clearPoint();
+  if (!info) dismiss();
+  else if (flagging()) plantFlag(info);
+  else if (editing()) pickVessel(info.position);
+}
+function dismiss() {
+  clearPoint();
+  if (!state.draft && !(state.page === 'domain' && pages.domainFormTyped())) setRightPanel(false);
 }
 function clearPoint() {
   if (state.draft && note.text.value.trim()) return; // never lose a written note to a stray click
   if (state.draft) dropDraft();
   state.selectedComment = null;
   setProbe(null);
+  setVessel(null);
   renderComments();
   updatePins();
 }
@@ -1014,14 +1075,11 @@ function onMotion(moving, source) {
   for (const vp of link.on ? viewports : [source]) {
     for (const v of vp.visuals.values()) {
       if (v.kind !== 'centerlines' || !v.heavy || !v.group.visible) continue;
+      v.lines.setMoving(moving);
       if (moving) {
-        v.lines.object.visible = false;
+        v.lines.object.visible = true;
         v.body.object.visible = false;
-        v.body.lod.visible = true;
-      } else {
-        v.body.lod.visible = false;
-        applyDisplay(v);
-      }
+      } else applyDisplay(v);
     }
     vp.requestRender();
   }
@@ -1104,7 +1162,6 @@ note.text.addEventListener('keydown', (e) => {
 });
 // a second click moves the flag and keeps what was typed
 function plantFlag(info) {
-  if (!flagging()) setPanel('flags');
   showFlags(true);
   state.draft = info;
   state.selectedComment = null;
@@ -1173,45 +1230,155 @@ function toggleHighlightSegment(id) {
   renderProbe();
 }
 
+// ---------------------------------------------------------------- edits: a new diameter for a vessel, or a vessel removed
+// While the Edits panel is open a click picks a vessel of the model. The server saves each edit where the pipeline
+// reads it and as a flag for the agent (lib/edits.mjs); the edits are the flags that have an `edit`.
+const editing = () => state.panel === 'edits' && !$('#main').classList.contains('right-closed');
+// segments drawn in the highlight color: the marked ones and the one picked in Edits
+function marked() {
+  const { segments } = state.highlight;
+  return editing() && state.vessel !== null ? new Set([...segments, state.vessel]) : segments;
+}
+const shownStage = () => state.stages.find((s) => s.id === stageOf(right));
+const pickedVessel = () => (state.vessel === null ? null : (currentModel(right)?.data.cl.byId.get(state.vessel) ?? null));
+function pickVessel(position) {
+  const model = currentModel(right);
+  const near = model && nearestOnCenterline(model.data.cl, new THREE.Vector3(...position), 25);
+  state.selectedComment = null;
+  setVessel(near ? near.seg.id : null);
+  renderComments();
+}
+function setVessel(id) {
+  if (state.vessel === id) return;
+  state.vessel = id;
+  renderVessel();
+  refreshDisplay();
+}
+const onFace = (p) => {
+  const box = domainBox();
+  return !box.isEmpty() && AXES.some((a, k) => Math.abs(p[k] - box.min[a]) < 0.01 || Math.abs(p[k] - box.max[a]) < 0.01);
+};
+function renderVessel() {
+  const body = $('#edit-body');
+  const seg = pickedVessel();
+  body.classList.toggle('hidden', !seg);
+  if (!seg) return fill(body);
+  const { cl } = currentModel(right).data;
+  const ends = segmentEnds(cl, seg).map((e) => ({ at: e.at.map(r3), segments: e.segments, ...(onFace(e.at) ? { opening: true } : {}) }));
+  const was = diameterAtPoint(cl, seg.p[Math.floor(seg.p.length / 2)], seg.index);
+  const input = h('input', { type: 'number', id: 'edit-diameter', min: 1, max: 200, step: 0.1, value: was === null ? '' : String(Math.round(was * 100) / 100), 'aria-label': 'Diameter in µm' });
+  if (shownStage()?.role === 'comparison') return fill(body, h('p', { class: 'muted' }, 'This is the delivered model, for comparison only. Pick one of the stages to edit it.'));
+  const base = { stage: stageOf(right), segment: seg.id, label: seg.label, was, position: segmentMidpoint(cl, seg).toArray().map(r3), ends };
+  fill(
+    body,
+    h(
+      'form',
+      {
+        class: 'edit-diameter',
+        onsubmit: (e) => {
+          e.preventDefault();
+          const d = Number(input.value);
+          if (!(d >= 1 && d <= 200)) return toast('The diameter must be 1 to 200 µm.', { error: true });
+          if (was === null || Math.abs(d - was) > 0.005) saveEdit({ ...base, op: 'diameter', d });
+        },
+      },
+      h('label', { for: 'edit-diameter' }, 'Diameter (µm)'),
+      input,
+      h('button', { class: 'secondary-button' }, 'Apply'),
+    ),
+    h('div', { class: 'button-row' }, h('button', { class: 'secondary-button danger', id: 'edit-remove', onclick: () => saveEdit({ ...base, op: 'remove' }) }, 'Remove vessel')),
+  );
+}
+let savingEdit = false;
+async function saveEdit(body) {
+  if (savingEdit) return;
+  savingEdit = true;
+  try {
+    const flag = await C.postEdit(body);
+    if (body.op === 'remove') state.vessel = null;
+    state.selectedComment = flag.id;
+    await reloadComments();
+    document.activeElement?.blur();
+  } catch (error) {
+    toast(error.message, { error: true });
+  } finally {
+    savingEdit = false;
+  }
+}
+async function undoEdit(c) {
+  try {
+    await C.undoEdit(c.id);
+    await reloadComments();
+  } catch (error) {
+    toast(error.message, { error: true });
+  }
+}
+function renderEdits() {
+  const edits = state.comments.filter((c) => c.edit);
+  const open = edits.filter((c) => !['resolved', 'wontfix'].includes(c.status));
+  const count = $('#edits-count');
+  count.textContent = open.length ? String(open.length) : '';
+  count.classList.toggle('alert', open.some((c) => c.status === 'addressed'));
+  count.title = 'Edits that are not resolved';
+  fillList($('#edit-list'), edits, 'Click a vessel to change its diameter or remove it.');
+}
+
 // ---------------------------------------------------------------- flags (sidebar list; saved in review/flags.json)
 function renderComments() {
-  const list = $('#comment-list');
-  const open = state.comments.filter((c) => !['resolved', 'wontfix'].includes(c.status));
+  renderEdits();
+  const flags = state.comments.filter((c) => !c.edit);
+  const open = flags.filter((c) => !['resolved', 'wontfix'].includes(c.status));
   const count = $('#comments-count');
   count.textContent = open.length ? String(open.length) : '';
-  count.classList.toggle('alert', state.comments.some((c) => c.status === 'addressed'));
-  count.title = 'open + addressed flags';
-  const shown = (state.commentFilter === 'all' ? state.comments : open).slice().reverse();
+  count.classList.toggle('alert', flags.some((c) => c.status === 'addressed'));
+  count.title = 'Flags that are not resolved';
   $$('#comment-filter button').forEach((b) => b.classList.toggle('active', b.dataset.value === state.commentFilter));
-  if (!shown.length) {
-    fill(list, 
-      h(
-        'li',
-        { class: 'empty-note' },
-        state.comments.length
-          ? 'No open flags. Click a vessel to plant one.'
-          : 'Click a vessel to read it and plant a flag for the agent. The note is optional.',
-      ),
-    );
-    return;
-  }
-  fill(list, ...shown.map((c) => commentItem(c, { compact: true })));
+  fillList(
+    $('#comment-list'),
+    state.commentFilter === 'all' ? flags : open,
+    flags.length ? 'No open flags. Click a vessel to plant one.' : 'Click a vessel to read it and plant a flag for the agent. The note is optional.',
+  );
 }
+// newest first; the box somebody types in keeps the focus
+function fillList(list, items, empty) {
+  if (!items.length) return fill(list, h('li', { class: 'empty-note' }, empty));
+  const typing = list.contains(document.activeElement) && document.activeElement.matches('.reply-form textarea') ? document.activeElement : null;
+  const at = typing && [typing.closest('.comment-item').dataset.id, typing.selectionStart, typing.selectionEnd];
+  fill(list, ...items.slice().reverse().map((c) => commentItem(c, { compact: true })));
+  const box = at && list.querySelector(`[data-id="${CSS.escape(at[0])}"] .reply-form textarea`);
+  if (box) box.focus({ preventScroll: true }), box.setSelectionRange(at[1], at[2]);
+}
+// where a flag stands: the agent sets `seen` and `working` (lib/flags.mjs), the human resolves
+const flagLabel = (c) => ({ addressed: 'Answered', wontfix: 'Kept as is', resolved: 'Resolved' })[c.status] ?? (c.working ? 'Agent is working on it' : c.seen ? 'Seen by the agent' : 'Not seen yet');
+function flagTrack(c) {
+  const answer = (c.replies ?? []).filter((r) => r.author === 'agent').at(-1)?.created;
+  const at = c.status === 'addressed' ? 3 : c.working ? 2 : c.seen ? 1 : 0;
+  const steps = [['Seen', c.seen], ['Working', c.working], ['Answered', answer], ['Resolved']];
+  return h(
+    'ol',
+    { class: 'flag-track', 'aria-label': flagLabel(c) },
+    ...steps.map(([name, when], k) => h('li', { class: `${k < at ? 'done' : ''} ${k === 1 && at === 2 ? 'now' : ''}`, title: k < at && when ? fmt.when(when) : '', text: name })),
+  );
+}
+const replyDrafts = new Map(); // typed replies survive a redraw of the list
 function commentItem(c, { compact = false } = {}) {
   const selected = c.id === state.selectedComment;
   const li = h(
     'li',
     { class: `comment-item ${selected ? 'selected' : ''}`, dataset: { id: c.id }, onclick: (e) => (e.target.closest('button,textarea,a') ? null : selectComment(c.id)) },
-    h('div', { class: 'comment-head' }, h('span', { class: 'flag-status' }, flagIcon(STATUS_COLORS[c.status] ?? STATUS_COLORS.open), c.status ?? 'open'), h('span', { text: [c.stage, c.segment !== null && c.segment !== undefined ? `seg ${c.segment}` : null, c.panel].filter(Boolean).join(' · ') }), h('span', { class: 'when', text: fmt.when(c.created) })),
+    h('div', { class: 'comment-head' }, h('span', { class: 'flag-status' }, flagIcon(STATUS_COLORS[c.status] ?? STATUS_COLORS.open), flagLabel(c)), h('span', { text: [c.stage, c.segment !== null && c.segment !== undefined ? `seg ${c.segment}` : null, c.panel].filter(Boolean).join(' · ') }), h('span', { class: 'when', text: fmt.when(c.created) })),
     h('div', { class: `comment-text ${c.text ? '' : 'muted'}`, text: c.text || 'No note' }),
+    ['resolved', 'wontfix'].includes(c.status) ? null : flagTrack(c),
   );
+  if (c.edit?.undone) li.classList.add('undone');
   const replies = Array.isArray(c.replies) ? c.replies : [];
   if (replies.length && (selected || !compact))
     li.append(h('div', { class: 'replies' }, ...replies.map((r) => h('div', { class: `reply ${r.author === 'agent' ? 'agent' : ''}` }, h('span', { class: 'who', text: r.author ?? 'agent' }), r.text ?? ''))));
   else if (replies.length) li.append(h('div', { class: 'muted small', style: { marginTop: '4px' } }, `${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}${replies.some((r) => r.author === 'agent') ? ' from the agent' : ''}`));
   if (selected || !compact) {
     const resolved = ['resolved', 'wontfix'].includes(c.status);
-    const replyBox = h('textarea', { placeholder: 'Reply…', rows: 2 });
+    const replyBox = h('textarea', { placeholder: 'Reply…', rows: 2, oninput: (e) => replyDrafts.set(c.id, e.target.value) });
+    replyBox.value = replyDrafts.get(c.id) ?? '';
     li.append(
       h(
         'div',
@@ -1220,7 +1387,9 @@ function commentItem(c, { compact = false } = {}) {
         h(
           'div',
           { class: 'button-row' },
-          h('button', { class: 'secondary-button', onclick: () => goToComment(c) }, 'Show'),
+          c.edit && !c.edit.undone && !resolved
+            ? h('button', { class: 'secondary-button', title: 'Take this edit back', onclick: () => undoEdit(c) }, 'Undo')
+            : h('button', { class: 'secondary-button', onclick: () => goToComment(c) }, 'Show'),
           h('button', { class: resolved ? 'secondary-button' : 'primary-button', onclick: () => patchStatus(c, resolved ? 'open' : 'resolved') }, resolved ? 'Reopen' : 'Mark resolved'),
           h(
             'button',
@@ -1228,7 +1397,9 @@ function commentItem(c, { compact = false } = {}) {
               class: 'link-button',
               onclick: async () => {
                 if (!replyBox.value.trim()) return replyBox.focus();
-                await patch(c, { reply: { text: replyBox.value, author: 'human' }, ...(c.status === 'addressed' ? { status: 'open' } : {}) });
+                replyDrafts.delete(c.id);
+                const sent = await patch(c, { reply: { text: replyBox.value, author: 'human' }, ...(c.status === 'addressed' ? { status: 'open' } : {}) });
+                if (!sent) replyDrafts.set(c.id, replyBox.value);
               },
             },
             'Reply',
@@ -1243,8 +1414,10 @@ async function patch(c, changes) {
   try {
     await C.patchFlag(c.id, changes);
     await reloadComments();
+    return true;
   } catch (error) {
     toast(error.message, { error: true });
+    return false;
   }
 }
 const patchStatus = (c, status) => patch(c, { status });
@@ -1255,10 +1428,12 @@ function selectComment(id, { fly = true } = {}) {
   renderComments();
   updatePins();
   const c = state.comments.find((x) => x.id === id);
-  if (c?.position) setProbe(pointAt(c.position));
+  if (c?.edit) setVessel(null);
+  else if (c?.position) setProbe(pointAt(c.position));
   if (c && fly) goToComment(c);
-  if (state.panel !== 'flags') setPanel('flags');
-  $(`#comment-list [data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
+  const panel = c?.edit ? 'edits' : 'flags';
+  if (state.panel !== panel) setPanel(panel);
+  $(`#panel-${panel} [data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
 }
 function goToComment(c) {
   state.selectedComment = c.id;
@@ -1540,7 +1715,7 @@ function refreshDisplay() {
   renderPanelChrome();
   updateFlags();
   updateHighlights();
-  sliceView.highlight = state.highlight.segments;
+  sliceView.highlight = marked();
   sliceView.marks = state.highlight.points;
   sliceView.draw();
 }
@@ -1680,7 +1855,7 @@ $('#comment-filter').addEventListener('click', (e) => {
 });
 // ---------------------------------------------------------------- ribbon and the one side panel
 // Each big ribbon button shows its section in the side panel; pressing the open one again hides the panel.
-const PANELS = ['stages', 'flags', 'domain', 'build'];
+const PANELS = ['stages', 'flags', 'edits', 'domain', 'build'];
 function setPanel(name, { toggle = false } = {}) {
   if (!PANELS.includes(name)) name = 'stages';
   const closed = $('#main').classList.contains('right-closed');
@@ -1700,6 +1875,8 @@ function setPanel(name, { toggle = false } = {}) {
 function syncRibbon() {
   const open = !$('#main').classList.contains('right-closed');
   document.body.classList.toggle('flagging', flagging());
+  document.body.classList.toggle('editing', editing());
+  if (state.vessel !== null) refreshDisplay(); // the picked vessel is highlighted in Edits only
   if (!flagging() && state.draft && !note.text.value.trim()) dropDraft(); // an empty note is not worth keeping
   for (const b of $$('#ribbon .ribbon-button[data-panel]')) b.setAttribute('aria-pressed', String(open && b.dataset.panel === state.panel));
 }
@@ -1796,7 +1973,10 @@ window.addEventListener('keydown', (e) => {
     else setSidebar($('#main').classList.contains('sidebar-closed'));
     return;
   }
-  if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]')) {
+    if (e.key === 'Escape' && e.target.closest('#right-sidebar')) e.target.blur(); // the next Esc closes the panel
+    return;
+  }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const step = e.shiftKey ? 5 : 1;
   const sliceKeys = state.page === 'slice' || state.section.on;
@@ -1808,7 +1988,7 @@ window.addEventListener('keydown', (e) => {
     moveSection(-step);
   } else if (e.key === 'PageUp') moveSection(5);
   else if (e.key === 'PageDown') moveSection(-5);
-  else if (e.key === 'Escape') state.draft ? dropDraft() : clearPoint();
+  else if (e.key === 'Escape') state.draft ? dropDraft() : dismiss();
   else if (e.key === 'f') fitAll();
 });
 function moveSection(steps) {
@@ -1896,7 +2076,8 @@ function onChange(paths) {
       }
     }
     if (p === '*' || p.startsWith('views')) jobs.add('views');
-    if (p === '*' || p.startsWith('review')) jobs.add('flags');
+    if (p === '*' || p === 'review/board.json') jobs.add('board');
+    if (p === '*' || (p.startsWith('review') && p !== 'review/board.json')) jobs.add('flags');
     if (p === '*' || p.startsWith('model')) jobs.add('build');
   }
   // stack.json changes: references must reload the frame
@@ -1920,6 +2101,7 @@ function onChange(paths) {
       renderStageList();
     }
     if (jobs.has('views')) await reloadViews();
+    if (jobs.has('board')) await reloadBoard();
     if (jobs.has('flags')) await reloadComments();
     if (jobs.has('build')) await reloadBuild();
     if (jobs.has('stages') || jobs.has('references') || jobs.has('case')) {
@@ -1963,7 +2145,7 @@ async function start() {
     toast(`Viewer server not reachable: ${error.message}`, { error: true, ms: 10000 });
   }
   await reloadCase();
-  await Promise.all([reloadStages(), reloadReferences(), reloadViews(), reloadComments(), reloadBuild()]);
+  await Promise.all([reloadStages(), reloadReferences(), reloadViews(), reloadComments(), reloadBuild(), reloadBoard()]);
   C.onCaseChange(onChange, {
     onStatus: (s) => {
       const el = $('#live-status');

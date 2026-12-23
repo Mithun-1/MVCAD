@@ -29,6 +29,7 @@ These apply to every network unless Mithun says otherwise.
 9. Do not test or size anything against the current red cell banks. New mouse cells are coming.
 10. Mesh names follow `BG1-2_Mesh` for the wall and `BG1-2_CentMesh` for the centerlines, without a file ending.
 11. Two branches that leave a vessel at almost the same point (a + junction), and a large non-round blob where several vessels meet, are almost always vessels passing over or under each other, usually an image artifact. Do not connect them there. If one of the two branches is a short vessel that only runs to a face, leave it out.
+12. Two vessels stay at least 3 µm apart, measured wall to wall, everywhere except where they join at a junction.
 
 ### The pipeline at a glance
 
@@ -53,7 +54,7 @@ python -m pipeline.steps.s07_audit cases/MyNet --accept                # one ste
 | `07_audit` | 3 | Crossings, + junctions, blobs, missed vessels; proposed edits; one view per place | `audit.json`, `edits/audit_proposed.json`, `views/audit_*` | flagged segments |
 | `08_diameters` | 5 | Measured and fitted, one per segment | `meas.npz`, `diam.npz` | fit vs image |
 | `09_centerlines` | 6 | Through-vessels and smoothing in the model frame | `model.npz` | final centerlines |
-| `10_checks` | 6 | Bends, small loops, room between openings, Euler number | `checks.json`, `views/check_*` | flagged segments |
+| `10_checks` | 6 | Bends, small loops, room between vessels and between openings, Euler number | `checks.json`, `views/check_*` | flagged segments |
 | `11_spread` | 7 | Openings moved apart where their patches would meet | `model_spread.npz` | moved vessels |
 | `12_model` | 8 | `model/<name>.mvcad`; `--coarse 1.1` adds a light engine mesh | `model/`, `coarse/` | `13_body` (mesh) |
 
@@ -285,8 +286,13 @@ The diameter fit needs flow directions, so it needs a first 1D flow, which needs
 ### 6. Final centerlines and their checks (`09_centerlines`, `10_checks`)
 
 Step 09 decides which vessels run straight through each junction, moves everything to the model frame, and smooths
-all vessels together with four aims: stay on the image axis, keep walls at least 1.3 µm apart, meet faces squarely,
+all vessels together with four aims: stay on the image axis, keep walls 3.3 µm apart, meet faces squarely,
 and never bend tighter than the vessel allows.
+
+The aim is 3.3 µm and not the 3 µm of rule 12 because the `.mvcad` keeps about every third point of a centerline, which
+cuts bends a little short. The smoothing starts at 1.3 µm and widens the gap once the bends have settled: the full
+push from the start folded a tight loop. On an InVivo1 rebuild this took the places under 3 µm from 88 to 1, with
+the same Euler number and the tightest bend at 1.65.
 
 Step 10 then checks:
 
@@ -294,6 +300,12 @@ Step 10 then checks:
 - **Loops.** Decide on every loop with a hole under 3.5 µm: either drop the link, if the image shows two walls
   touching (`edits/drop_links.json`: `{"frame": "model", "links": [{"at": [x, y, z]}]}`, then rerun 09), or keep it
   and lower the rounding there (`edits/roundings.json`, read by step 12).
+- **Clearance.** Every place where two vessels are closer than 3 µm, wall to wall (rule 12), closest first, in
+  `checks.json` (`close`) and `views/check_*`. The start of a fork does not count. Step 09 has already pushed the
+  vessels apart, so what is left is usually a false connection, one vessel drawn twice, or two branches that leave a
+  junction side by side: look at the image and fix the
+  graph (`uncross`, `cut` or `delete`). If both vessels are real, draw one of them a little to the side (`cut` it and add
+  a `line`). Rerun from 03. `verify` measures the clearance again on the finished model.
 - **Room between openings** and the **Euler number** the mesh must have (below).
 
 ### 7. Give the openings room (`11_spread`)
@@ -341,7 +353,8 @@ reference (the mask surface and the slice slider from step 01); the right panel 
 
 ### Resolving flags
 
-`node mvcad.mjs flags CASE` prints every open flag of `review/flags.json`. For each one:
+`node mvcad.mjs flags CASE` prints every open flag of `review/flags.json` and marks them as seen. Tell
+the human when you start on one, with `node mvcad.mjs flags CASE --working ID`: the viewer shows it on the flag. For each one:
 
 1. **Go to the place.** Read the note, the segment, the nearest junction and the slice. Look at the image there: a few
    slices of `reference/stack/` on both sides, and `work/image.npy` or `mask.npy` along depth. If the flag was made on
@@ -357,6 +370,7 @@ reference (the mask surface and the slice slider from step 01); the right panel 
    | Too wide or too narrow | Look at the reading of step 08 there; usually a wrong junction or label nearby, so fix that first |
    | Artery and vein swapped | `edits/labels.json` |
    | A small loop, or a junction that is too fat | `edits/drop_links.json`, `edits/roundings.json` |
+   | Two vessels too close | See Clearance in [step 6](#6-final-centerlines-and-their-checks-09_centerlines-10_checks) |
    | Two openings too close | `--need` and `--len` of step 11 |
    | A kink or a sharp bend | Usually a wrong path: `cut` it and `trace` the real one |
    | A wrong box or mesh size | That is the human's to set, in the Domain panel. Say so in the answer |
@@ -368,6 +382,19 @@ reference (the mask surface and the slice slider from step 01); the right panel 
 4. **Look** at the place again in the new stage, and make a view of it when the change is not obvious.
 5. **Answer**, one flag at a time: `node mvcad.mjs flags CASE --reply ID "cut the bridge in edits/25_review.json"`. When
    you leave it as it is, add `--status wontfix` and the evidence. Only the human resolves a flag.
+
+**Edits by the human.** In the viewer's Edits section the human changes a diameter or removes a vessel. `flags` lists it
+as an EDIT, and the change is already saved: a diameter in `edits/diameters.json` (step 08 uses it instead of the fitted
+one), a removal as a `delete` in `edits/NN_human.json` (step 03). Keep what the human decided, and do the rest of the work:
+
+- Rebuild from the step that the flag names, and check that the edit hit the right vessel (it goes by position).
+- After a removal, look at both ends. The flag names the segments that met the vessel there. Two of them are now one
+  vessel, which gets one diameter; a vessel that lost its supply or its drain has to be joined, or removed too. Check the
+  labels and the flow order (rule 2) around it.
+- After a new diameter, check its neighbors: an arteriole does not widen at a split, a venule does not narrow at a merge.
+- Say in the answer what you changed around it. If an edit cannot stay (a dead end, a broken flow order), do not drop it
+  silently: say why and propose another way.
+- An edit marked as taken back is no longer in the file: rebuild from the same step.
 
 A flag often points at one case of a general fault. Look for the same shape elsewhere and say what you found.
 
@@ -396,6 +423,7 @@ Report the numbers, and say plainly what was not checked.
 | Small loops still open | `verify`: Euler number of the graph vs the mesh | Equal to the graph | 2 loops filled | −262 both |
 | Vessels joined where they only cross | `07_audit` | 0 left; every remaining split, merge, split explained | not run | 103 fixed, 0 left |
 | Dead ends inside the box | `03_graph` stats, `verify` | 0: every free end is an opening | 0 | 0 |
+| Clearance between vessels | `10_checks`, `verify` | 3 µm wall to wall, except where they join | not measured | 106 places closer, 35 under 1.3 µm |
 | Room around each opening | `10_checks`, `11_spread` | Rim + 2 µm, no overlaps | 2.0 µm, 0 overlaps | 0 overlaps, 4.1 µm |
 | Openings flush and round | `verify` | Off the face by 0 | | radius max/min ≤ 1.10 |
 | Centerline on image signal | `verify` (on the mask of step 01) | Far above a shifted copy | 99.1% against 35% | 98.6% against 41% |

@@ -269,7 +269,7 @@ class Geo:
         I, J = Q[:, 0], Q[:, 1]
         if not len(I):
             return I, J
-        keep = geo_filter(I.astype(np.int64), J.astype(np.int64), s.start, s.nbr, s.wt, GEO * (R[I] + R[J]) + 2.0)
+        keep = geo_filter(I.astype(np.int64), J.astype(np.int64), s.start, s.nbr, s.wt, GEO * (R[I] + R[J] + max(0., gap - 1.3)) + 2.0)
         return I[keep], J[keep]
 
     # storage

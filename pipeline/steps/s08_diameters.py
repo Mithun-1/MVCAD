@@ -14,6 +14,7 @@ Ported from v2/measure.py and v2/diam.py.
 """
 from __future__ import annotations
 
+import json
 from collections import Counter
 
 import numpy as np
@@ -228,6 +229,34 @@ def fit(sn, M, F, cap, log):
                 flipped=np.array(flipped, int))
 
 
+def set_by_hand(case, sn, fr, D, log):
+    """edits/diameters.json {"frame": "model", "segments": [{"at": [x, y, z], "d": um}]}: the segment nearest each point gets
+    that diameter instead of the fitted one, in the order of the list. A vessel that the human removed later (a delete in
+    edits/NN_human.json at the same place) is skipped, or its diameter would go to a neighbor. Returns the segments and how many found none."""
+    path = case.edits / 'diameters.json'
+    if not path.exists():
+        return set(), 0
+    d = json.loads(path.read_text(encoding='utf-8'))
+    gone = [np.array(e['at'], float) for f in case.edits.glob('*_human.json') for e in json.loads(f.read_text(encoding='utf-8'))['edits']
+            if e['op'] == 'delete']
+    done, failed = set(), 0
+    for e in d.get('segments', []):
+        p = np.array(e['at'], float)
+        if any(np.linalg.norm(p - q) < 5 for q in gone):
+            continue
+        p = fr.to_vol(p) if d.get('frame', 'model') == 'model' else p
+        far = [np.linalg.norm(s['P'] - p, axis=1).min() for s in sn.S]
+        q = int(np.argmin(far))
+        if far[q] > 10:
+            failed += 1
+            log('diameters.json: no segment within 10 um of', e['at'])
+            continue
+        log('segment %d set by hand: %.2f um, fitted %.2f' % (q, e['d'], D[q]))
+        D[q] = float(e['d'])
+        done.add(q)
+    return done, failed
+
+
 def run(case: Case, args=None):
     log = Log(case, ID)
     fr = case.frame()
@@ -243,15 +272,18 @@ def run(case: Case, args=None):
         if F is None:
             log('no first flow (labels missing): fitting the readings only, without the flow-tree rules')
         R = fit(sn, M, F, getattr(args, 'cap', 6.), log)
+        hand, lost = set_by_hand(case, sn, fr, R['D'], log)
         save(case.w('diam.npz'), R)
         D, Dm = R['D'], R['Dm']
         flags = {q: 'D %.1f vs image %.1f' % (D[q], Dm[q]) for q in range(len(D))
-                 if np.isfinite(Dm[q]) and abs(np.log(D[q] / Dm[q])) > np.log(1.3) and R['L'][q] > 10}
+                 if np.isfinite(Dm[q]) and abs(np.log(D[q] / Dm[q])) > np.log(1.3) and R['L'][q] > 10 and q not in hand}
         cls = np.array(R['cls'])
         st.centerlines(seg_polylines(sn, fr, D=D, flags=flags), measured=int(np.isfinite(Dm).sum()), segments=len(D),
                        D_min=round(float(D.min()), 2), D_max=round(float(D.max()), 2),
                        D_cap_median=round(float(np.median(D[cls == '-'])), 2) if (cls == '-').any() else None,
-                       flow_rules=F is not None, flipped=len(R['flipped']), flagged=len(flags))
+                       flow_rules=F is not None, flipped=len(R['flipped']), flagged=len(flags), set_by_hand=len(hand))
+        if lost:
+            st.notes('%d entries of edits/diameters.json found no vessel within 10 um: see work/log.txt.' % lost)
     log.close()
 
 

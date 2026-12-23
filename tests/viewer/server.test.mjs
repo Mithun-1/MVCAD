@@ -132,6 +132,7 @@ test('flags round trip, atomic file, unknown fields kept', async () => {
   const file = join(caseDir, 'review', 'flags.json');
   const data = JSON.parse(await readFile(file, 'utf8'));
   data.flags[0].agent_field = 42;
+  data.flags[0].seen = data.flags[0].working = '2026-12-20T00:00:00Z';
   data.flags[0].status = 'addressed';
   data.flags[0].replies.push({ author: 'agent', created: '2026-12-20T00:00:00Z', text: 'split it' });
   data.top_level = 'also kept';
@@ -140,16 +141,53 @@ test('flags round trip, atomic file, unknown fields kept', async () => {
   assert.equal(patched.status, 200);
   assert.equal(patched.json.status, 'resolved');
   assert.equal(patched.json.agent_field, 42);
+  assert.ok(!patched.json.working, 'done, so nobody works on it');
   assert.equal(patched.json.extra, 'kept');
   assert.deepEqual(patched.json.replies.map((r) => r.author), ['agent', 'human']);
   const after = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(after.top_level, 'also kept');
   assert.equal(after.flags[0].id, c.id);
+  assert.ok(after.flags[0].seen);
+  assert.ok(!(await request(`/api/flags/${c.id}`, { method: 'PATCH', body: { status: 'open' } })).json.seen, 'reopened: the agent has not seen it yet');
   assert.equal((await request('/api/flags/f_nope', { method: 'PATCH', body: { status: 'open' } })).status, 404);
   assert.equal((await request(`/api/flags/${c.id}`, { method: 'PATCH', body: { status: 'bad' } })).status, 400);
   // concurrent posts are all kept
   await Promise.all([1, 2, 3, 4, 5].map((i) => request('/api/flags', { method: 'POST', body: { text: `n${i}` } })));
   assert.equal((await request('/api/flags')).json.flags.length, 6);
+});
+
+test('edits: saved for the pipeline and as a flag, replaced, undone', async () => {
+  const read = async (f) => JSON.parse(await readFile(join(caseDir, f), 'utf8'));
+  const post = (body) => request('/api/edits', { method: 'POST', body: { stage: 's1', segment: 7, position: [1, 2, 3], was: 5.4, ...body } });
+  assert.equal((await post({ op: 'grow' })).status, 400);
+  assert.equal((await post({ op: 'diameter', d: 0 })).status, 400);
+  assert.equal((await post({ op: 'remove', position: [1, 2] })).status, 400);
+  const a = (await post({ op: 'diameter', d: 6 })).json;
+  const b = (await post({ op: 'diameter', d: 6.5 })).json;
+  assert.equal(b.id, a.id, 'a second new diameter replaces the first');
+  assert.equal(b.text, 'Set the diameter of segment 7 to 6.5 µm (was 5.4 µm).');
+  assert.deepEqual((await read('edits/diameters.json')).segments.map((s) => [s.at, s.d]), [[[1, 2, 3], 6.5]]);
+  // removals go after the edits that exist
+  await writeFile(join(caseDir, 'edits', '26_audit.json'), '[]');
+  const c = (await post({ op: 'remove', label: 'C', ends: [{ at: [0, 0, 0], segments: [4, 5] }, { at: [9, 0, 0], segments: [], opening: true }] })).json;
+  assert.equal(c.edit.file, 'edits/27_human.json');
+  assert.match(c.text, /Removed segment 7 \(label C, 5.4 µm\)\. At \[0, 0, 0\] it met segments 4, 5\. .*was an opening\. Check whether/);
+  await post({ op: 'remove', segment: 8, position: [4, 5, 6] });
+  const file = await read('edits/27_human.json');
+  assert.equal(file.frame, 'model');
+  assert.deepEqual(file.edits.map((e) => [e.op, e.whole, e.at]), [['delete', true, [1, 2, 3]], ['delete', true, [4, 5, 6]]]);
+  // undo: gone when nobody has seen it, else the agent is told
+  assert.equal((await request(`/api/edits/${a.id}`, { method: 'DELETE' })).status, 200);
+  await assert.rejects(read('edits/diameters.json'));
+  const flags = await read('review/flags.json');
+  assert.ok(!flags.flags.some((f) => f.id === a.id));
+  Object.assign(flags.flags.find((f) => f.id === c.id), { seen: '2026-12-20T00:00:00Z', status: 'addressed' });
+  await writeFile(join(caseDir, 'review', 'flags.json'), JSON.stringify(flags));
+  const undone = (await request(`/api/edits/${c.id}`, { method: 'DELETE' })).json;
+  assert.ok(undone.edit.undone && undone.status === 'open' && !undone.seen);
+  assert.equal(undone.replies.at(-1).text, 'Undone: the vessel stays.');
+  assert.equal((await read('edits/27_human.json')).edits.length, 1);
+  assert.equal((await request(`/api/edits/${c.id}`, { method: 'DELETE' })).status, 404);
 });
 
 test('case files are read-only, typed, and traversal is blocked', async () => {
