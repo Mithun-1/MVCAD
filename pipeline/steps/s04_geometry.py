@@ -204,6 +204,8 @@ def wide_exits(g, log):
         inner = s < min(5 * r, s[-1] * .8)
         for s1 in np.arange(1.2 * r, min(4.5 * r, .8 * s[-1]), .35 * r):
             j = int(np.searchsorted(s, st + s1))
+            if j >= len(P):        # the whole curve is shorter than this arc
+                break
             j0 = max(0, j - 3)
             tb = P[min(j + 3, len(P) - 1)] - P[j0]
             tb /= norm(tb)
