@@ -1,5 +1,5 @@
 // node --test tests/viewer/server.test.mjs
-// The viewer server API: case PUT validation, comments round trip, views, build, events, file serving.
+// The viewer server API: case PUT validation, flags round trip, views, build, events, file serving.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -112,31 +112,31 @@ test('case GET and PUT validation keeps unknown fields', async () => {
   assert.equal((await request('/api/case', { method: 'PUT', body: { Lstar_um: null } })).status, 200);
 });
 
-test('comments round trip, atomic file, unknown fields kept', async () => {
-  assert.deepEqual((await request('/api/comments')).json, { comments: [] });
-  assert.equal((await request('/api/comments', { method: 'POST', body: { text: '   ' } })).status, 400);
-  assert.equal((await request('/api/comments', { method: 'POST', body: { text: 'x', status: 'maybe' } })).status, 400);
-  assert.equal((await request('/api/comments', { method: 'POST', body: { text: 'x', position: [1, 2] } })).status, 400);
-  const created = await request('/api/comments', {
+test('flags round trip, atomic file, unknown fields kept', async () => {
+  assert.deepEqual((await request('/api/flags')).json, { flags: [] });
+  assert.equal((await request('/api/flags', { method: 'POST', body: { text: '   ' } })).status, 400);
+  assert.equal((await request('/api/flags', { method: 'POST', body: { text: 'x', status: 'maybe' } })).status, 400);
+  assert.equal((await request('/api/flags', { method: 'POST', body: { text: 'x', position: [1, 2] } })).status, 400);
+  const created = await request('/api/flags', {
     method: 'POST',
     body: { text: ' this junction looks like a crossing ', position: [232.6, 28.1, 197.5], panel: 'model', stage: 's1', view: 'overview', segment: 17, camera: { target: [0, 0, 0] }, extra: 'kept' },
   });
   assert.equal(created.status, 201);
   const c = created.json;
-  assert.match(c.id, /^c_\d{8}T\d{6}_[0-9a-f]{4}$/);
+  assert.match(c.id, /^f_\d{8}T\d{6}_[0-9a-f]{4}$/);
   assert.equal(c.status, 'open');
   assert.equal(c.author, 'human');
   assert.equal(c.text, 'this junction looks like a crossing');
   assert.deepEqual(c.replies, []);
   // the agent edits the file by hand: adds a field and a reply
-  const file = join(caseDir, 'review', 'comments.json');
+  const file = join(caseDir, 'review', 'flags.json');
   const data = JSON.parse(await readFile(file, 'utf8'));
-  data.comments[0].agent_field = 42;
-  data.comments[0].status = 'addressed';
-  data.comments[0].replies.push({ author: 'agent', created: '2026-12-20T00:00:00Z', text: 'split it' });
+  data.flags[0].agent_field = 42;
+  data.flags[0].status = 'addressed';
+  data.flags[0].replies.push({ author: 'agent', created: '2026-12-20T00:00:00Z', text: 'split it' });
   data.top_level = 'also kept';
   await writeFile(file, JSON.stringify(data));
-  const patched = await request(`/api/comments/${c.id}`, { method: 'PATCH', body: { status: 'resolved', reply: 'thanks' } });
+  const patched = await request(`/api/flags/${c.id}`, { method: 'PATCH', body: { status: 'resolved', reply: 'thanks' } });
   assert.equal(patched.status, 200);
   assert.equal(patched.json.status, 'resolved');
   assert.equal(patched.json.agent_field, 42);
@@ -144,12 +144,12 @@ test('comments round trip, atomic file, unknown fields kept', async () => {
   assert.deepEqual(patched.json.replies.map((r) => r.author), ['agent', 'human']);
   const after = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(after.top_level, 'also kept');
-  assert.equal(after.comments[0].id, c.id);
-  assert.equal((await request('/api/comments/c_nope', { method: 'PATCH', body: { status: 'open' } })).status, 404);
-  assert.equal((await request(`/api/comments/${c.id}`, { method: 'PATCH', body: { status: 'bad' } })).status, 400);
+  assert.equal(after.flags[0].id, c.id);
+  assert.equal((await request('/api/flags/f_nope', { method: 'PATCH', body: { status: 'open' } })).status, 404);
+  assert.equal((await request(`/api/flags/${c.id}`, { method: 'PATCH', body: { status: 'bad' } })).status, 400);
   // concurrent posts are all kept
-  await Promise.all([1, 2, 3, 4, 5].map((i) => request('/api/comments', { method: 'POST', body: { text: `n${i}` } })));
-  assert.equal((await request('/api/comments')).json.comments.length, 6);
+  await Promise.all([1, 2, 3, 4, 5].map((i) => request('/api/flags', { method: 'POST', body: { text: `n${i}` } })));
+  assert.equal((await request('/api/flags')).json.flags.length, 6);
 });
 
 test('case files are read-only, typed, and traversal is blocked', async () => {
@@ -166,7 +166,7 @@ test('case files are read-only, typed, and traversal is blocked', async () => {
   assert.ok([403, 404].includes(link.status), 'symlink out of the case is refused');
   assert.equal((await request('/case/stages/s1.json', { method: 'PUT', body: {} })).status, 405);
   assert.equal((await request('/api/info', { headers: { host: 'evil.example:80' } })).status, 403);
-  assert.equal((await request('/api/comments', { method: 'POST', body: { text: 'x' }, headers: { origin: 'https://evil.example' } })).status, 403);
+  assert.equal((await request('/api/flags', { method: 'POST', body: { text: 'x' }, headers: { origin: 'https://evil.example' } })).status, 403);
 });
 
 test('stages, references and views', async () => {

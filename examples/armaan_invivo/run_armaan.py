@@ -14,7 +14,7 @@ spaces. The case goes to cases/InVivo1 in the kit unless --case is given. What i
   5. with --coarse SIZE (default 1.1) builds a coarse mesh for the viewer (needs the engine: node mvcad.mjs).
 
 Then open it:  node mvcad.mjs serve cases/InVivo1   (or the --case folder).
-An existing case is kept (its edits and comments too) unless --fresh.
+An existing case is kept (its edits and flags too) unless --fresh.
 """
 from __future__ import annotations
 

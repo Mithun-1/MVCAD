@@ -122,7 +122,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.fill('#comment-text', 'e2e: is this junction real?');
     await page.click('#comment-save');
     await page.waitForFunction(() => window.__mvcad.state.comments.some((c) => c.text === 'e2e: is this junction real?'));
-    const saved = JSON.parse(await readFile(join(caseDir, 'review', 'comments.json'), 'utf8')).comments.find((c) => c.text === 'e2e: is this junction real?');
+    const saved = JSON.parse(await readFile(join(caseDir, 'review', 'flags.json'), 'utf8')).flags.find((c) => c.text === 'e2e: is this junction real?');
     assert.equal(saved.segment, probe.segment);
     assert.equal(saved.stage, stageId);
     assert.equal(saved.status, 'open');
@@ -131,7 +131,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await shot(page, '03_probe_comment.png');
 
     // Flags panel open: the cursor is a flag
-    assert.equal(await state(page, 's.panel'), 'comments');
+    assert.equal(await state(page, 's.panel'), 'flags');
     assert.match(await page.locator('#right-host canvas').evaluate((c) => getComputedStyle(c).cursor), /url\(.*crosshair/);
     const [px, py] = await page.evaluate((p) => window.__mvcad.right.project(p), probe.position);
     await page.mouse.click(box.x + px, box.y + py + 2);
@@ -242,7 +242,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
       await page.waitForFunction(() => window.__mvcad.state.page === 'slice');
       await shot(page, '09_view_slice_overlay.png');
       // flags can be planted on the slice too
-      await page.click('#ribbon [data-panel="comments"]');
+      await page.click('#ribbon [data-panel="flags"]');
       await page.locator('#slice-host canvas').click({ position: { x: 200, y: 500 } });
       assert.equal(await state(page, 's.draft?.panel'), 'slice');
       assert.ok(await page.isVisible('#left-panel #flag-note'));
@@ -269,7 +269,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
 
     // a typed point, like Tecplot's Probe At
     await page.click('#ribbon [data-panel="build"]'); // pressing the open panel's button would close it
-    await page.click('#ribbon [data-panel="comments"]');
+    await page.click('#ribbon [data-panel="flags"]');
     const target = await page.evaluate(() => { const b = window.__mvcad.state.case.domain; return b.max.map((v, k) => Math.round((v + b.min[k]) / 2)); });
     for (const [k, a] of ['x', 'y', 'z'].entries()) await page.fill(`#probe-at-${a}`, String(target[k]));
     await page.click('#probe-at-go');
@@ -280,7 +280,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.click('#ribbon [data-panel="stages"]');
 
     // comments panel: resolve one
-    await page.click('#ribbon [data-panel="comments"]');
+    await page.click('#ribbon [data-panel="flags"]');
     await page.click('#comment-filter button[data-value="all"]');
     await page.locator('#comment-list .comment-item').first().click();
     await shot(page, '11_comments.png');
@@ -316,15 +316,15 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     stages.stages.push({ id: '05_live', title: 'Live update', kind: 'centerlines', file: '05_live.json', status: 'done', notes: 'written while the viewer was open' });
     await writeFile(join(caseDir, 'stages', 'stages.json'), JSON.stringify(stages));
     await page.waitForFunction(() => window.__mvcad.state.stages.some((s) => s.id === '05_live'), null, { timeout: 15000 });
-    const comments = JSON.parse(await readFile(join(caseDir, 'review', 'comments.json'), 'utf8'));
-    const mine = comments.comments.find((x) => x.text === 'e2e: is this junction real?');
+    const comments = JSON.parse(await readFile(join(caseDir, 'review', 'flags.json'), 'utf8'));
+    const mine = comments.flags.find((x) => x.text === 'e2e: is this junction real?');
     mine.status = 'addressed';
     mine.replies.push({ author: 'agent', created: new Date().toISOString(), text: 'e2e: split it in 05_live' });
-    await writeFile(join(caseDir, 'review', 'comments.json'), JSON.stringify(comments));
+    await writeFile(join(caseDir, 'review', 'flags.json'), JSON.stringify(comments));
     await page.waitForFunction(() => window.__mvcad.state.comments.some((c) => c.replies?.some((r) => r.text === 'e2e: split it in 05_live')), null, { timeout: 15000 });
     await page.click('.stage-row[data-id="05_live"]');
     await page.waitForFunction(() => window.__mvcad.state.perf.stage?.id === '05_live');
-    await page.click('#ribbon [data-panel="comments"]');
+    await page.click('#ribbon [data-panel="flags"]');
     await page.click('#comment-filter button[data-value="all"]');
     await shot(page, '13_live_reload.png');
 

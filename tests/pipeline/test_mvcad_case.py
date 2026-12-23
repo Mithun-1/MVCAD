@@ -34,7 +34,7 @@ class CaseTest(unittest.TestCase):
         self.assertEqual(d['name'], 'T')
         self.assertEqual(d['grid']['N'], [250, 76, 250])
         self.assertEqual(mc.read_stages(self.case), [])
-        self.assertEqual(mc.read_comments(self.case), [])
+        self.assertEqual(mc.read_flags(self.case), [])
         # init again keeps what is there and merges new fields
         mc.init_case(self.case, Lstar_um=5.2)
         d = mc.read_case(self.case)
@@ -158,19 +158,19 @@ class CaseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             mc.write_view(self.case, {'id': 'ok', 'layout': 'grid'})
 
-    def test_comments(self):
-        c = mc.add_comment(self.case, 'blob here?', position=[1, 2, 3], author='human', stage='04_geometry')
-        self.assertEqual([x['id'] for x in mc.open_comments(self.case)], [c['id']])
+    def test_flags(self):
+        c = mc.add_flag(self.case, 'blob here?', position=[1, 2, 3], author='human', stage='04_geometry')
+        self.assertEqual([x['id'] for x in mc.open_flags(self.case)], [c['id']])
         r = mc.reply(self.case, c['id'], 'dissolved it in edits/21.json')
         self.assertEqual(r['status'], 'addressed')
         self.assertEqual(r['replies'][-1]['text'], 'dissolved it in edits/21.json')
-        self.assertEqual(mc.open_comments(self.case), [])
-        mc.set_comment_status(self.case, c['id'], 'resolved')
-        self.assertEqual(mc.read_comments(self.case, 'resolved')[0]['id'], c['id'])
+        self.assertEqual(mc.open_flags(self.case), [])
+        mc.set_flag_status(self.case, c['id'], 'resolved')
+        self.assertEqual(mc.read_flags(self.case, 'resolved')[0]['id'], c['id'])
         with self.assertRaises(KeyError):
             mc.reply(self.case, 'nope', 'x')
         with self.assertRaises(ValueError):
-            mc.set_comment_status(self.case, c['id'], 'maybe')
+            mc.set_flag_status(self.case, c['id'], 'maybe')
 
     def test_tubes_mesh(self):
         d = mc.centerlines_from_polylines([[[0, 0, 0], [10, 0, 0]], [[10, 0, 0], [10, 10, 0]]], diameters=[4, 2])

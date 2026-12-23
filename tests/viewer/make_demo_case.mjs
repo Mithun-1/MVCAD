@@ -6,7 +6,7 @@
 // flagged), 02 the project's final centerlines, 03 a tube surface preview (mesh), 04 the full build
 // (pending). Reference: a synthetic "mask surface" STL (jittered fat tubes + blobs + stubs that the
 // model does not have) and a synthetic 36-slice PNG stack in Armaan's frame. Plus two agent views,
-// one custom page and one answered comment.
+// one custom page and one answered flag.
 import { mkdir, writeFile, copyFile, rm } from 'node:fs/promises';
 import { join, basename, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -281,15 +281,15 @@ export async function makeDemoCase(projectPath, out) {
   await copyFile(join(here, 'demo_page_diameters.html'), join(out, 'views', 'diameters', 'index.html'));
   await writeFile(join(out, 'views', 'diameters.json'), JSON.stringify({ id: 'diameters', title: 'Diameter histogram', layout: 'page', notes: 'Custom page made by the agent: diameters of the latest centerline stage by label.' }, null, 2));
 
-  // ---------- one answered comment
+  // ---------- one answered flag
   if (b0)
     await writeFile(
-      join(out, 'review', 'comments.json'),
+      join(out, 'review', 'flags.json'),
       JSON.stringify(
         {
-          comments: [
+          flags: [
             {
-              id: 'c_20261219T231500_ab12',
+              id: 'f_20261219T231500_ab12',
               created: t(12),
               author: 'human',
               status: 'addressed',

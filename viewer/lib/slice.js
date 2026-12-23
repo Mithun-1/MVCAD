@@ -458,6 +458,7 @@ export class SliceView {
       if (Math.hypot(px + FLAG_CLOTH[0] * k - x, py + FLAG_CLOTH[1] * k - y) < 9) return this.onPin?.(pin);
     }
     const [c, r] = this.toImage(x, y);
+    if (c < -0.5 || r < -0.5 || c > this.frame.width - 0.5 || r > this.frame.height - 0.5) return; // beside the image
     const position = this.frame.toModel(c, r, this.index);
     const info = { position, col: c, row: r, slice: this.index, intensity: this.intensity(c, r) };
     if (this.cl) {

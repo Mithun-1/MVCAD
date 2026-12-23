@@ -8,7 +8,7 @@ the viewer and the commands; this guide is about getting the geometry right.
 ## Start here
 
 A geometry is finished when the wall mesh and the centerlines come from the same model, the human reviewer has no
-open comments, and every check in [Checks and limits](#checks-and-limits) passes. Compare yours with the
+open flags, and every check in [Checks and limits](#checks-and-limits) passes. Compare yours with the
 [worked examples](#worked-examples) and the [lab's reference geometries](#reference-geometries-what-cfd-ready-looks-like).
 
 Work in a case folder (`cases/<name>/`). Never write into the folder that holds the images, and never edit a lab
@@ -64,10 +64,43 @@ searches in steps 04 and 09 are much slower. The engine needs only Node 22 (preb
 
 ## Inputs and frame
 
+`node mvcad.mjs status cases/MyNet` says at any time which step comes next.
+
 Settle the pixel size, the axes and the box before anything else. Every later file carries them, and changing them
 late means redoing everything after step 01.
 
-### From an image stack
+### Set up the TIFF reference
+
+The reference is what the human compares the model with, and what every later step reads. Do it in this order:
+
+1. **Look at the files.** `python tools/stack_setup.py PATH` (a folder of single-slice TIFFs, one multi-page TIFF or a
+   `.npy`) prints the slices, the channels, the grey levels, whether it looks like a mask or raw brightness, and the
+   pixel size and spacing when the file carries them in µm. It never writes to the image folder.
+2. **Settle what is missing.** Channel (`--channel 2`, or `--pages 1::2` when channels take turns page by page), pixel
+   size and slice spacing. Ask the human, or find the paper. If a value has to be assumed, write that in the frame
+   `note` and in the report.
+3. **Write the frame and a first box.**
+
+   ```bash
+   python tools/stack_setup.py PATH --case cases/MyNet --pixel 1 --spacing 1.5 --channel 2
+   ```
+
+   This sets `frame.image_to_model` (x = column, y = slice, z = up the image) and, when the case has no domain yet, a box
+   about 10 µm past the image. It prints the numbers to type in the Domain panel for that box. If the slices are not the
+   shortest side, write the matrix by hand ([The frame](#the-frame)).
+4. **Run step 01**, with the command the tool printed:
+   `python pipeline/run.py cases/MyNet --step 01 --stack PATH --mode mask --channel 2`. It writes `reference/stack/` (one
+   PNG per slice, the raw image) and `reference/mask_surface.stl`, and lists both in `reference/references.json`.
+5. **Check it in the viewer**, before step 02. In *In-Vivo*, turn on the TIFF slice and the 3D raw STL mesh together
+   and move the slice slider. The vessels in the slice, in its *Binary* version and in the surface must sit on top of each
+   other, the slices must run in the right order (a vessel moves smoothly from one to the next), and vessels must
+   be about as deep as they are wide; if all of them are flattened or stretched along y, the slice spacing is wrong.
+   `work/log.txt` gives the room between the image and each face, and warns when the image sticks out of the box.
+
+When the human changes the box in the Domain panel, the image stays where the frame puts it. Check the room again
+and rerun from step 01; if the box became too small, change the frame offsets or ask for a larger one.
+
+### From an image stack: what to watch for
 
 - Find the vessel channel and the slice order. In the Hernandez stack the vessel channel is every second page,
   starting from the second (`--pages 1::2`). A folder of single-slice TIFFs is read in the order of the number in
@@ -109,8 +142,8 @@ Inside the pipeline, arrays are (depth, row, column) on 1 µm cubes (the "volume
 
 ### Box and solver grid
 
-`case.json` `domain` is the box, `min` at `[0, 0, 0]`. The human sets it, with L* and the mesh size, on the viewer's
-input page; propose one and say so until they do. Choose sides that the solver grid can meet exactly with cubic
+`case.json` `domain` is the box, `min` at `[0, 0, 0]`. The human sets it in the viewer's Domain
+panel, as Lx, L*, Nx, Ny and Nz (Ly and Lz follow); propose one and say so until they do. Choose sides that the solver grid can meet exactly with cubic
 cells:
 
 - NX cells along Lx, NZ = NX × Lz / Lx, and NY − 1 = NX × Ly / Lx. All three must be whole numbers.
@@ -304,33 +337,69 @@ reference (the mask surface and the slice slider from step 01); the right panel 
   accepted rounds are kept as `views/audit_<edit file>_*`): a camera on the place, the stage on the right, the mask
   on the left, and a note saying what to judge. Add your own views for anything else the human should see (a
   diameter jump, a vessel near a face, a removed dead end), with `tools/mvcad_case.py` `focus_view`.
-- The human probes points and leaves comments. Read them with `python tools/mvcad_case.py comments CASE`, fix the
-  cause with an edit, a label or a parameter, rerun from the step it affects, and answer:
-  `python tools/mvcad_case.py reply CASE <id> "cut the bridge in edits/25_review.json; see stage 03"`. Only the
-  human resolves a comment.
-- A comment's position is in the model frame, so it can go straight into a model-frame edit file.
+- The human presses *Flags* and clicks on what looks wrong, with or without a note.
+
+### Resolving flags
+
+`node mvcad.mjs flags CASE` prints every open flag of `review/flags.json`. For each one:
+
+1. **Go to the place.** Read the note, the segment, the nearest junction and the slice. Look at the image there: a few
+   slices of `reference/stack/` on both sides, and `work/image.npy` or `mask.npy` along depth. If the flag was made on
+   an earlier stage, its segment id belongs to that stage's file.
+2. **Decide what is wrong** and make the smallest change that fixes the cause:
+
+   | What the human sees | Change |
+   | --- | --- |
+   | Two vessels joined that only cross | `uncross`, or `cut` for a link between them (`edits/NN_review.json`) |
+   | A + junction or a blob | `dissolve` |
+   | A vessel that is not in the image, or a stub to a face | `delete` or `cutbranch` |
+   | A missing vessel or a gap | `trace` along the bright path, or `line` |
+   | Too wide or too narrow | Look at the reading of step 08 there; usually a wrong junction or label nearby, so fix that first |
+   | Artery and vein swapped | `edits/labels.json` |
+   | A small loop, or a junction that is too fat | `edits/drop_links.json`, `edits/roundings.json` |
+   | Two openings too close | `--need` and `--len` of step 11 |
+   | A kink or a sharp bend | Usually a wrong path: `cut` it and `trace` the real one |
+   | A wrong box or mesh size | That is the human's to set, in the Domain panel. Say so in the answer |
+
+   Put the flag's id in the edit's `why`. The position is in the model frame, so it goes into the edit as it is.
+3. **Rebuild** from the step that reads the change (graph edits: 03; labels: 05; `drop_links`: 09; `roundings`: 12), to 12:
+   `python pipeline/run.py CASE --from 03`. Read the log: an edit that found nothing to act on is listed in
+   `failed_edits`. Check that no dead end or new piece appeared.
+4. **Look** at the place again in the new stage, and make a view of it when the change is not obvious.
+5. **Answer**, one flag at a time: `node mvcad.mjs flags CASE --reply ID "cut the bridge in edits/25_review.json"`. When
+   you leave it as it is, add `--status wontfix` and the evidence. Only the human resolves a flag.
+
+A flag often points at one case of a general fault. Look for the same shape elsewhere and say what you found.
 
 ## Checks and limits
 
-A mesh that builds without errors can still be wrong, so run every check on the files you hand over. Report the
-numbers, and say plainly what was not checked.
+A mesh that builds without errors can still be wrong, so run every check on the files you hand over:
+
+```bash
+node mvcad.mjs verify cases/MyNet      # after the full build; about 20 s for 7.6 million triangles
+```
+
+It reads the finished surface, the `.mvcad` and what steps 07, 10 and 11 left in `work/`, prints PASS, LOOK or FAIL for each
+line of the table, and writes `model/full/verify.json`. FAIL: change the model and rebuild. LOOK: the check could not
+run, or found something that is sometimes right (a filled loop, a crossing that was kept); look at it and explain it.
+Report the numbers, and say plainly what was not checked.
 
 | Check | Where in the kit | Limit | BG1-2 | InVivo1 |
 | --- | --- | --- | --- | --- |
-| Closed surface, all triangles facing one way | not in the kit yet: count edge uses on `<name>_Mesh` | Every inner side used twice, 0 wrong | 0 wrong | 0 wrong |
-| Open sides only at openings | not in the kit yet | Same nodes as the opening sets | Same | Same |
-| Walls crossing each other | not in the kit yet | 0 pairs | 0 of 121 million tested | 0 of 34 million |
-| Triangle side | engine summary (`build.log`) | Mean under 0.4056 µm | 0.389 µm | 0.394 µm |
-| Triangle angles | engine summary | Worst above 20° | 24.9° to 107.9° | 25.1° to 106.9° |
-| Tecplot file equals the mesh | the engine writes both from one mesh | Same nodes and triangles | Same | Same |
+| Closed surface, all triangles facing one way | `verify` | Every inner side used twice, 0 wrong | 0 wrong | 0 wrong |
+| Open sides only at openings | `verify` | Same nodes as the opening sets | Same | Same |
+| Walls crossing each other | `verify` | 0 pairs | 0 of 121 million tested | 0 of 34 million |
+| Triangle side | `verify`, engine summary (`build.log`) | Mean under 0.4056 µm | 0.389 µm | 0.394 µm |
+| Triangle angles | `verify`, engine summary | Worst above 20° | 24.9° to 107.9° | 25.1° to 106.9° |
+| Tecplot file equals the mesh | `verify` (the engine writes both from one mesh) | Same nodes and triangles | Same | Same |
 | Bend radius over vessel radius | `10_checks` | Above 1.3 everywhere | 1.33 tightest | 1.35 |
-| Small loops still open | `10_checks` Euler number vs the engine's | Equal to the graph | 2 loops filled | −262 both |
+| Small loops still open | `verify`: Euler number of the graph vs the mesh | Equal to the graph | 2 loops filled | −262 both |
 | Vessels joined where they only cross | `07_audit` | 0 left; every remaining split, merge, split explained | not run | 103 fixed, 0 left |
-| Dead ends inside the box | `03_graph` stats | 0: every free end is an opening | 0 | 0 |
+| Dead ends inside the box | `03_graph` stats, `verify` | 0: every free end is an opening | 0 | 0 |
 | Room around each opening | `10_checks`, `11_spread` | Rim + 2 µm, no overlaps | 2.0 µm, 0 overlaps | 0 overlaps, 4.1 µm |
-| Openings flush and round | engine | Off the face by 0 | | radius max/min ≤ 1.10 |
-| Centerline on image signal | not in the kit yet | Far above a shifted copy | 99.1% against 35% | 98.6% against 41% |
-| By eye, every flagged place | the viewer | No open comments | | one pass |
+| Openings flush and round | `verify` | Off the face by 0 | | radius max/min ≤ 1.10 |
+| Centerline on image signal | `verify` (on the mask of step 01) | Far above a shifted copy | 99.1% against 35% | 98.6% against 41% |
+| By eye, every flagged place | the viewer | No open flags | | one pass |
 
 ### The Euler number
 
@@ -341,7 +410,8 @@ segments and b openings, the mesh should have:
 \chi = 2(V - E) - b
 ```
 
-Step 10 prints the graph's value; the engine prints the mesh's own value at the end of a build. Each unit of 2 above
+Step 10 prints the graph's value; the engine prints the mesh's own value at the end of a build, and `verify` counts it
+again and compares the two. Each unit of 2 above
 the expected value is one loop whose hole filled in. Each unit of 2 below is an extra hole or bridge between walls.
 
 BG1-2 has V 1,464, E 1,994 and b 242, so the graph gives −1,302. The mesh has −1,298, so two loops are filled: both
@@ -471,8 +541,7 @@ These parts of the lab's old scripts were left out of the kit, on purpose or bec
   no decks for now. Their conventions are kept below for later.
 - **The BG1-2 raw-stack evidence steps** (recentring on the raw image, contrast tests) and the missed-vessel
   extension along bright paths. The audit lists missed mask pieces instead; join real ones with `trace`.
-- **Mesh checks on the delivered files** (closed surface, crossing walls, centerline on image signal, decks against
-  the mesh). The engine reports triangle sizes, angles and the Euler number; the rest still needs a script.
+- **Checks of the decks against the mesh.** `verify` checks the mesh itself.
 - **Figure matching for labels** (registering the authors' figure to the model). Labels are points in
   `edits/labels.json`.
 

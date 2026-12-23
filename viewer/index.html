@@ -31,7 +31,7 @@
             <button class="ribbon-button" type="button" data-panel="stages" aria-pressed="false" title="Pipeline stages: the build steps, pick one to show"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5 2.5-2.5"/></svg><span class="ribbon-label">Stages</span></button>
           </div>
           <div class="ribbon-group" data-group="inspect">
-            <button class="ribbon-button" type="button" data-panel="comments" aria-pressed="false" title="Flags: click a vessel to read it and leave a flag for the agent"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h14l-3.5 4.5L19 13H5"/></svg><span class="ribbon-label">Flags</span><span class="ribbon-badge" id="comments-count"></span></button>
+            <button class="ribbon-button" type="button" data-panel="flags" aria-pressed="false" title="Flags: click a vessel to read it and leave a flag for the agent"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h14l-3.5 4.5L19 13H5"/></svg><span class="ribbon-label">Flags</span><span class="ribbon-badge" id="comments-count"></span></button>
           </div>
           <div class="ribbon-group" data-group="case">
             <button class="ribbon-button" type="button" data-panel="domain" aria-pressed="false" title="Computational domain: Lx, L*, grid and mesh size"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg><span class="ribbon-label">Domain</span></button>
@@ -155,7 +155,7 @@
             <div class="panel-heading"><h2>Pipeline stages</h2><span class="muted small" id="stages-note"></span></div>
             <ol class="stage-list" id="stage-list"></ol>
           </section>
-          <section class="side-panel hidden" data-panel="comments" id="panel-comments">
+          <section class="side-panel hidden" data-panel="flags" id="panel-flags">
             <div class="panel-heading"><h2>Flags</h2><div class="segmented small" id="comment-filter">
                 <button data-value="open" class="active">Open</button>
                 <button data-value="all">All</button>

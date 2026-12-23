@@ -2,7 +2,7 @@
 
 A case is one geometry being built. It is a plain folder, by default `cases/<name>/`, and it is the only thing
 the agent, the CLI and the viewer share: the agent writes stages, references and views into it, the viewer
-shows them and writes the human's comments and input-page settings back, and the CLI builds the final model
+shows them and writes the human's flags and domain settings back, and the CLI builds the final model
 from it. Nothing else is shared, so any agent in any language can take part by reading and writing these files.
 
 - All lengths are in **µm**, in the **model frame** (the frame the solver uses, set in `case.json`).
@@ -26,10 +26,12 @@ from it. Nothing else is shared, so any agent in any language can take part by r
     <id>.json           declarative extra views the agent made
     <id>/index.html     optional custom page (may import /viewer/lib/*.js)
   review/
-    comments.json       written by the viewer; read and answered by the agent
+    flags.json          written by the viewer; read and answered by the agent
+  edits/                the agent's corrections, read by the pipeline (docs/HOW_TO_BUILD_GEOMETRY.md)
+  work/                 the pipeline's own files
   model/
     <name>.mvcad        project the full build uses
-    full/               background full-fidelity build output + build_status.json
+    full/               background full-fidelity build output + build_status.json + verify.json
 ```
 
 `node mvcad.mjs init <case> [--name N] [--model FILE.mvcad]` makes this skeleton with empty lists.
@@ -59,18 +61,18 @@ from it. Nothing else is shared, so any agent in any language can take part by r
 | `domain` | The computational box, µm. `null` until set. `min` must be `[0, 0, 0]`: the kernel cuts the network at 0 and at `max`, so the model frame has its origin at the box corner. y should be the shortest side (lab rule 7). |
 | `Lstar_um` | Reference length L*, µm, or `null` until the human sets it. The full build writes `MyGeom_nondim.dat` = coordinates / L* only when it is set. |
 | `grid` | Solver grid: cell size `dx_um` and grid counts `N`. `N` is the solver's NX, NY, NZ: dx = Lx / NX, Ly = (NY - 1) dx, Lz = NZ dx. The viewer's Domain panel takes Lx and the counts and computes the rest. Each side of the domain divided by `dx_um` must be a whole number; a wrong `N` is shown as a hint, not enforced. |
-| `mesh.size_um` | Mean triangle side of the full build. The lab's maximum is 0.4056 µm (lab rule 8); 0.38-0.385 is typical. |
+| `mesh.size_um` | Mean triangle side of the full build. The lab's maximum is 0.4056 µm (lab rule 8). The mean side comes out a little above this value, so 0.38-0.385 is typical; a new case starts at 0.385. |
 | `frame` | How image pixels map to the model: `image_to_model` is 3 x 4, applied to `[col, row, slice, 1]`. Should be a rotation, not a mirror (determinant +1). |
 | `model` | The `.mvcad` project the full build uses, relative to the case folder. |
-| `output_dir` | Optional. Folder the full build saves the model in: relative to the case folder, or a full path. Default `model/full`. Set by the human on the Build page; `build --out DIR` overrides it for one run. `build_status.json` and `build.log` always stay in `model/full`. |
+| `output_dir` | Optional. Folder the full build saves the model in: relative to the case folder, or a full path. Default `model/full`. Set by the human in the Build panel; `build --out DIR` overrides it for one run. `build_status.json` and `build.log` always stay in `model/full`. |
 
-`domain`, `Lstar_um`, `grid` and `mesh.size_um` are edited by the human on the viewer's input page
+`domain`, `Lstar_um`, `grid` and `mesh.size_um` are edited by the human in the viewer's Domain panel
 (`PUT /api/case`). Read them back before each build; do not overwrite them with your own values once a human has
 set them.
 
 ### Which domain wins
 
-**The domain in case.json wins.** It is what the human set on the input page. The kernel opens a vessel end only
+**The domain in case.json wins.** It is what the human set in the Domain panel. The kernel opens a vessel end only
 where it lies exactly on a face of the project's box, so the `.mvcad` has to be made for that same box: its
 bounding box must be `0..domain.max`. If they differ, `check` reports an error and `build` refuses to run,
 with both boxes in the message. Rebuild the `.mvcad` for the case domain (vessel ends flush with the new faces,
@@ -167,13 +169,14 @@ A view the agent made for the human to look at, for example one per suspicious s
 - `views/<id>/index.html` is an optional custom page. It may import the viewer's modules from `/viewer/lib/*.js`
   and read case files from `/case/...`.
 
-## review/comments.json
+## review/flags.json
 
-Written by the viewer when the human plants a flag; read and answered by the agent.
+Written by the viewer when the human plants a flag; read and answered by the agent, with `node mvcad.mjs flags <case>`
+and `flags <case> --reply ID "text"` (or `tools/mvcad_case.py flags` and `reply`).
 
 ```json
-{ "comments": [
-  { "id": "c_20261219T231500_ab12", "created": "ISO time", "author": "human",
+{ "flags": [
+  { "id": "f_20261219T231500_ab12", "created": "ISO time", "author": "human",
     "status": "open",
     "position": [x, y, z], "panel": "model", "stage": "03_crossfix", "view": "overview", "segment": 17, "camera": {},
     "text": "this junction looks like a crossing",
@@ -182,10 +185,13 @@ Written by the viewer when the human plants a flag; read and answered by the age
 ```
 
 - `status`: `open` | `addressed` | `wontfix` | `resolved`.
-- The agent works on `open` comments, then adds a reply and sets `addressed` (or `wontfix`, with the reason).
+- The agent works on `open` flags, then adds a reply and sets `addressed` (or `wontfix`, with the reason).
   Only the human sets `resolved`, in the viewer.
 - `text` can be empty: a flag without a note means "check this place".
-- `panel`: `model` | `reference` | `slice`. `position` is in the model frame, µm.
+- `panel`: `model` | `reference` | `slice`, where the human clicked. `position` is in the model frame, µm; `segment` is an
+  id in the file of `stage`. `clip` and `slice` (`{axis, index}`, index from 0) say what they were looking at.
+- Cases made before kit 0.3 have the same list in `review/comments.json` as `{"comments": [...]}`. It is read when
+  there is no `flags.json`, and moves there with the first change.
 
 ## model/full/build_status.json
 
@@ -214,5 +220,7 @@ Written by `node mvcad.mjs build <case>` at every step; the viewer polls it.
   - `<name>.surf`: binary mesh (see `save` in `engine/network.cpp`).
   - `<name>_openings.csv`: every opening: number, face, centre, diameter, area, piece, ring nodes.
 - Output paths are relative to the case folder when the output folder is inside it, else full paths.
+- `node mvcad.mjs verify <case>` checks the result and writes `model/full/verify.json`: `state` (`passed`, `look`,
+  `failed`), `checks` (`{name, result, value, limit}`, result `pass`, `look` or `fail`) and `not_checked`.
 - A build removes the outputs of the previous build before it starts, so files left in `model/full` are never
   from an older model than `build_status.json` says.

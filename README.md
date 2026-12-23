@@ -1,8 +1,8 @@
 # MVCAD agent kit
 
 MVCAD turns an in vivo image stack of a microvessel network into a CFD-ready wall mesh. Your coding agent
-does the building; you review each stage in a viewer in your browser, click on anything that looks wrong and
-leave a comment, and the agent fixes it. At the end the full mesh is built for the solver, with Tecplot files
+does the building; you review each stage in a viewer in your browser, plant a flag on anything that
+looks wrong, and the agent fixes it. At the end the full mesh is built for the solver, with Tecplot files
 to look at.
 
 It works with any coding agent that can run commands in a folder: Claude Code, Codex, Cursor, Gemini CLI,
@@ -32,16 +32,20 @@ Apple silicon) and Linux.
    > the slices are 2 µm apart; the vessels are in channel 2.
 
 4. The agent starts the viewer. Open **http://127.0.0.1:5180** in your browser if it does not open by itself.
-   - On the **input page**, set the computational domain and L\* (and the solver grid and mesh size).
+   - In the **Domain** panel, set Lx, L\*, the solver grid (Nx, Ny, Nz) and the mesh size.
    - The **left panel** shows the in vivo reference (a surface from your stack, the slices); the **right
      panel** shows the model, stage by stage, from the centerlines to the final body.
    - Press **Flags** and click on the model to plant a flag with a note for the agent. Use the section views and the slice slider
      to compare the model with the image. The agent may add extra views of places it wants you to check.
-5. Tell the agent when you have planted flags. It reads them, fixes the model, replies to each comment, and
+5. Tell the agent when you have planted flags. It reads them, fixes the model, answers each flag, and
    you mark them resolved. Repeat until you are happy.
 6. Ask for the full build (or press **Build full model** in the viewer). The results are in
    `cases/<name>/model/full/`: `<name>_Mesh` for the solver, `MyGeom.dat` (µm) and `MyGeom_nondim.dat`
-   (divided by L\*) for Tecplot.
+   (divided by L\*) for Tecplot. The agent then checks the mesh (`verify.json` in the same folder) and reports.
+
+To go on with a case later, or with another agent, open it in the kit folder and say: *Read AGENTS.md and pick up
+`cases/<name>`.* Everything is in the case folder, so nothing depends on the earlier conversation. Your flags are in
+`cases/<name>/review/flags.json`.
 
 Your cases are kept in `cases/`. To start the viewer yourself on a case:
 

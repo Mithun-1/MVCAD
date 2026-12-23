@@ -16,6 +16,13 @@ usage: node mvcad.mjs <command> ...
         view and review files. --model copies a project in and takes the domain from its box.
   serve <case> [--port 5180] [--no-open]
         Start the review viewer at http://127.0.0.1:5180 and open the browser.
+  status <case> [--json]
+        Where the case stands and what to do next. Start here when you pick up a case.
+  flags <case> [--all] [--json] [--wait [--timeout SEC]]
+        The flags the human planted in the viewer (review/flags.json): the open ones, with the point,
+        the segment and the note. --wait returns when there is an open flag.
+  flags <case> --reply ID "text" [--status addressed|wontfix|open]
+        Answer a flag. It becomes "addressed" unless you say otherwise; only the human resolves it.
   check <case> [--json]
         Validate the case files against docs/CASE_FORMAT.md. Exit code 1 if there are errors.
   build <case> [--background] [--size UM] [--threads N] [--out DIR]
@@ -24,6 +31,9 @@ usage: node mvcad.mjs <command> ...
         Lstar_um, when L* is set), <Name>.surf and <Name>_openings.csv go to --out, else case.json
         output_dir, else <case>/model/full. build.log and build_status.json always go to
         <case>/model/full. --background returns at once; follow build_status.json.
+  verify <case> [--json]
+        Check the finished full build: closed wall, triangle quality, openings, Euler number against the
+        vessel graph, bends, crossings, open flags. Writes model/full/verify.json. Exit code 1 on a failure.
   info <file.mvcad>
         Summary of a project as JSON: points, curves, box, joints, openings, diameters.
   network info|convert|build|compile|kernel ...
@@ -36,7 +46,7 @@ usage: node mvcad.mjs <command> ...
   help
         This text.
 
-Read AGENTS.md for the case format, the review loop and the lab rules.`;
+Read AGENTS.md first: the way of working, the review loop and the lab rules.`;
 
 function options(args, flags = []) {
   const rest = [],
@@ -80,7 +90,33 @@ async function main(argv) {
     const result = await initCase(caseFolder(rest[0]), { name: opts.name, model: opts.model });
     console.log(`${result.created ? 'Made' : 'Updated'} case ${result.case.name} in ${result.dir}`);
     if (!result.case.domain)
-      console.log('Next: set the domain and L* on the viewer input page (node mvcad.mjs serve ...).');
+      console.log('Next: node mvcad.mjs status <case>. The human sets the box, L* and the grid in the Domain panel of the viewer.');
+    return;
+  }
+  if (command === 'status') {
+    const { rest, opts } = options(args, ['json']);
+    const { caseStatus, printStatus } = await import('./lib/status.mjs');
+    const status = caseStatus(caseFolder(rest[0]));
+    return opts.json ? console.log(JSON.stringify(status, null, 2)) : printStatus(status);
+  }
+  if (command === 'flags') {
+    const { rest, opts } = options(args, ['all', 'json', 'wait']);
+    const { flagsCommand } = await import('./lib/flags.mjs');
+    const dir = caseFolder(rest[0]);
+    if (!existsSync(join(dir, 'case.json'))) throw new Error(`${dir} is not a case folder`);
+    return flagsCommand(dir, { ...opts, text: rest[1], timeout: number(opts.timeout, 'timeout') });
+  }
+  if (command === 'verify') {
+    const { rest, opts } = options(args, ['json']);
+    const { verifyCase } = await import('./lib/verify.mjs');
+    const result = await verifyCase(caseFolder(rest[0]));
+    if (opts.json) console.log(JSON.stringify(result, null, 2));
+    else {
+      for (const k of result.checks) console.log(`${k.result.toUpperCase().padEnd(5)} ${k.name}: ${k.value}  (${k.limit})`);
+      for (const text of result.not_checked) console.log(`NOT CHECKED  ${text}`);
+      console.log(`\n${{ passed: 'All checks passed.', look: 'No check failed. Look at the LOOK lines and explain each one.', failed: 'Some checks failed: change the model (or the mesh size), never the mesh file, and build again.' }[result.state]} Written to model/full/verify.json`);
+    }
+    if (result.state === 'failed') process.exitCode = 1;
     return;
   }
   if (command === 'check') {

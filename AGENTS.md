@@ -22,56 +22,82 @@ What is in this folder:
 | `engine/network.cpp`, `engine/bin/` | The surface kernel and prebuilt binaries for Windows, Linux and macOS. |
 | `viewer/` | The review viewer: `viewer/server.mjs` and a static page, no build step (see `viewer/README.md`). |
 | `pipeline/` | Python steps from image stack to `.mvcad`. Each step's usage is in its docstring. |
-| `tools/mvcad_case.py` | Python helpers to write case files (stages, references, views) and to read and answer comments. |
+| `tools/mvcad_case.py` | Python helpers to write case files (stages, references, views, flags). |
+| `tools/stack_setup.py` | Reads the TIFFs and sets up the frame, the box and step 01. |
 | `tools/mvcad_file.py` | Read and write compact `.mvcad` projects as numpy columns. |
 | `docs/HOW_TO_BUILD_GEOMETRY.md` | **The build guide.** Read it before building a geometry. |
 | `docs/CASE_FORMAT.md` | The case folder contract: every file, every field. |
 | `examples/` | A small synthetic case and the recipe for Armaan's in vivo network. |
 | `cases/` | Where cases live by default. Not part of the kit's history (gitignored). |
 
-## Quick start
+## Pick up here
+
+Do this at the start of every session, also when someone else (or another agent) worked on the case before you:
 
 ```bash
 pip install -r requirements.txt              # once: numpy, scipy, scikit-image, tifffile, networkx, pillow
-node mvcad.mjs init cases/MyNet              # case folder skeleton + case.json
-node mvcad.mjs serve cases/MyNet             # viewer at http://127.0.0.1:5180 (leave it running)
-# ... run the pipeline steps, writing stages into cases/MyNet (see docs/HOW_TO_BUILD_GEOMETRY.md) ...
-node mvcad.mjs check cases/MyNet             # validate the case files
-node mvcad.mjs build cases/MyNet --background   # full-fidelity mesh into cases/MyNet/model/full
+ls cases/                                    # which cases exist
+node mvcad.mjs status cases/MyNet            # where this case stands, and the next step to take
+node mvcad.mjs flags cases/MyNet             # what the human flagged and nobody answered yet
 ```
 
-Start the viewer for the human early, and tell them the address. Run `serve` in a separate terminal or as a
-background process, because it keeps running; it opens the browser unless you pass `--no-open`.
+`status` reads the case folder, which holds everything: there is no other state, so you never need the earlier
+conversation. Its "Next" list names the command to run. Start the viewer for the human early and tell them the
+address (`node mvcad.mjs serve cases/MyNet`, http://127.0.0.1:5180). It keeps running, so use a second terminal or a
+background process; it opens the browser unless you pass `--no-open`.
 
-## The review loop
+| The job | Command | Where it is explained |
+| --- | --- | --- |
+| New case | `node mvcad.mjs init cases/MyNet` | step 1 below |
+| TIFF reference | `python tools/stack_setup.py TIFFS --case cases/MyNet`, then step 01 | step 2; guide, [Set up the TIFF reference](docs/HOW_TO_BUILD_GEOMETRY.md#set-up-the-tiff-reference) |
+| Build the network | `python pipeline/run.py cases/MyNet --from 02 --audit-rounds 3` | guide, [Build steps](docs/HOW_TO_BUILD_GEOMETRY.md#build-steps) |
+| Read and answer flags | `node mvcad.mjs flags cases/MyNet` | steps 4-5; guide, [Resolving flags](docs/HOW_TO_BUILD_GEOMETRY.md#resolving-flags) |
+| Final model | `check`, `build --background`, `verify` | step 6; guide, [Checks and limits](docs/HOW_TO_BUILD_GEOMETRY.md#checks-and-limits) |
 
-1. **Ask for the inputs.** Find the image stack, the pixel size and slice spacing, and which channel holds the
-   vessels. Ask the human for anything you cannot read from the files; write down what was assumed.
-2. **Make the case.** `node mvcad.mjs init cases/<name>`. Put the image-to-model frame in `case.json`
-   (`frame.image_to_model`). Ask the human to set the **computational domain and L\*** (and the solver grid
-   and mesh size) on the viewer's input page. Until they do, propose a domain in `case.json` and say so.
-3. **Build stage by stage.** For every pipeline stage write `stages/<id>.json` and its entry in
-   `stages/stages.json` (status `running`, then `done` or `failed`, with `stats` and short `notes`). Put the in
-   vivo references in `reference/` (a light marching-cubes surface of the mask, the stack slices as PNG).
-   The viewer refreshes by itself when files change.
-4. **Make review views.** The viewer has base views. Add your own in `views/<id>.json` for anything the human
-   should look at: suspected crossings, + junctions, blobs, large diameter jumps, dead ends, vessels near the
-   faces. One view per spot, with a camera, a clip slab or a slice index, and highlighted segments. Explain
-   in `notes` what you want them to judge. Custom pages go in `views/<id>/index.html`. The viewer has no list of
-   views: give the human the links (`http://127.0.0.1:5180/#/view/<id>`), the few that matter most first.
-5. **Read the review.** The human plants flags in the viewer, with or without a note. Read `review/comments.json` and work on every comment with `status: "open"`.
-   Each has a model-frame `position`, the `stage`, `view` and often the `segment` it was made on.
-   Fix the cause in the pipeline (an edit file, a changed parameter), never by patching an output by hand.
-   Rebuild the affected stages.
-6. **Answer.** Add a reply to each comment (`{"author": "agent", "created": ISO time, "text": ...}`) saying what
-   you changed and where, and set `status` to `addressed`, or to `wontfix` with the reason. Only the human
-   sets `resolved`. Keep every field you did not change; write the file atomically. With Python:
-   `python tools/mvcad_case.py comments cases/<name>` and `python tools/mvcad_case.py reply cases/<name> <id> "text"`.
-7. **Repeat 3-6** until the human has no open comments and says the geometry is right.
-8. **Full-fidelity build.** Write the final `.mvcad` to `model/<name>.mvcad`, set `model` in `case.json`, run
-   `node mvcad.mjs check`, then `node mvcad.mjs build cases/<name> --background` (or the human presses
-   *Build full model* in the viewer). Follow `model/full/build_status.json` until `state` is `done` or
-   `failed`. Then run the checks of the build guide on the result and report them.
+To try the whole chain first, run `python examples/synthetic/run_synthetic.py` (about a minute).
+
+## The way of working
+
+1. **Ask for the inputs and make the case.** You need the image stack, the pixel size, the slice spacing and which
+   channel holds the vessels. Ask the human for anything the files do not say. `node mvcad.mjs init cases/<name>`.
+2. **Set up the TIFF reference.** `python tools/stack_setup.py PATH` prints what the files say (slices, channels, pixel
+   size, mask or raw). With `--case cases/<name>` it writes the frame and a first box into `case.json` and prints the
+   step 01 command, which makes the left panel: the slices, and a 3D surface of the vessels. Look at both before you go
+   on: a wrong channel, pixel size or slice order spoils everything after it. The human sets Lx, L\*, Nx, Ny, Nz and
+   the Lagrangian mesh size in the **Domain** panel; until they do, say that the box is your proposal.
+3. **Build stage by stage** (steps 02 to 12). Every step writes `stages/<id>.json` and its entry in
+   `stages/stages.json`; the viewer refreshes by itself. If you write a step of your own, do the same (status
+   `running`, then `done` or `failed`, with `stats` and short `notes`). Make a view in `views/<id>.json` for each spot
+   the human should judge (suspected crossings, + junctions, blobs, large diameter jumps, dead ends, vessels near the
+   faces): a camera, a clip slab or a slice index, highlighted segments, and `notes` that say what to look for. The
+   viewer has no list of views, so give the human the links (`http://127.0.0.1:5180/#/view/<id>`), the few that matter
+   most first. Then ask them to press **Flags** and click on anything that looks wrong.
+4. **Read the flags.** The human's flags are in `review/flags.json`, and nowhere else. `node mvcad.mjs flags
+   cases/<name>` prints the open ones with the point, the segment and its diameter, the nearest junction, the slice and
+   the note. A flag without a note means "check this place". `--wait` returns as soon as there is an open flag, `--json`
+   gives everything. Look again before every rebuild and before the full build.
+5. **Resolve each flag.** Compare the place with the image. Fix the cause in the pipeline (an edit file in `edits/`, a
+   label, a parameter), never by patching an output by hand; a flag's position is in the model frame and can go straight
+   into an edit file. Rebuild from the step it affects, look at the result there, then answer:
+
+   ```bash
+   node mvcad.mjs flags cases/<name> --reply f_2026... "Cut the bridge in edits/25_review.json; the trunk now passes over."
+   node mvcad.mjs flags cases/<name> --reply f_2026... "Kept: the slices 12 to 15 show the lumens joining." --status wontfix
+   ```
+
+   Answer every flag, one by one. The answer shows in the viewer; **only the human resolves a flag** there. Repeat 3 to 5
+   until they have no open flags and say the geometry is right.
+6. **Final model.** Step 12 writes `model/<name>.mvcad` and sets `model` in `case.json`. Then:
+
+   ```bash
+   node mvcad.mjs check cases/<name>                 # are the case files right?
+   node mvcad.mjs build cases/<name> --background    # or the human presses Build full model
+   node mvcad.mjs status cases/<name>                # until the full build is done (model/full/build_status.json)
+   node mvcad.mjs verify cases/<name>                # is the mesh right? writes model/full/verify.json
+   ```
+
+   Every FAIL means: change the model and rebuild. Every LOOK needs a look and a sentence in your report. Report the
+   numbers, the assumptions (pixel size, spacing, labels) and what was not checked.
 
 ## The case folder
 
@@ -84,15 +110,17 @@ cases/<name>/
   stages/stages.json         ordered stages: id, title, kind, file, status, updated, notes, stats
   stages/<id>.json           centerlines: flat points + segments {id, p, d|dp, label, flag}
   views/<id>.json            your review views; views/<id>/index.html for custom pages
-  review/comments.json       the human's comments; you reply and set status
+  review/flags.json          the human's flags; you reply and set status
+  edits/                     your corrections, applied by the pipeline on every rebuild
+  work/                      the pipeline's own files
   model/<name>.mvcad         the project the full build uses
-  model/full/                full build outputs + build_status.json + build.log
+  model/full/                full build outputs + build_status.json + build.log + verify.json
 ```
 
 Rules that trip agents up:
 
-- `case.json` `domain`, `Lstar_um`, `grid`, `mesh.size_um` and `output_dir` belong to the human once they set them on the
-  input page. Read them; do not overwrite them.
+- `case.json` `domain`, `Lstar_um`, `grid`, `mesh.size_um` and `output_dir` belong to the human once they set them in the
+  viewer. Read them; do not overwrite them.
 - **The case.json domain wins** over the project's own box. `build` refuses to run if the `.mvcad` was made for
   another box, because the vessel ends must lie on the domain faces. Rebuild the `.mvcad` for the domain.
 - `domain.min` is `[0, 0, 0]`: put the model frame's origin at the domain corner.
@@ -104,8 +132,12 @@ Rules that trip agents up:
 ```
 node mvcad.mjs init <case> [--name N] [--model FILE.mvcad]
 node mvcad.mjs serve <case> [--port 5180] [--no-open]
+node mvcad.mjs status <case> [--json]
+node mvcad.mjs flags <case> [--all] [--json] [--wait [--timeout SEC]]
+node mvcad.mjs flags <case> --reply ID "text" [--status addressed|wontfix|open]
 node mvcad.mjs check <case> [--json]
 node mvcad.mjs build <case> [--background] [--size UM] [--threads N] [--out DIR]
+node mvcad.mjs verify <case> [--json]
 node mvcad.mjs info <file.mvcad>
 node mvcad.mjs network info PROJECT.mvcad
 node mvcad.mjs network build PROJECT.mvcad OUT [--size 0.4] [--inp] [--dat] [--surf] [--spots] [--threads N]
@@ -122,7 +154,7 @@ node mvcad.mjs network kernel
 - `network build` is the plain kernel run on any project; its last output line is a JSON summary. Use it for
   intermediate checks, e.g. `--size 1.1 --dat` for a light Tecplot copy.
 - `info` prints a project summary: points, curves, box, joints, openings, diameter range.
-- `check` exits with code 1 when there are errors; read its messages and fix the files.
+- `check` looks at the case files, `verify` at the finished mesh. Both exit with code 1 when something is wrong.
 
 ### The network kernel
 

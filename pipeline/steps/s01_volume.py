@@ -1,9 +1,9 @@
 """Step 1 (guide step 1): image stack -> 1 um volume, vessel mask and wall distance; reference surface and slices.
 
-    python -m pipeline.steps.s01_volume CASE --stack PATH [--mode mask|raw] [--glob "*.tif"] [--pages 1::2]
+    python -m pipeline.steps.s01_volume CASE --stack PATH [--mode mask|raw] [--channel 2] [--glob "*.tif"] [--pages 1::2]
 
 --stack: a folder of single-slice TIFFs (sorted by the number in the name), one multi-page TIFF, or a .npy
-(slice,row,col). Pixel size and slice spacing come from case.json frame.image_to_model.
+(slice,row,col). Pixel size and slice spacing come from case.json frame.image_to_model: tools/stack_setup.py writes it.
 --mode mask: the images are (soft) masks, e.g. Armaan's 8-bit masks: vessel = 0.5 of full scale. Holes are filled
              and pieces under --min-object um3 (default 200, a thin slab cuts real capillary stubs) dropped.
 --mode raw:  raw intensity: smooth 1 um, subtract the background per slice (41 um square), even out brightness over
@@ -31,6 +31,7 @@ def add_args(ap):
     ap.add_argument('--mode', choices=('mask', 'raw'), default='mask')
     ap.add_argument('--glob', default='*.tif*', help='file pattern inside the folder (default *.tif*)')
     ap.add_argument('--pages', default=None, help='python slice of pages to keep, e.g. 1::2 = every second from the second')
+    ap.add_argument('--channel', type=int, default=None, help='channel that holds the vessels, from 1 (TIFFs with several)')
     ap.add_argument('--min-object', type=float, default=None, help='drop mask pieces under this volume, um3')
     ap.add_argument('--level', type=float, default=0.5, help='mask mode: vessel level as a share of full scale')
     ap.add_argument('--fix-edges', action='store_true', help='copy the neighbour over a last row/column that is zero')
@@ -41,29 +42,54 @@ def _natural(p):
     return [int(t) if t.isdigit() else t.lower() for t in re.split(r'(\d+)', p.name)]
 
 
-def read_stack(path, pattern='*.tif*', pages=None):
-    """-> (slices array (n,row,col), list of source names)"""
+def stack_files(path, pattern='*.tif*'):
     path = Path(path)
-    if path.suffix.lower() == '.npy':
-        S = np.load(path)
-        names = [path.name]
+    if not path.is_dir():
+        if not path.exists():
+            raise FileNotFoundError(f'{path} does not exist')
+        return [path]
+    fs = sorted((f for f in path.glob(pattern) if f.is_file()), key=_natural)
+    if not fs:
+        raise FileNotFoundError(f'no {pattern} files in {path}')
+    return fs
+
+
+def _read_tiff(path, channel=None):
+    """one file as (row,col) or (slice,row,col), from one channel (counted from 1) when it holds several"""
+    import tifffile
+    with tifffile.TiffFile(path) as t:
+        a, axes = t.series[0].asarray(), t.series[0].axes
+    axes = [x for x, n in zip(axes, a.shape) if n > 1]
+    a = np.squeeze(a)
+    for x in 'CS':     # C = channels, S = colour samples
+        if x in axes and a.ndim > 2:
+            k = axes.index(x)
+            if channel is None:
+                raise ValueError(f'{path.name} has {a.shape[k]} channels: say which one holds the vessels with --channel 1 to {a.shape[k]}')
+            if not 1 <= channel <= a.shape[k]:
+                raise ValueError(f'--channel {channel}: {path.name} has {a.shape[k]} channels, counted from 1')
+            return np.take(a, channel - 1, axis=k)
+    if channel not in (None, 1):
+        raise ValueError(f'--channel {channel}: {path.name} has no channel axis. If channels take turns page by page, use --pages, '
+                         'e.g. 1::2 for every second page from the second')
+    return a
+
+
+def read_stack(path, pattern='*.tif*', pages=None, channel=None):
+    """-> (slices array (n,row,col), list of source names)"""
+    fs = stack_files(path, pattern)
+    if fs[0].suffix.lower() == '.npy':
+        S = np.load(fs[0])
+    elif Path(path).is_dir():
+        S = np.stack([_read_tiff(f, channel) for f in fs])
     else:
-        import tifffile
-        if path.is_dir():
-            fs = sorted((f for f in path.glob(pattern) if f.is_file()), key=_natural)
-            if not fs:
-                raise FileNotFoundError(f'no {pattern} files in {path}')
-            S = np.stack([np.squeeze(tifffile.imread(f)) for f in fs])
-            names = [f.name for f in fs]
-        else:
-            S = np.squeeze(tifffile.imread(path))
-            names = [path.name]
+        S = _read_tiff(fs[0], channel)
     if S.ndim != 3:
-        raise ValueError(f'expected a stack of 2D slices, got shape {S.shape} (colour images: pick one channel first)')
+        raise ValueError(f'expected a stack of 2D slices, got shape {S.shape}')
     if pages:
         sl = slice(*[int(x) if x else None for x in pages.split(':')])
         S = S[sl]
-    return S, names
+    return S, [f.name for f in fs]
 
 
 def resample_axis(V, step, axis):
@@ -107,7 +133,7 @@ def run(case: Case, args):
     data = case.data
     fr = case.frame()
     with mc.stage(case.dir, ID, TITLE, kind='mesh', keep=False) as st:
-        S, names = read_stack(args.stack, args.glob, args.pages)
+        S, names = read_stack(args.stack, args.glob, args.pages, args.channel)
         log('stack', S.shape, S.dtype, 'from', len(names), 'file(s); pixel %.4g x %.4g um, slice %.4g um' % (fr.px, fr.py, fr.dz))
         full = float(np.iinfo(S.dtype).max) if np.issubdtype(S.dtype, np.integer) else float(S.max())
         levels = len(np.unique(S[::max(1, len(S) // 6)]))

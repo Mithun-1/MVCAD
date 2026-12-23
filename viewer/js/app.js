@@ -1,4 +1,4 @@
-// MVCAD review viewer: state, data loading, the two 3D panels, probing, comments and live reload.
+// MVCAD review viewer: state, data loading, the two 3D panels, flags and live reload.
 import * as THREE from '../vendor/three.module.min.js';
 import { STLLoader } from '../vendor/addons/loaders/STLLoader.js';
 import * as C from '../lib/case.js';
@@ -31,7 +31,7 @@ export const BASE_VIEWS = [
   { id: 'overview', title: 'Overview', layout: 'split', base: true, notes: 'In vivo reference on the left, the selected stage on the right, cameras linked.' },
   { id: 'section', title: 'Section', layout: 'split', base: true, notes: 'A clip slab through both panels. Move it with the Section slider or the arrow keys.' },
   { id: 'slice', title: 'Slice overlay', layout: 'slice', base: true, notes: 'The stack slice with the model cross-sections drawn on it.' },
-  { id: 'comments', title: 'Flags', layout: 'comments', base: true, notes: 'All flags with their status and the agent replies.' },
+  { id: 'flags', title: 'Flags', layout: 'flags', base: true, notes: 'All flags with their status and the agent replies.' },
 ];
 
 // ---------------------------------------------------------------- state
@@ -292,10 +292,10 @@ async function reloadViews() {
 }
 async function reloadComments() {
   try {
-    state.comments = (await C.getComments()).comments.filter((c) => c && c.id);
+    state.comments = (await C.getFlags()).flags.filter((c) => c && c.id);
   } catch (error) {
     state.comments = [];
-    toast(`review/comments.json: ${error.message}`, { error: true });
+    toast(`review/flags.json: ${error.message}`, { error: true });
   }
   renderComments();
   updatePins();
@@ -1084,7 +1084,7 @@ function renderProbe() {
 // ---------------------------------------------------------------- planting a flag
 // While the Flags panel is open the cursor is a flag. A click plants it, shows the point in the panel and opens an
 // optional note beside it. Save (or Enter) keeps the flag, with or without a note; Esc or another click lets it go.
-const flagging = () => state.panel === 'comments' && !$('#main').classList.contains('right-closed');
+const flagging = () => state.panel === 'flags' && !$('#main').classList.contains('right-closed');
 document.body.style.setProperty('--flag-cursor', flagCursor(STATUS_COLORS.open));
 const note = {
   text: h('textarea', { id: 'comment-text', rows: 3, placeholder: 'Note for the agent (optional)', 'aria-label': 'Note for the agent' }),
@@ -1104,7 +1104,7 @@ note.text.addEventListener('keydown', (e) => {
 });
 // a second click moves the flag and keeps what was typed
 function plantFlag(info) {
-  if (!flagging()) setPanel('comments');
+  if (!flagging()) setPanel('flags');
   showFlags(true);
   state.draft = info;
   state.selectedComment = null;
@@ -1154,7 +1154,7 @@ async function saveFlag() {
   if (frame && (p.panel === 'slice' || p.image)) body.slice = { axis: frame.axis, index: p.image?.slice ?? state.sliceIndex };
   savingFlag = true;
   try {
-    const created = await C.postComment(body);
+    const created = await C.postFlag(body);
     dropDraft();
     await reloadComments();
     selectComment(created.id, { fly: false });
@@ -1173,7 +1173,7 @@ function toggleHighlightSegment(id) {
   renderProbe();
 }
 
-// ---------------------------------------------------------------- flags (sidebar list; saved in review/comments.json)
+// ---------------------------------------------------------------- flags (sidebar list; saved in review/flags.json)
 function renderComments() {
   const list = $('#comment-list');
   const open = state.comments.filter((c) => !['resolved', 'wontfix'].includes(c.status));
@@ -1241,7 +1241,7 @@ function commentItem(c, { compact = false } = {}) {
 }
 async function patch(c, changes) {
   try {
-    await C.patchComment(c.id, changes);
+    await C.patchFlag(c.id, changes);
     await reloadComments();
   } catch (error) {
     toast(error.message, { error: true });
@@ -1257,7 +1257,7 @@ function selectComment(id, { fly = true } = {}) {
   const c = state.comments.find((x) => x.id === id);
   if (c?.position) setProbe(pointAt(c.position));
   if (c && fly) goToComment(c);
-  if (state.panel !== 'comments') setPanel('comments');
+  if (state.panel !== 'flags') setPanel('flags');
   $(`#comment-list [data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
 }
 function goToComment(c) {
@@ -1425,7 +1425,7 @@ const isPageView = (view) => Boolean(view.page) && (view.layout === 'page' || (!
 function applyView(view) {
   if (!view) return;
   state.activeView = view.id;
-  if (view.layout === 'comments') return setPanel('comments');
+  if (view.layout === 'flags') return setPanel('flags');
   if (isPageView(view)) return void window.open(C.caseUrl(view.page), '_blank', 'noopener');
   state.layout = view.layout === 'single' || view.layout === 'model' ? 'model' : view.layout === 'reference' ? 'reference' : 'split';
   syncPlotPanel();
@@ -1680,7 +1680,7 @@ $('#comment-filter').addEventListener('click', (e) => {
 });
 // ---------------------------------------------------------------- ribbon and the one side panel
 // Each big ribbon button shows its section in the side panel; pressing the open one again hides the panel.
-const PANELS = ['stages', 'comments', 'domain', 'build'];
+const PANELS = ['stages', 'flags', 'domain', 'build'];
 function setPanel(name, { toggle = false } = {}) {
   if (!PANELS.includes(name)) name = 'stages';
   const closed = $('#main').classList.contains('right-closed');
@@ -1692,7 +1692,7 @@ function setPanel(name, { toggle = false } = {}) {
   if (name === 'domain' && state.page !== 'domain') setPage('domain');
   if (name !== 'domain' && state.page === 'domain') setPage('review');
   if (name === 'build') pages.refresh(app, 'build');
-  if (name === 'comments') showFlags(true);
+  if (name === 'flags') showFlags(true);
   try {
     localStorage.setItem('mvcad-panel', name);
   } catch {}
@@ -1896,7 +1896,7 @@ function onChange(paths) {
       }
     }
     if (p === '*' || p.startsWith('views')) jobs.add('views');
-    if (p === '*' || p.startsWith('review')) jobs.add('comments');
+    if (p === '*' || p.startsWith('review')) jobs.add('flags');
     if (p === '*' || p.startsWith('model')) jobs.add('build');
   }
   // stack.json changes: references must reload the frame
@@ -1920,7 +1920,7 @@ function onChange(paths) {
       renderStageList();
     }
     if (jobs.has('views')) await reloadViews();
-    if (jobs.has('comments')) await reloadComments();
+    if (jobs.has('flags')) await reloadComments();
     if (jobs.has('build')) await reloadBuild();
     if (jobs.has('stages') || jobs.has('references') || jobs.has('case')) {
       updateSectionRange();

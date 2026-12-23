@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { dirname, join, resolve, sep, extname, relative, basename, isAbsolute } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { FLAG_STATUS, FLAGS_FILE, readFlags } from '../lib/flags.mjs';
 
 const VIEWER_DIR = dirname(fileURLToPath(import.meta.url));
 const KIT_ROOT = resolve(VIEWER_DIR, '..');
@@ -46,7 +47,6 @@ const MIME = {
 };
 const mimeOf = (file) => MIME[extname(file).toLowerCase()] ?? 'application/octet-stream';
 
-const STATUSES = ['open', 'addressed', 'wontfix', 'resolved'];
 const PANELS = ['model', 'reference', 'slice'];
 
 class HttpError extends Error {
@@ -176,18 +176,18 @@ export function validateCase(c) {
   return errors;
 }
 
-function newCommentId() {
+function newFlagId() {
   const t = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, '');
-  return `c_${t}_${randomBytes(2).toString('hex')}`;
+  return `f_${t}_${randomBytes(2).toString('hex')}`;
 }
-function validateCommentFields(body, creating) {
-  if (!isPlainObject(body)) throw new HttpError(400, 'A comment must be a JSON object.');
+function validateFlagFields(body, creating) {
+  if (!isPlainObject(body)) throw new HttpError(400, 'A flag must be a JSON object.');
   if (creating || body.text !== undefined)
     // a flag on a point may come without a note
     if (typeof body.text !== 'string' || (!body.text.trim() && !(creating && Array.isArray(body.position))) || body.text.length > 20000)
       throw new HttpError(400, 'text must be a string of at most 20000 characters, and not empty unless there is a position.');
-  if (body.status !== undefined && !STATUSES.includes(body.status))
-    throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}.`);
+  if (body.status !== undefined && !FLAG_STATUS.includes(body.status))
+    throw new HttpError(400, `status must be one of ${FLAG_STATUS.join(', ')}.`);
   if (body.panel !== undefined && body.panel !== null && !PANELS.includes(body.panel))
     throw new HttpError(400, `panel must be one of ${PANELS.join(', ')}.`);
   if (
@@ -210,18 +210,19 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
   const log = quiet ? () => {} : (...a) => console.log(...a);
   const casePath = (...parts) => join(caseDir, ...parts);
 
-  // Comment writes are queued so two quick edits never lose each other.
+  // Flag writes are queued so two quick edits never lose each other.
   let queue = Promise.resolve();
   const serial = (fn) => {
     const next = queue.then(fn, fn);
     queue = next.catch(() => {});
     return next;
   };
-  const loadComments = async () => {
-    const data = await readJson(casePath('review', 'comments.json'), { comments: [] });
-    if (!isPlainObject(data)) throw new HttpError(500, 'review/comments.json must be an object.');
-    if (!Array.isArray(data.comments)) data.comments = [];
-    return data;
+  const loadFlags = async () => {
+    try {
+      return readFlags(caseDir);
+    } catch (error) {
+      throw new HttpError(500, `${FLAGS_FILE}: ${error.message}`);
+    }
   };
 
   // ----- file -> path inside the case or viewer folder, refusing anything outside -----
@@ -369,7 +370,7 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
     poller = setInterval(scan, 1000);
   }
   // backup poll of the files the viewer cares most about
-  const keyFiles = ['case.json', 'stages/stages.json', 'reference/references.json', 'review/comments.json', 'model/full/build_status.json'];
+  const keyFiles = ['case.json', 'stages/stages.json', 'reference/references.json', FLAGS_FILE, 'model/full/build_status.json'];
   const keyState = new Map();
   const keyPoll = setInterval(async () => {
     for (const rel of keyFiles) {
@@ -555,44 +556,44 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
       if (!existsSync(file)) return sendJson(res, 200, { items: [], missing: true });
       return sendJson(res, 200, await readJson(file));
     }
-    if (path === '/api/comments') {
-      if (method === 'GET') return sendJson(res, 200, await loadComments());
+    if (path === '/api/flags') {
+      if (method === 'GET') return sendJson(res, 200, await loadFlags());
       if (method === 'POST') {
         const body = await readBody(req);
-        validateCommentFields(body, true);
+        validateFlagFields(body, true);
         return serial(async () => {
-          const data = await loadComments();
-          const comment = {
+          const data = await loadFlags();
+          const flag = {
             ...body,
-            id: newCommentId(),
+            id: newFlagId(),
             created: new Date().toISOString(),
             author: typeof body.author === 'string' && body.author ? body.author : 'human',
             status: body.status ?? 'open',
             replies: Array.isArray(body.replies) ? body.replies : [],
           };
-          comment.text = comment.text.trim();
-          data.comments.push(comment);
-          await writeJsonAtomic(casePath('review', 'comments.json'), data);
-          sendJson(res, 201, comment);
+          flag.text = flag.text.trim();
+          data.flags.push(flag);
+          await writeJsonAtomic(casePath('review', 'flags.json'), data);
+          sendJson(res, 201, flag);
         });
       }
     }
-    const commentMatch = /^\/api\/comments\/([^/]+)$/.exec(path);
-    if (commentMatch && (method === 'PATCH' || method === 'GET')) {
-      const id = decodeURIComponent(commentMatch[1]);
+    const flagMatch = /^\/api\/flags\/([^/]+)$/.exec(path);
+    if (flagMatch && (method === 'PATCH' || method === 'GET')) {
+      const id = decodeURIComponent(flagMatch[1]);
       if (method === 'GET') {
-        const found = (await loadComments()).comments.find((c) => c?.id === id);
-        if (!found) throw new HttpError(404, `No comment ${id}.`);
+        const found = (await loadFlags()).flags.find((c) => c?.id === id);
+        if (!found) throw new HttpError(404, `No flag ${id}.`);
         return sendJson(res, 200, found);
       }
       const body = await readBody(req);
-      validateCommentFields(body, false);
+      validateFlagFields(body, false);
       return serial(async () => {
-        const data = await loadComments();
-        const index = data.comments.findIndex((c) => c?.id === id);
-        if (index < 0) throw new HttpError(404, `No comment ${id}.`);
+        const data = await loadFlags();
+        const index = data.flags.findIndex((c) => c?.id === id);
+        if (index < 0) throw new HttpError(404, `No flag ${id}.`);
         const { reply, id: _id, created: _created, ...changes } = body;
-        const next = { ...data.comments[index], ...changes, updated: new Date().toISOString() };
+        const next = { ...data.flags[index], ...changes, updated: new Date().toISOString() };
         if (reply !== undefined) {
           const text = typeof reply === 'string' ? reply : reply?.text;
           if (typeof text !== 'string' || !text.trim()) throw new HttpError(400, 'reply must be text or {text}.');
@@ -601,8 +602,8 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
             { author: (typeof reply === 'object' && reply.author) || 'human', created: new Date().toISOString(), text: text.trim() },
           ];
         }
-        data.comments[index] = next;
-        await writeJsonAtomic(casePath('review', 'comments.json'), data);
+        data.flags[index] = next;
+        await writeJsonAtomic(casePath('review', 'flags.json'), data);
         sendJson(res, 200, next);
       });
     }
@@ -611,7 +612,7 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
       if (method === 'GET') return sendJson(res, 200, await buildState());
       if (method === 'POST') return sendJson(res, 202, await startBuild());
     }
-    if (path.startsWith('/api/')) throw new HttpError(path.match(/^\/api\/(case|stages|references|comments|views|build|events|info|folders)\b/) ? 405 : 404, `No ${method} ${path}.`);
+    if (path.startsWith('/api/')) throw new HttpError(path.match(/^\/api\/(case|stages|references|flags|views|build|events|info|folders)\b/) ? 405 : 404, `No ${method} ${path}.`);
 
     if (method !== 'GET' && method !== 'HEAD') throw new HttpError(405, 'Read-only.');
     if (path.startsWith('/case/'))

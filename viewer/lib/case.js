@@ -42,9 +42,9 @@ export const putCase = (changes) => api('/api/case', { method: 'PUT', body: chan
 export const getStages = () => api('/api/stages');
 export const getReferences = () => api('/api/references');
 export const getViews = () => api('/api/views');
-export const getComments = () => api('/api/comments');
-export const postComment = (comment) => api('/api/comments', { method: 'POST', body: comment });
-export const patchComment = (id, changes) => api(`/api/comments/${encodeURIComponent(id)}`, { method: 'PATCH', body: changes });
+export const getFlags = () => api('/api/flags');
+export const postFlag = (flag) => api('/api/flags', { method: 'POST', body: flag });
+export const patchFlag = (id, changes) => api(`/api/flags/${encodeURIComponent(id)}`, { method: 'PATCH', body: changes });
 export const getBuild = () => api('/api/build');
 export const startBuild = () => api('/api/build', { method: 'POST', body: {} });
 export const getFolders = (path) => api(`/api/folders${path ? `?path=${encodeURIComponent(path)}` : ''}`);

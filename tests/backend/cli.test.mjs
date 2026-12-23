@@ -31,7 +31,7 @@ async function withCase(fn) {
 test('help lists the commands', () => {
   const help = run('help');
   assert.equal(help.status, 0);
-  for (const word of ['init', 'serve', 'check', 'build', 'info', 'network'])
+  for (const word of ['init', 'serve', 'status', 'flags', 'check', 'build', 'verify', 'info', 'network'])
     assert.match(help.stdout, new RegExp(`\\b${word}\\b`));
   assert.equal(run('frobnicate').status, 1);
 });
@@ -41,7 +41,7 @@ test('init makes the case skeleton and takes the domain from the model box', () 
     for (const f of [
       'stages/stages.json',
       'reference/references.json',
-      'review/comments.json',
+      'review/flags.json',
       'model/full/build_status.json',
       'model/tiny net.mvcad',
     ])

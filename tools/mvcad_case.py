@@ -3,8 +3,8 @@
 Any agent (or person) can use this module from Python, or from the shell:
 
     python tools/mvcad_case.py init cases/MyNet --name MyNet
-    python tools/mvcad_case.py comments cases/MyNet            # open review comments, as JSON
-    python tools/mvcad_case.py reply cases/MyNet c_2026... "split it in edits/25_fix.json"
+    python tools/mvcad_case.py flags cases/MyNet               # the human's open flags, as JSON
+    python tools/mvcad_case.py reply cases/MyNet f_2026... "split it in edits/25_fix.json"
     python tools/mvcad_case.py stage cases/MyNet 03_graph --status running
 
     import mvcad_case as mc
@@ -13,13 +13,13 @@ Any agent (or person) can use this module from Python, or from the shell:
         st.centerlines(mc.centerlines_from_polylines([P0, P1], diameters=[5.2, 4.0]))
         st.stats(segments=2)
     mc.write_mask_reference('cases/MyNet', mask, voxel_to_model=M, max_triangles=300_000)
-    for c in mc.open_comments('cases/MyNet'): ...
+    for c in mc.open_flags('cases/MyNet'): ...
     mc.reply('cases/MyNet', c['id'], 'fixed in edits/25_fix.json')
 
 The file layout is the case contract of the MVCAD agent kit (AGENTS.md):
 
     case.json, reference/references.json, reference/stack/stack.json, stages/stages.json, stages/<id>.json,
-    views/<id>.json, review/comments.json, model/<name>.mvcad
+    views/<id>.json, review/flags.json, model/<name>.mvcad
 
 Lengths are in um, in the model frame. Only numpy is required. Marching cubes needs scikit-image; resampling and
 smoothing use scipy when it is there. JSON files are written atomically (temporary file + rename) and fields this
@@ -44,7 +44,7 @@ import numpy as np
 SCHEMA = 1
 KINDS = ('centerlines', 'points', 'mesh', 'image')
 STATUSES = ('pending', 'running', 'done', 'failed')
-COMMENT_STATUSES = ('open', 'addressed', 'wontfix', 'resolved')
+FLAG_STATUSES = ('open', 'addressed', 'wontfix', 'resolved')
 
 
 # ----------------------------------------------------------------------------------------------- basics
@@ -124,7 +124,7 @@ def init_case(case, name=None, description='', domain=None, frame=None, mesh_siz
         (case / sub).mkdir(parents=True, exist_ok=True)
     data = read_case(case) if (case / 'case.json').exists() else {
         'schema': SCHEMA, 'name': name or case.name, 'description': description, 'units': 'um',
-        'domain': None, 'Lstar_um': None, 'grid': None, 'mesh': {'size_um': 0.4}, 'frame': None, 'model': None}
+        'domain': None, 'Lstar_um': None, 'grid': None, 'mesh': {'size_um': 0.385}, 'frame': None, 'model': None}
     upd = {}
     if name is not None:
         upd['name'] = name
@@ -151,8 +151,8 @@ def init_case(case, name=None, description='', domain=None, frame=None, mesh_siz
         write_json(case / 'stages' / 'stages.json', {'stages': []})
     if not (case / 'reference' / 'references.json').exists():
         write_json(case / 'reference' / 'references.json', {'items': []})
-    if not (case / 'review' / 'comments.json').exists():
-        write_json(case / 'review' / 'comments.json', {'comments': []})
+    if not _flags_path(case).exists():
+        write_json(_flags_path(case), _load_flags(case))
     return data
 
 
@@ -666,88 +666,98 @@ def remove_views(case, prefix):
         p.unlink()
 
 
-# ----------------------------------------------------------------------------------------------- comments
-def _comments_path(case):
-    return Path(case) / 'review' / 'comments.json'
+# ----------------------------------------------------------------------------------------------- flags
+def _flags_path(case):
+    return Path(case) / 'review' / 'flags.json'
 
 
-def read_comments(case, status=None) -> list[dict]:
-    c = (read_json(_comments_path(case), {'comments': []}) or {}).get('comments', [])
+def _load_flags(case) -> dict:
+    """review/flags.json, or the comments.json of a case made before kit 0.3."""
+    d = read_json(_flags_path(case))
+    if d is None:
+        old = read_json(Path(case) / 'review' / 'comments.json') or {}
+        d = {**{k: v for k, v in old.items() if k != 'comments'}, 'flags': old.get('comments') or []}
+    d.setdefault('flags', [])
+    return d
+
+
+def read_flags(case, status=None) -> list[dict]:
+    c = _load_flags(case)['flags']
     if status is not None:
         want = {status} if isinstance(status, str) else set(status)
         c = [x for x in c if x.get('status', 'open') in want]
     return c
 
 
-def open_comments(case) -> list[dict]:
-    return read_comments(case, 'open')
+def open_flags(case) -> list[dict]:
+    return read_flags(case, 'open')
 
 
-def _edit_comments(case, fn):
-    """Read-modify-write review/comments.json, retrying when the viewer wrote it meanwhile."""
-    p = _comments_path(case)
+def _edit_flags(case, fn):
+    """Read-modify-write review/flags.json, retrying when the viewer wrote it meanwhile."""
+    p = _flags_path(case)
     for _ in range(10):
         before = p.stat().st_mtime_ns if p.exists() else None
-        data = read_json(p, {'comments': []}) or {'comments': []}
+        data = _load_flags(case)
         res = fn(data)
         after = p.stat().st_mtime_ns if p.exists() else None
         if after == before:
             write_json(p, data)
             return res
         time.sleep(0.05)
-    raise RuntimeError('review/comments.json keeps changing; try again')
+    raise RuntimeError('review/flags.json keeps changing; try again')
 
 
-def reply(case, comment_id, text, status='addressed', author='agent') -> dict:
-    """Add a reply to a comment and set its status (addressed by default; resolved is for the human)."""
-    if status is not None and status not in COMMENT_STATUSES:
-        raise ValueError(f'status must be one of {COMMENT_STATUSES}')
+def reply(case, flag_id, text, status='addressed', author='agent') -> dict:
+    """Add a reply to a flag and set its status (addressed by default; resolved is for the human)."""
+    if status is not None and status not in FLAG_STATUSES:
+        raise ValueError(f'status must be one of {FLAG_STATUSES}')
 
     def fn(data):
-        c = next((x for x in data.get('comments', []) if x.get('id') == comment_id), None)
+        c = next((x for x in data['flags'] if x.get('id') == flag_id), None)
         if c is None:
-            raise KeyError(f'no comment {comment_id}')
+            raise KeyError(f'no flag {flag_id}')
         c.setdefault('replies', []).append({'author': author, 'created': now(), 'text': text})
         if status is not None:
             c['status'] = status
         c['updated'] = now()
         return c
-    return _edit_comments(case, fn)
+    return _edit_flags(case, fn)
 
 
-def set_comment_status(case, comment_id, status) -> dict:
-    """Set a comment's status without a reply."""
-    if status not in COMMENT_STATUSES:
-        raise ValueError(f'status must be one of {COMMENT_STATUSES}')
+def set_flag_status(case, flag_id, status) -> dict:
+    """Set a flag's status without a reply."""
+    if status not in FLAG_STATUSES:
+        raise ValueError(f'status must be one of {FLAG_STATUSES}')
 
     def fn(data):
-        c = next((x for x in data.get('comments', []) if x.get('id') == comment_id), None)
+        c = next((x for x in data['flags'] if x.get('id') == flag_id), None)
         if c is None:
-            raise KeyError(f'no comment {comment_id}')
+            raise KeyError(f'no flag {flag_id}')
         c['status'] = status
         c['updated'] = now()
         return c
-    return _edit_comments(case, fn)
+    return _edit_flags(case, fn)
 
 
-def add_comment(case, text, position=None, author='agent', panel='model', stage=None, view=None, segment=None,
+def add_flag(case, text, position=None, author='agent', panel='model', stage=None, view=None, segment=None,
                 status='open', **extra) -> dict:
-    """Add a comment (the viewer does this for humans; agents can leave notes too)."""
-    cid = 'c_%s_%s' % (_dt.datetime.now(_dt.timezone.utc).strftime('%Y%m%dT%H%M%S'),
+    """Plant a flag (the viewer does this for humans; agents can leave notes too)."""
+    cid = 'f_%s_%s' % (_dt.datetime.now(_dt.timezone.utc).strftime('%Y%m%dT%H%M%S'),
                        ''.join(random.choices(string.ascii_lowercase + string.digits, k=4)))
     c = {'id': cid, 'created': now(), 'author': author, 'status': status, 'panel': panel, 'text': text, 'replies': []}
     for k, v in (('position', position), ('stage', stage), ('view', view), ('segment', segment)):
         if v is not None:
             c[k] = _jsonable(v)
     c.update(_jsonable(extra))
-    _edit_comments(case, lambda d: d.setdefault('comments', []).append(c))
+    _edit_flags(case, lambda d: d['flags'].append(c))
     return c
 
 
 # ----------------------------------------------------------------------------------------------- CLI
 def _main(argv=None):
     import argparse
-    ap = argparse.ArgumentParser(description='MVCAD case helper (stages, references, views, comments).')
+    ap = argparse.ArgumentParser(description='MVCAD case helper (stages, references, views, flags).')
     sub = ap.add_subparsers(dest='cmd', required=True)
     a = sub.add_parser('init', help='make the case folder skeleton and case.json')
     a.add_argument('case')
@@ -764,14 +774,14 @@ def _main(argv=None):
     a.add_argument('--kind', choices=KINDS)
     a.add_argument('--status', choices=STATUSES)
     a.add_argument('--notes')
-    a = sub.add_parser('comments', help='print comments as JSON (default: open ones)')
+    a = sub.add_parser('flags', help='print the flags as JSON (default: open ones)')
     a.add_argument('case')
     a.add_argument('--status', default='open', help='open | addressed | wontfix | resolved | all')
-    a = sub.add_parser('reply', help='reply to a comment and mark it addressed')
+    a = sub.add_parser('reply', help='reply to a flag and mark it addressed')
     a.add_argument('case')
     a.add_argument('id')
     a.add_argument('text')
-    a.add_argument('--status', default='addressed', choices=COMMENT_STATUSES)
+    a.add_argument('--status', default='addressed', choices=FLAG_STATUSES)
     a = sub.add_parser('surface', help='mask .npy/.tif -> reference surface STL')
     a.add_argument('case')
     a.add_argument('volume', help='.npy (axes slice,row,col) or multi-page .tif')
@@ -789,8 +799,8 @@ def _main(argv=None):
     elif args.cmd == 'stage':
         print(json.dumps(set_stage(args.case, args.id, title=args.title, kind=args.kind, status=args.status,
                                    notes=args.notes), indent=1))
-    elif args.cmd == 'comments':
-        print(json.dumps(read_comments(args.case, None if args.status == 'all' else args.status), indent=1))
+    elif args.cmd == 'flags':
+        print(json.dumps(read_flags(args.case, None if args.status == 'all' else args.status), indent=1))
     elif args.cmd == 'reply':
         print(json.dumps(reply(args.case, args.id, args.text, status=args.status), indent=1))
     elif args.cmd == 'surface':

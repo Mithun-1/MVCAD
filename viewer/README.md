@@ -1,8 +1,8 @@
 # MVCAD review viewer
 
 A local web page for reviewing a case while an agent builds it: the in vivo reference on the left,
-the model's progress on the right, probing and comments, section and slice views, the domain input
-page and the background full build. It needs only Node 22 or newer: no install, no build step.
+the model's progress on the right, flags, section and slice views, the domain form
+and the background full build. It needs only Node 22 or newer: no install, no build step.
 
 ```
 node mvcad.mjs serve <case> [--port 5180] [--no-open]       # the usual way
@@ -43,7 +43,7 @@ up live: the page listens for file changes and reloads only the piece that chang
 | Section | What it shows |
 | --- | --- |
 | **Pipeline stages** | The stage checklist (`stages/stages.json`); the eye shows a stage in the model panel. |
-| **Flags** | Click the model, the reference or a slice: a flag goes there, the panel shows the point (position, segment, diameter, junction, image pixel) and an optional note opens beside it. Enter or *Save flag* keeps the flag (`review/comments.json`), with or without a note; Esc or another click lets it go. X/Y/Z can be typed (µm, model frame), like Tecplot's Probe At. Below is the list with status, agent replies, reply box, resolve / reopen. Yellow is open, light blue is answered by the agent. While the panel is open the cursor is a flag. |
+| **Flags** | Click the model, the reference or a slice: a flag goes there, the panel shows the point (position, segment, diameter, junction, image pixel) and an optional note opens beside it. Enter or *Save flag* keeps the flag (`review/flags.json`), with or without a note; Esc or another click lets it go. X/Y/Z can be typed (µm, model frame), like Tecplot's Probe At. Below is the list with status, agent replies, reply box, resolve / reopen. Yellow is open, light blue is answered by the agent. While the panel is open the cursor is a flag. |
 | **Domain** | Set Lx (µm), L* (µm), Nx, Ny, Nz and the Lagrangian (surface) mesh size (µm). The Eulerian mesh follows as in the solver: dx = Lx / Nx, Ly = (Ny − 1) dx, Lz = Nz dx, shown in µm and non-dimensional (divided by L*). The box starts at 0 and is drawn live in both panels (orange). Save writes `case.json` (PUT /api/case). |
 | **Build** | Pick the folder to save the model in (*Browse…* lists the folders on this computer; saved as `output_dir` in `case.json`), start the full build in the background (`node mvcad.mjs build <case> --background`), see its state, the outputs and the log. |
 
@@ -71,7 +71,7 @@ simplified spans while the camera moves and the full picture when it stops.
 
 Measured on the 15k-segment / 1.0 M-point synthetic case (`tests/viewer/make_large_case.mjs`), headless
 Chrome with **SwiftShader (CPU rendering, no GPU)**: page ready in about 1 s (28.5 MB JSON: fetch 0.2 s,
-parse 0.1 s, graph 0.08 s, lines 0.04 s, body 0.18 s), probe 18 ms (body) / 34 ms (lines). Frame times
+parse 0.1 s, graph 0.08 s, lines 0.04 s, body 0.18 s), reading a point 18 ms (body) / 34 ms (lines). Frame times
 on the CPU renderer: 57 ms while moving (coarse lines), 0.35 s lines, 0.6 s body, 1.4 s both. A real GPU
 is many times faster on the full frames; those numbers are not measured here.
 
@@ -79,8 +79,8 @@ is many times faster on the full frames; those numbers are not measured here.
 
 The contract is in `AGENTS.md` / the kit spec: `case.json`, `reference/references.json`,
 `reference/stack/stack.json`, `stages/stages.json` + stage files, `views/<id>.json`,
-`views/<id>/index.html`, `review/comments.json`, `model/full/build_status.json`. The viewer never writes
-anything but `case.json` (domain page) and `review/comments.json` (comments), both atomically (temp file
+`views/<id>/index.html`, `review/flags.json`, `model/full/build_status.json`. The viewer never writes
+anything but `case.json` (Domain panel) and `review/flags.json` (flags), both atomically (temp file
 + rename) and without dropping fields it does not know.
 
 ### Extensions to the contract (all optional, all backwards compatible)
@@ -101,8 +101,8 @@ anything but `case.json` (domain page) and `review/comments.json` (comments), bo
   - `clip.on: false` turns the slab off while keeping its settings.
   - `page`: path of a custom page, filled in by the server when `views/<id>/index.html` exists.
     A folder with an `index.html` and no JSON is listed as a page view titled with its folder name.
-- **Comments** written by the viewer also carry `clip` (the slab, when one was on), `slice`
-  (`{axis, index}` for slice or stack probes) and `updated` (set by PATCH).
+- **Flags** written by the viewer also carry `clip` (the slab, when one was on), `slice`
+  (`{axis, index}` for clicks on a slice or the stack) and `updated` (set by PATCH).
 
 ## Server API
 
@@ -117,10 +117,10 @@ All JSON. Errors are `{"error": "message"}` with a 4xx/5xx status.
 | `PUT /api/case` | merge the given top-level keys into `case.json` (`grid` and `mesh` merge one level deeper), validate (domain max > min, L* > 0 or null, dx > 0, N whole > 0, mesh size > 0, units "um"), write atomically. 400 with `errors` when invalid. |
 | `GET /api/stages` | `stages/stages.json`, or `{stages: [], missing: true}` |
 | `GET /api/references` | `reference/references.json`, or `{items: [], missing: true}` |
-| `GET /api/comments` | `review/comments.json`, or `{comments: []}` |
-| `POST /api/comments` | body `{text, position?, panel?, stage?, view?, segment?, camera?, ...}`; the server adds `id` (`c_YYYYMMDDTHHMMSS_xxxx`), `created`, `author` ("human"), `status` ("open"), `replies` ([]). 201 with the comment. |
-| `GET /api/comments/:id` | one comment |
-| `PATCH /api/comments/:id` | merge fields (e.g. `{status: "resolved"}`); `reply: "text"` or `{text, author}` appends a reply. Unknown fields are kept. |
+| `GET /api/flags` | `review/flags.json`, or `{flags: []}` |
+| `POST /api/flags` | body `{text, position?, panel?, stage?, view?, segment?, camera?, ...}`; the server adds `id` (`f_YYYYMMDDTHHMMSS_xxxx`), `created`, `author` ("human"), `status` ("open"), `replies` ([]). 201 with the flag. |
+| `GET /api/flags/:id` | one flag |
+| `PATCH /api/flags/:id` | merge fields (e.g. `{status: "resolved"}`); `reply: "text"` or `{text, author}` appends a reply. Unknown fields are kept. |
 | `GET /api/views` | `{views: [...], errors: [{file, error}]}`: every `views/*.json` (with `id`, `file`, `page`) plus page-only folders |
 | `GET /api/folders?path=P` | `{path, parent, relative, sep, case_dir, folders, exists}`: the subfolder names of `P` (default the case folder; a relative `P` is taken from the case folder; a missing `P` lists its nearest existing parent). For the Build page's folder picker. |
 | `GET /api/build` | `{status: <build_status.json or {state: "idle"}>, log_tail, cli_available, last_spawn}` |
@@ -177,10 +177,10 @@ from the same origin, so it can use the API and the viewer's modules without any
 
 | Module | Exports |
 | --- | --- |
-| `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getComments/postComment/patchComment/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
+| `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getFlags/postFlag/patchFlag/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
 | `lib/centerlines.js` | `parseCenterlines(json)`, `buildLines(cl, opts)`, `buildBody(cl, opts)`, `segmentColorer`, `pickBody`, `pickNearestPoint`, `nearestOnCenterline`, `segmentsBox`, `segmentMidpoint`, `LABEL_COLORS`, `setLabelTheme(dark)` |
 | `lib/flag.js` | `drawFlag(ctx, x, y, size, color)`, `flagCursor(color)`, `flagIcon(color)` |
-| `lib/slice.js` | `sliceSections(cl, axis, value)` (cross-section circles), `SliceView` (2D slice canvas with overlay, zoom, probe), `SLICE_COLORS` |
+| `lib/slice.js` | `sliceSections(cl, axis, value)` (cross-section circles), `SliceView` (2D slice canvas with overlay, zoom, click), `SLICE_COLORS` |
 | `lib/viewport.js` | `Viewport` (renderer, ortho camera z-up, orbit controls, clip slab, domain box, pins, `fit`, `view`, `flyTo`, `getCamera/setCamera`, `setTheme`, `scaleBar`), `linkCameras(a, b)` |
 
 three.js r186 is vendored in `vendor/` (`three.module.min.js` is `build/three.module.js` bundled and
@@ -191,9 +191,9 @@ The typeface is IBM Plex Sans, vendored in `vendor/fonts/`. License: `vendor/LIC
 ## Tests
 
 ```
-node --test tests/viewer/server.test.mjs           # API: case PUT validation, comments, traversal, views, events, build
+node --test tests/viewer/server.test.mjs           # API: case PUT validation, flags, traversal, views, events, build
 node --test tests/viewer/browser.test.mjs          # headless Chrome end to end, screenshots (needs playwright-core + Chrome)
 MVCAD_DEMO_PROJECT=path/InVivo1.mvcad MVCAD_SCREENS=out/ MVCAD_PERF=1 node --test tests/viewer/browser.test.mjs
-node tests/viewer/make_demo_case.mjs <project.mvcad> <case>   # demo case: stages, synthetic reference + stack, views, a comment
+node tests/viewer/make_demo_case.mjs <project.mvcad> <case>   # demo case: stages, synthetic reference + stack, views, a flag
 node tests/viewer/make_large_case.mjs <case>                  # 15k segments / 1M points
 ```

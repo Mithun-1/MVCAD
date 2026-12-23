@@ -37,7 +37,7 @@ That makes `cases\InVivo1`, copies the edits and labels, imports the delivered m
 steps 01 to 12 with two audit rounds (new audit edits become `edits\25_audit_r1.json` and so on), and builds a
 coarse 1.1 µm mesh for the viewer. Options: `--case DIR`, `--no-edits` (start from the raw graph and let the audit
 find the crossings again), `--audit-rounds N`, `--coarse 0` (no mesh), `--fresh` (delete the case first),
-`--import-only` (only the case and the delivered model). A second run keeps the case, its edits and comments.
+`--import-only` (only the case and the delivered model). A second run keeps the case, its edits and flags.
 
 When the review is done: `node mvcad.mjs build cases\InVivo1 --background` writes the full mesh and Tecplot file
 into `cases\InVivo1\model\full\`.
