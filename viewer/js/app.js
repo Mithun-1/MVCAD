@@ -810,8 +810,9 @@ function applySection() {
   $('#section-tools').classList.toggle('off', !on);
   $$('#section-axis button').forEach((b) => b.classList.toggle('active', b.dataset.value === s.axis));
   $('#section-center').value = String(s.center);
-  $('#section-center-value').textContent = `${s.axis} = ${fmt.n(s.center, 1)} µm${frame && frame.axis === s.axis ? ` · slice ${state.sliceIndex + 1}/${frame.count}` : ''}`;
+  $('#section-center-value').textContent = `${fmt.n(s.center, 1)} µm`;
   $('#section-thickness').value = String(s.thickness);
+  $('#section-thickness-value').textContent = `${fmt.n(s.thickness, Number.isInteger(s.thickness) ? 0 : 1)} µm`;
   updateSliceObjects();
 }
 function setSectionCenter(value, { fromSlice = false } = {}) {
@@ -1665,7 +1666,7 @@ $('#section-center').addEventListener('input', (e) => {
   state.section.on = true;
   setSectionCenter(Number(e.target.value));
 });
-$('#section-thickness').addEventListener('change', (e) => {
+$('#section-thickness').addEventListener('input', (e) => {
   const v = Number(e.target.value);
   if (v > 0) state.section.thickness = v;
   applySection();

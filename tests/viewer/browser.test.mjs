@@ -218,7 +218,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     if (mid !== null) {
       await page.locator('#section-center').fill(String(mid));
       assert.equal(await state(page, 's.sliceIndex'), await page.evaluate((m) => window.__mvcad.state.stack.sliceAt(m), mid), 'the section slider moves the slice');
-      assert.match(await page.textContent('#section-center-value'), /slice \d+\/\d+/);
+      assert.match(await page.textContent('#section-center-value'), /^\d+\.\d µm$/);
     }
     // flag on the slice
     const sb = await page.locator('#slice-host canvas').boundingBox();

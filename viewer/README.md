@@ -28,8 +28,8 @@ up live: the page listens for file changes and reloads only the piece that chang
     *MyModel*: Centerlines, Body, Flags (the human's flags and the orange marks on segments the agent flagged), and
     *Color* by label (A red, V blue, C grey, unlabelled slate), by diameter (viridis) or one colour per segment
     (good for seeing wrong connections).
-  - *Section view*: clips all panels to an axis-aligned slab; along the stack axis it also moves the stack
-    slice and shows the slice number.
+  - *Section view*: clips all panels to an axis-aligned slab; sliders set its position and width, and
+    along the stack axis it also moves the TIFF slice.
 - **Workspace**: the in vivo reference (`reference/references.json`: STL/GLB surfaces, the stack as an
   image plane at the current slice) and the model (the selected stage). Centerlines are drawn exactly; the
   body is a quick tube preview. Flagged segments are orange with a ring marker; segments highlighted by a

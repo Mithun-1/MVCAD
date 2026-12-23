@@ -90,26 +90,24 @@
                 </select>
               </label>
             </fieldset>
-            <h3>Section view</h3>
-            <div class="plot-section">
-              <div class="section-tools" id="section-tools">
-                <div class="tool-stack">
-                  <div class="tool-line">
-                    <label class="check" title="Axis-aligned clip slab on both panels"><input type="checkbox" id="section-on" /> On</label>
-                    <div class="segmented small" id="section-axis">
-                      <button data-value="x">x</button>
-                      <button data-value="y">y</button>
-                      <button data-value="z">z</button>
-                    </div>
-                  </div>
-                  <div class="tool-line">
-                    <input type="range" id="section-center" min="0" max="100" step="0.5" aria-label="Section centre" />
-                  </div>
-                  <div class="tool-line">
-                    <output id="section-center-value" class="num"></output>
-                    <label class="inline-field" title="Slab thickness, µm">width <input type="number" id="section-thickness" min="0.5" step="0.5" value="10" /> µm</label>
-                  </div>
+            <div class="section-tools" id="section-tools">
+              <div class="section-head">
+                <label class="check" title="Show only a slab of both views"><input type="checkbox" id="section-on" /> Section view</label>
+                <div class="segmented small" id="section-axis" title="The axis the slab is cut across">
+                  <button data-value="x">x</button>
+                  <button data-value="y">y</button>
+                  <button data-value="z">z</button>
                 </div>
+              </div>
+              <div class="plot-slider">
+                <label for="section-center">Position</label>
+                <input type="range" id="section-center" min="0" max="100" step="0.5" />
+                <output id="section-center-value" for="section-center"></output>
+              </div>
+              <div class="plot-slider">
+                <label for="section-thickness">Width</label>
+                <input type="range" id="section-thickness" min="1" max="100" step="1" value="10" />
+                <output id="section-thickness-value" for="section-thickness"></output>
               </div>
             </div>
           </div>
