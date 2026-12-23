@@ -23,7 +23,7 @@ up live: the page listens for file changes and reloads only the piece that chang
   - *View*: Side by side, In vivo reference, or Model. A flag is drawn in every
     panel, so a point picked in one view shows in the other. *Link cameras* (side by side only)
     moves both views together, and a dashed ring shows in one view where the mouse is in the other.
-  - *Snap to orientation view*: X/Z, X/Y, Y/Z, isometric (⌘ 1 to 4 on a Mac, Ctrl 1 to 4 on Windows and Linux), Fit.
+  - *Snap to orientation view*: X/Z, X/Y, Y/Z, isometric, Fit.
   - *View Controls*. *In-Vivo*: the TIFF slice (a slider picks the slice; *Binary* shows it
     in black and white, cut at the `threshold` in `stack.json`, instead of the raw gray values), the 3D raw STL mesh (a slider
     sets its opacity), or both.

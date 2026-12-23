@@ -1640,19 +1640,15 @@ function syncPlotPanel() {
   $('.link-check').classList.toggle('hidden', state.layout !== 'split');
 }
 $('#link-cameras').addEventListener('change', (e) => link.set(e.target.checked, right));
-function snapView(v) {
-  if (v === 'fit') return fitAll();
-  right.view(v);
-  if (!link.on) left.view(v);
-}
 $('#view-buttons').addEventListener('click', (e) => {
   const v = e.target.closest('button')?.dataset.view;
-  if (v) snapView(v);
+  if (!v) return;
+  if (v === 'fit') fitAll();
+  else {
+    right.view(v);
+    if (!link.on) left.view(v);
+  }
 });
-// Cmd (Mac) or Ctrl (Windows, Linux) with 1 to 4 picks the view buttons in their order
-const MAC = /mac/i.test(navigator.userAgentData?.platform ?? navigator.platform);
-const VIEW_KEYS = ['front', 'top', 'right', 'iso'];
-VIEW_KEYS.forEach((v, k) => ($(`#view-buttons [data-view="${v}"]`).title += ` (${MAC ? '⌘' : 'Ctrl+'}${k + 1})`));
 const syncAxis = bindSegmented(
   '#section-axis',
   () => state.section.axis,
@@ -1801,12 +1797,6 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (e.shiftKey) setRightPanel($('#main').classList.contains('right-closed'));
     else setSidebar($('#main').classList.contains('sidebar-closed'));
-    return;
-  }
-  const digit = Number(/^(?:Digit|Numpad)([1-4])$/.exec(e.code)?.[1]);
-  if (digit && (MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && !e.altKey && !e.shiftKey) {
-    e.preventDefault(); // else the browser changes tab
-    snapView(VIEW_KEYS[digit - 1]);
     return;
   }
   if (e.target.closest?.('input, textarea, select, [contenteditable]')) {
