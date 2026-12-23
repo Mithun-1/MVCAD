@@ -8,10 +8,43 @@ to look at.
 It works with any coding agent that can run commands in a folder: Claude Code, Codex, Cursor, Gemini CLI,
 GitHub Copilot and others. Everything runs on your own computer, offline.
 
+### [⬇ Download MVCAD-agent-kit.zip](https://github.com/Mithun-1/MVCAD/releases/latest/download/MVCAD-agent-kit.zip)
+
+The zip is the latest release, with the mesh kernel prebuilt for Windows, macOS and Linux. Older versions are on the
+[releases page](https://github.com/Mithun-1/MVCAD/releases).
+
+![The MVCAD review viewer showing the Hernandez Fig. 1 cortex network, arterioles red, venules blue, capillaries grey](docs/images/viewer.jpg)
+
+## Models built with MVCAD
+
+**Mouse cortex, Hernandez Fig. 1** (the lab's BG1-2 geometry). A 580 × 377 × 580 µm block from a 2-photon stack:
+1,994 vessel segments, 242 openings on all six faces, and a wall mesh of 26.7 million triangles at a mean side of
+0.389 µm.
+
+<p>
+  <img src="docs/images/bg1-2_mesh.jpg" alt="BG1-2 wall mesh in its 580 by 377 by 580 µm box" width="49%" />
+  <img src="docs/images/bg1-2_junctions.jpg" alt="Close-ups of three BG1-2 junctions at two mesh sizes" width="49%" />
+</p>
+
+*Left: the whole network in its box. Right: three junctions, rounded by the engine, at a coarse mesh (top) and at the lab's
+0.4056 µm mesh size (bottom).*
+
+**Somatosensory cortex, 1 mm³** (SSp1), from the Kim lab's FITC-filled whole-brain sample (Wu et al., *Cell Reports*
+2022). 14,634 segments with 1,443 openings, and a mesh of 141 million triangles in one connected piece.
+
+![SSp1: maximum projection of the image next to the vessel graph traced from it](docs/images/ssp1_image_and_graph.jpg)
+
+*Left: the image, maximum projection from the top. Right: the vessel graph traced from it, coloured by depth.*
+
+**Whole mouse brain, large vessels**, from the same Kim lab sample: 1,123 vessels in a 10.6 × 6.6 × 12.3 mm box,
+meshed at 8 µm for 3D printing.
+
+<img src="docs/images/whole_brain_big_vessels.jpg" alt="Large vessels of the whole mouse brain, oblique view" width="60%" />
+
 ## What you need
 
 - **Node.js 22 or newer**: https://nodejs.org (the LTS installer is fine). Check with `node --version`.
-- **Python 3.10 or newer** with a few packages. In this folder run:
+- **Python 3.10 or newer** with a few packages. In the kit folder run:
 
   ```
   pip install -r requirements.txt
@@ -24,7 +57,8 @@ Apple silicon) and Linux.
 
 ## Getting started
 
-1. Unzip `MVCAD-agent-kit.zip` somewhere convenient. Paths with spaces are fine.
+1. [Download the zip](https://github.com/Mithun-1/MVCAD/releases/latest/download/MVCAD-agent-kit.zip) and unzip it
+   somewhere convenient. Paths with spaces are fine.
 2. Open your agent in the unzipped folder (the one with `AGENTS.md` in it).
 3. Put your TIFF files in a folder inside `SourceFiles/`, for example `SourceFiles/Mouse3_Cortex/`.
 4. Copy the prompt from **[STARTING_PROMPT.md](STARTING_PROMPT.md)**, fill in the folder, the pixel size and the slice
@@ -67,7 +101,11 @@ node mvcad.mjs serve cases/<name>
 
 - `node --test "tests/**/*.test.mjs"` runs the JavaScript tests.
 - `node mvcad.mjs network compile --all` rebuilds the kernels in `engine/bin/` (needs Zig 0.14).
-- `node scripts/package.mjs OUT.zip` writes a clean copy of the kit as a zip. Pushing a tag `v*` builds the
-  kernels, runs the tests and attaches `MVCAD-agent-kit.zip` to a GitHub release
-  (`.github/workflows/kit.yml`).
+- `node scripts/package.mjs OUT.zip` writes a clean copy of the kit as a zip.
+- **To publish a new download:** set `version` in `package.json`, merge, then push the matching tag, for example
+  `git tag v0.4.0 && git push origin v0.4.0`. The workflow (`.github/workflows/kit.yml`) builds the kernels, runs the
+  tests on Windows, macOS and Linux, and attaches `MVCAD-agent-kit.zip` to a release marked latest, so the download
+  link above always gets the newest kit. The release zip is built from the repository alone, so files that are
+  gitignored (lab data such as `examples/armaan_invivo/InVivo1.mvcad`) are not in it.
+- The pictures above are in `docs/images/`. Keep pictures of unpublished lab data out of this public repository.
 - The interactive CAD app that MVCAD used to be is kept on the branch `archive/cad-ui-2026-12`.
