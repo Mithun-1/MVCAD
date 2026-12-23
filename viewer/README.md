@@ -15,18 +15,17 @@ up live: the page listens for file changes and reloads only the piece that chang
 
 ## Layout
 
-- **Title bar**: the case name (click to edit) and five buttons: *Stages*, *Probe*, *Flags*,
+- **Title bar**: the case name (click to edit) and four buttons: *Stages*, *Flags*,
   *Domain*, *Build*. A button opens its section in the right panel; pressing it again closes the panel. Badges
   show open flags and the build state.
 - **Plot panel** (left), after Tecplot's Plot sidebar:
-  - *View*: Side by side, In vivo reference, or Model. A probe mark (magenta crosshair) is drawn in every
-    panel, so a point probed in one view shows in the other. *Link cameras* (side by side only).
+  - *View*: Side by side, In vivo reference, or Model. A flag is drawn in every
+    panel, so a point picked in one view shows in the other. *Link cameras* (side by side only).
   - *Snap to orientation view*: X/Z, X/Y, Y/Z, isometric, Fit.
   - *View Controls*. *In-Vivo*: the TIFF slice (at the section position), the 3D raw STL mesh (with its opacity), or both.
     *MyModel*: Centerlines, Body, Flags (the human's flags and the orange marks on segments the agent flagged), and
     *Color* by label (A red, V blue, C grey, unlabelled slate), by diameter (viridis) or one colour per segment
     (good for seeing wrong connections).
-  - *Show effects*: *Translucency* makes the body see-through (the slider sets how much).
   - *Section view*: clips all panels to an axis-aligned slab; along the stack axis it also moves the stack
     slice and shows the slice number.
 - **Workspace**: the in vivo reference (`reference/references.json`: STL/GLB surfaces, the stack as an
@@ -42,23 +41,21 @@ up live: the page listens for file changes and reloads only the piece that chang
 | Section | What it shows |
 | --- | --- |
 | **Pipeline stages** | The stage checklist (`stages/stages.json`); the eye shows a stage in the model panel. |
-| **Probe** | The last probed point, by a click or by X/Y/Z typed here (µm, model frame), like Tecplot's Probe At. |
-| **Flags** | Notes for the agent (`review/comments.json`). While this panel is open the cursor is a flag: click the model, the reference or a slice to plant one, write the note beside it, Enter saves. The list shows each flag with its status, agent replies, reply box, resolve / reopen. Yellow is open, light blue is answered by the agent. |
+| **Flags** | Click the model, the reference or a slice: a flag goes there, the panel shows the point (position, segment, diameter, junction, image pixel) and an optional note opens beside it. Enter or *Save flag* keeps the flag (`review/comments.json`), with or without a note; Esc or another click lets it go. X/Y/Z can be typed (µm, model frame), like Tecplot's Probe At. Below is the list with status, agent replies, reply box, resolve / reopen. Yellow is open, light blue is answered by the agent. While the panel is open the cursor is a flag. |
 | **Domain** | Edit domain min/max, L* (µm), grid dx or NX, surface mesh size. The box is drawn live in both panels (orange). Shows L/dx per axis, whether it is whole, L/L*. Save writes `case.json` (PUT /api/case). |
 | **Build** | Pick the folder to save the model in (*Browse…* lists the folders on this computer; saved as `output_dir` in `case.json`), start the full build in the background (`node mvcad.mjs build <case> --background`), see its state, the outputs and the log. |
 
 Side panels: drag an inner edge to resize, drag it to the window edge (or double-click it) to hide; Ctrl/⌘ B and Ctrl/⌘ Shift B toggle the left and right panels.
 
-Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). A click (no drag) probes.
-Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc clears the probe.
+Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). A click (no drag) plants a flag and reads the point.
+Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc lets go of the point.
 
-**Probe.** Click the model: the body is hit-tested analytically (or, with the body hidden, the nearest
+**Reading a point.** Click the model: the body is hit-tested analytically (or, with the body hidden, the nearest
 centerline point within 9 px), giving the point, segment id, label, local diameter, junction, flag.
 Click the reference: the surface or the stack plane (with pixel and intensity) and the nearest model
 segment within 25 µm. Click a slice: the image pixel, intensity and nearest segment. A typed point gives the
-nearest segment at any distance and the image pixel when the point is inside the stack. *Flag here*
-plants a flag at the probed point. A flag is saved with the stage, view, panel, segment and camera, and shows in
-every panel.
+nearest segment at any distance and the image pixel when the point is inside the stack.
+A flag is saved with the stage, view, panel, segment and camera, and shows in every panel.
 
 ## The body preview (speed over exactness)
 

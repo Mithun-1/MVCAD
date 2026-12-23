@@ -168,7 +168,7 @@ A view the agent made for the human to look at, for example one per suspicious s
 
 ## review/comments.json
 
-Written by the viewer when the human plants a flag with a note; read and answered by the agent.
+Written by the viewer when the human plants a flag; read and answered by the agent.
 
 ```json
 { "comments": [
@@ -183,6 +183,7 @@ Written by the viewer when the human plants a flag with a note; read and answere
 - `status`: `open` | `addressed` | `wontfix` | `resolved`.
 - The agent works on `open` comments, then adds a reply and sets `addressed` (or `wontfix`, with the reason).
   Only the human sets `resolved`, in the viewer.
+- `text` can be empty: a flag without a note means "check this place".
 - `panel`: `model` | `reference` | `slice`. `position` is in the model frame, µm.
 
 ## model/full/build_status.json

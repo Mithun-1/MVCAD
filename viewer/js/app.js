@@ -25,7 +25,7 @@ import { $, $$, h, toast, fmt, emptyState, codeSplit, fill } from './dom.js';
 import * as pages from './pages.js';
 
 const AXES = ['x', 'y', 'z'];
-// the human's flags by status; apart from the vessel colours, the agent's orange marks and the magenta probe
+// the human's flags by status; apart from the vessel colours and the agent's orange marks
 const STATUS_COLORS = { open: '#ffd60a', addressed: '#5ad1ff', resolved: '#6fcf97', wontfix: '#aeb6bb' };
 export const BASE_VIEWS = [
   { id: 'overview', title: 'Overview', layout: 'split', base: true, notes: 'In vivo reference on the left, the selected stage on the right, cameras linked.' },
@@ -53,7 +53,7 @@ const state = {
   stackError: null,
   selectedStage: null,
   followLatest: true,
-  display: { lines: true, body: true, color: 'label', flags: true, translucent: false, opacity: 0.5 },
+  display: { lines: true, body: true, color: 'label', flags: true },
   section: { on: false, axis: 'y', center: 0, thickness: 10 },
   sliceIndex: 0,
   sliceInModel: false,
@@ -64,8 +64,8 @@ const state = {
   leftSource: 'reference',
   rightSource: 'stage',
   highlight: { segments: new Set(), points: [] },
-  probe: null,
-  draft: null, // the flag being written: a probe-like point
+  probe: null, // what is known about the flagged point: position, segment, diameter, ...
+  draft: null, // the same, while its flag is not saved yet
   selectedComment: null,
   commentFilter: 'open',
   refHidden: new Set(),
@@ -512,7 +512,6 @@ function applyDisplay(visual) {
   const d = state.display;
   visual.lines.object.visible = d.lines;
   visual.body.object.visible = d.body;
-  visual.body.setOpacity(d.translucent ? d.opacity : 1);
   const key = colorKey();
   if (visual.colorKey !== key) {
     const colorer = segmentColorer(visual.data.cl, colorOptions());
@@ -608,6 +607,9 @@ async function renderPanels() {
     firstFit = false;
     fitAll('iso');
   }
+  // the selected flag reads the stage that is now shown
+  const flag = !state.draft && state.comments.find((c) => c.id === state.selectedComment);
+  if (flag?.position) setProbe(pointAt(flag.position));
   updateStatus();
 }
 
@@ -744,10 +746,8 @@ function updateHighlights() {
   if (sel?.position && state.display.flags) pts.push({ position: sel.position, color: '#ffb000' });
   for (const vp of viewports) {
     vp.highlights.userData.set(pts);
-    vp.probeMarker.userData.set(state.probe?.position ? [{ position: state.probe.position, color: '#ff2d8a' }] : []);
     vp.requestRender();
   }
-  sliceView.probe = state.probe?.position ?? null;
   sliceView.draw();
 }
 function updatePins() {
@@ -974,18 +974,23 @@ function sliceInfo(info) {
     ...(near ? { segment: near.seg.id, label: near.seg.label, flag: near.seg.flag, diameter: near.diameter, distance: r3(near.distance), junction: near.junction } : {}),
   };
 }
-// a click in a view: a flag while the Flags panel is open, else a probe
+// a click in a view plants a flag there and reads the point; a click beside the vessels lets go of it
 function pointPicked(info) {
-  if (!flagging()) return setProbe(info);
   if (info) plantFlag(info);
-  else if (!state.draft) toast('Click on a vessel to plant the flag.');
+  else clearPoint();
+}
+function clearPoint() {
+  if (state.draft && note.text.value.trim()) return; // never lose a written note to a stray click
+  if (state.draft) dropDraft();
+  state.selectedComment = null;
+  setProbe(null);
+  renderComments();
+  updatePins();
 }
 function setProbe(probe) {
   state.probe = probe;
-  if (probe && state.panel !== 'probe') setPanel('probe');
   renderProbe();
-  updateHighlights();
-  $('#status-probe').textContent = probe ? `probe ${fmt.xyz(probe.position)} µm${probe.segment !== undefined ? ` · segment ${probe.segment}` : ''}` : '';
+  $('#status-probe').textContent = probe ? `${fmt.xyz(probe.position)} µm${probe.segment !== undefined ? ` · segment ${probe.segment}` : ''}` : '';
 }
 for (const vp of viewports) vp.on('click', probeModel);
 function onMotion(moving, source) {
@@ -1006,15 +1011,16 @@ function onMotion(moving, source) {
 }
 for (const vp of viewports) vp.on('motion', onMotion);
 
-// A typed model-frame point (µm), like Tecplot's Probe At. The fields follow the last probe.
+// A typed model-frame point (µm), like Tecplot's Probe At. The fields follow the flagged point.
 const probeFields = AXES.map((a) => $(`#probe-at-${a}`));
 $('#probe-at').addEventListener('submit', (e) => {
   e.preventDefault();
   if (probeFields.some((f) => f.value === '')) return toast('Type three numbers (µm).', { error: true });
-  probeAt(probeFields.map((f) => Number(f.value)));
+  plantFlag(pointAt(probeFields.map((f) => Number(f.value))));
 });
-function probeAt(position) {
-  const info = { panel: 'model', typed: true, position: position.map(r3), stage: state.selectedStage };
+// what the shown model and the stack say about a point
+function pointAt(position) {
+  const info = { panel: 'model', position: position.map(r3), stage: state.selectedStage };
   const model = currentModel(right);
   if (model) {
     const near = nearestOnCenterline(model.data.cl, new THREE.Vector3(...position));
@@ -1028,23 +1034,16 @@ function probeAt(position) {
     if (c >= 0 && r >= 0 && k >= 0 && c < state.stack.width && r < state.stack.height && k < state.stack.count)
       info.image = { col: c, row: r, slice: k, intensity: pixelValue(state.stack, k, col, row) };
   }
-  setProbe(info);
+  return info;
 }
 
 function renderProbe() {
   const body = $('#probe-body');
   const p = state.probe;
   probeFields.forEach((f, k) => (f.value = p ? String(p.position[k]) : ''));
-  if (!p) {
-    fill(body, 
-      h('p', { class: 'empty-note', style: { padding: '0' } }, 'Click a view, or type a point.'),
-    );
-    return;
-  }
-  const rows = [
-    ['Panel', p.typed ? 'typed point' : p.panel + (p.reference ? ` · ${p.reference}` : '')],
-    ['Point (µm)', fmt.xyz(p.position, 2)],
-  ];
+  body.classList.toggle('hidden', !p);
+  if (!p) return;
+  const rows = [];
   if (p.segment !== undefined) {
     rows.push(['Segment', `${p.segment}${p.label ? ` · ${p.label}` : ''}`]);
     rows.push(['Diameter', p.diameter !== null && p.diameter !== undefined ? `${fmt.n(p.diameter, 2)} µm` : 'not set']);
@@ -1053,32 +1052,31 @@ function renderProbe() {
   }
   if (p.flag) rows.push(['Agent mark', p.flag]);
   if (p.image) rows.push(['Image px', `col ${p.image.col}, row ${p.image.row}, slice ${p.image.slice}${p.image.intensity !== null && p.image.intensity !== undefined ? ` · I ${p.image.intensity}` : ''}`]);
+  if (p.reference) rows.push(['Reference', p.reference]);
   if (p.stage) rows.push(['Stage', p.stage]);
   const dl = h('dl', {}, ...rows.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: String(v) })]));
   const actions = h(
     'div',
     { class: 'button-row' },
-    h('button', { class: 'primary-button', id: 'probe-comment', onclick: () => (setPanel('comments'), plantFlag(p)) }, 'Flag here'),
-    h('button', { class: 'secondary-button', onclick: () => flyTo(p.position, 60) }, 'Zoom here'),
-    p.segment !== undefined ? h('button', { class: 'secondary-button', onclick: () => toggleHighlightSegment(p.segment) }, state.highlight.segments.has(p.segment) ? 'Unmark' : 'Mark seg') : null,
-    h('button', { class: 'link-button', onclick: () => setProbe(null) }, 'Clear'),
+    h('button', { class: 'secondary-button small', onclick: () => flyTo(p.position, 60) }, 'Zoom here'),
+    p.segment !== undefined ? h('button', { class: 'secondary-button small', onclick: () => toggleHighlightSegment(p.segment) }, state.highlight.segments.has(p.segment) ? 'Unmark segment' : 'Mark segment') : null,
   );
   fill(body, dl, actions);
 }
 
 // ---------------------------------------------------------------- planting a flag
-// While the Flags panel is open the cursor is a flag. A click plants it and opens a small note beside it.
+// While the Flags panel is open the cursor is a flag. A click plants it, shows the point in the panel and opens an
+// optional note beside it. Save (or Enter) keeps the flag, with or without a note; Esc or another click lets it go.
 const flagging = () => state.panel === 'comments' && !$('#main').classList.contains('right-closed');
 document.body.style.setProperty('--flag-cursor', flagCursor(STATUS_COLORS.open));
 const note = {
-  text: h('textarea', { id: 'comment-text', rows: 3, placeholder: 'What should the agent check here?', 'aria-label': 'Note for the agent' }),
-  meta: h('span', { class: 'muted small' }),
+  text: h('textarea', { id: 'comment-text', rows: 3, placeholder: 'Note for the agent (optional)', 'aria-label': 'Note for the agent' }),
 };
 note.box = h(
   'div',
   { class: 'flag-note hidden', id: 'flag-note' },
   note.text,
-  h('div', { class: 'button-row' }, h('button', { class: 'primary-button', id: 'comment-save', title: 'Enter', onclick: () => saveFlag() }, 'Save'), h('button', { class: 'link-button', title: 'Esc', onclick: () => dropDraft() }, 'Cancel'), note.meta),
+  h('div', { class: 'button-row' }, h('button', { class: 'primary-button', id: 'comment-save', title: 'Enter', onclick: () => saveFlag() }, 'Save flag'), h('button', { class: 'link-button', title: 'Esc', onclick: () => dropDraft() }, 'Cancel')),
 );
 note.text.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -1089,10 +1087,11 @@ note.text.addEventListener('keydown', (e) => {
 });
 // a second click moves the flag and keeps what was typed
 function plantFlag(info) {
-  state.draft = info;
+  if (!flagging()) setPanel('comments');
   showFlags(true);
+  state.draft = info;
   state.selectedComment = null;
-  note.meta.textContent = info.segment !== undefined ? `segment ${info.segment}` : '';
+  setProbe(info);
   note.box.classList.remove('hidden');
   renderComments();
   updatePins();
@@ -1101,6 +1100,7 @@ function plantFlag(info) {
 }
 function dropDraft() {
   state.draft = null;
+  setProbe(null);
   note.text.value = '';
   note.box.classList.add('hidden');
   updatePins();
@@ -1123,10 +1123,9 @@ let savingFlag = false;
 async function saveFlag() {
   const p = state.draft;
   if (!p || savingFlag) return;
-  if (!note.text.value.trim()) return note.text.focus();
   const frame = sliceFrame();
   const body = {
-    text: note.text.value,
+    text: note.text.value.trim(),
     position: p.position,
     panel: p.panel,
     stage: p.stage ?? state.selectedStage,
@@ -1174,7 +1173,7 @@ function renderComments() {
         { class: 'empty-note' },
         state.comments.length
           ? 'No open flags. Click a vessel to plant one.'
-          : 'Click a vessel to plant a flag, then write what the agent should check.',
+          : 'Click a vessel to read it and plant a flag for the agent. The note is optional.',
       ),
     );
     return;
@@ -1187,7 +1186,7 @@ function commentItem(c, { compact = false } = {}) {
     'li',
     { class: `comment-item ${selected ? 'selected' : ''}`, dataset: { id: c.id }, onclick: (e) => (e.target.closest('button,textarea,a') ? null : selectComment(c.id)) },
     h('div', { class: 'comment-head' }, h('span', { class: 'flag-status' }, flagIcon(STATUS_COLORS[c.status] ?? STATUS_COLORS.open), c.status ?? 'open'), h('span', { text: [c.stage, c.segment !== null && c.segment !== undefined ? `seg ${c.segment}` : null, c.panel].filter(Boolean).join(' · ') }), h('span', { class: 'when', text: fmt.when(c.created) })),
-    h('div', { class: 'comment-text', text: c.text ?? '' }),
+    h('div', { class: `comment-text ${c.text ? '' : 'muted'}`, text: c.text || 'No note' }),
   );
   const replies = Array.isArray(c.replies) ? c.replies : [];
   if (replies.length && (selected || !compact))
@@ -1234,10 +1233,12 @@ async function patch(c, changes) {
 const patchStatus = (c, status) => patch(c, { status });
 
 function selectComment(id, { fly = true } = {}) {
-  state.selectedComment = state.selectedComment === id && !fly ? id : id;
+  if (state.draft && !note.text.value.trim()) dropDraft();
+  state.selectedComment = id;
   renderComments();
   updatePins();
   const c = state.comments.find((x) => x.id === id);
+  if (c?.position) setProbe(pointAt(c.position));
   if (c && fly) goToComment(c);
   if (state.panel !== 'comments') setPanel('comments');
   $(`#comment-list [data-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'nearest' });
@@ -1569,13 +1570,6 @@ $('#ref-opacity').addEventListener('input', (e) => {
   }
 });
 $('#color-select').addEventListener('change', (e) => ((state.display.color = e.target.value), refreshDisplay()));
-$('#translucency').addEventListener('change', (e) => ((state.display.translucent = e.target.checked), syncPlotPanel(), refreshDisplay()));
-$('#translucency-value').addEventListener('input', (e) => {
-  state.display.opacity = 1 - Number(e.target.value);
-  state.display.translucent = true;
-  syncPlotPanel();
-  refreshDisplay();
-});
 $('#view-select').addEventListener('change', (e) => setLayout(e.target.value));
 // which views are shown: the in vivo reference, the model, or both side by side
 function setLayout(layout) {
@@ -1595,9 +1589,6 @@ function syncPlotPanel() {
   $('#layer-body').checked = d.body;
   $('#show-flags').checked = d.flags;
   $('#color-select').value = d.color;
-  $('#translucency').checked = d.translucent;
-  $('#translucency-value').value = String(Math.round((1 - d.opacity) * 100) / 100);
-  $('#translucency-value').disabled = !d.body;
   $('#view-select').value = state.layout;
   $('.link-check').classList.toggle('hidden', state.layout !== 'split');
 }
@@ -1645,7 +1636,7 @@ $('#comment-filter').addEventListener('click', (e) => {
 });
 // ---------------------------------------------------------------- ribbon and the one side panel
 // Each big ribbon button shows its section in the side panel; pressing the open one again hides the panel.
-const PANELS = ['stages', 'probe', 'comments', 'domain', 'build'];
+const PANELS = ['stages', 'comments', 'domain', 'build'];
 function setPanel(name, { toggle = false } = {}) {
   if (!PANELS.includes(name)) name = 'stages';
   const closed = $('#main').classList.contains('right-closed');
@@ -1773,7 +1764,7 @@ window.addEventListener('keydown', (e) => {
     moveSection(-step);
   } else if (e.key === 'PageUp') moveSection(5);
   else if (e.key === 'PageDown') moveSection(-5);
-  else if (e.key === 'Escape') state.draft ? dropDraft() : setProbe(null);
+  else if (e.key === 'Escape') state.draft ? dropDraft() : clearPoint();
   else if (e.key === 'f') fitAll();
 });
 function moveSection(steps) {

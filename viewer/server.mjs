@@ -183,8 +183,9 @@ function newCommentId() {
 function validateCommentFields(body, creating) {
   if (!isPlainObject(body)) throw new HttpError(400, 'A comment must be a JSON object.');
   if (creating || body.text !== undefined)
-    if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 20000)
-      throw new HttpError(400, 'text must be a non-empty string (at most 20000 characters).');
+    // a flag on a point may come without a note
+    if (typeof body.text !== 'string' || (!body.text.trim() && !(creating && Array.isArray(body.position))) || body.text.length > 20000)
+      throw new HttpError(400, 'text must be a string of at most 20000 characters, and not empty unless there is a position.');
   if (body.status !== undefined && !STATUSES.includes(body.status))
     throw new HttpError(400, `status must be one of ${STATUSES.join(', ')}.`);
   if (body.panel !== undefined && body.panel !== null && !PANELS.includes(body.panel))

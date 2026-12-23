@@ -9,8 +9,8 @@ MVCAD builds CFD-ready geometry of microvessel networks from in vivo image stack
 build the geometry; the human reviews it.** The work goes in stages: image stack -> vessel mask -> centerlines
 -> vessel graph with one diameter per segment -> `.mvcad` project -> closed, rounded wall mesh for the
 solver. After each stage you write the result into a *case folder*. A local viewer shows the human the in vivo
-reference on the left and your model on the right, lets them probe points and leave comments, and you read
-those comments and fix the model. At the end the full-fidelity mesh is built in the background, ready for the
+reference on the left and your model on the right, lets them flag points and leave notes, and you read
+those and fix the model. At the end the full-fidelity mesh is built in the background, ready for the
 solver and for Tecplot.
 
 What is in this folder:
@@ -59,7 +59,7 @@ background process, because it keeps running; it opens the browser unless you pa
    faces. One view per spot, with a camera, a clip slab or a slice index, and highlighted segments. Explain
    in `notes` what you want them to judge. Custom pages go in `views/<id>/index.html`. The viewer has no list of
    views: give the human the links (`http://127.0.0.1:5180/#/view/<id>`), the few that matter most first.
-5. **Read the review.** The human plants flags with notes in the viewer. Read `review/comments.json` and work on every comment with `status: "open"`.
+5. **Read the review.** The human plants flags in the viewer, with or without a note. Read `review/comments.json` and work on every comment with `status: "open"`.
    Each has a model-frame `position`, the `stage`, `view` and often the `segment` it was made on.
    Fix the cause in the pipeline (an edit file, a changed parameter), never by patching an output by hand.
    Rebuild the affected stages.
