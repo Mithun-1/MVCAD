@@ -251,8 +251,8 @@ export class SliceView {
     if (!img) return null;
     if (!this.pixels) {
       const cv = document.createElement('canvas');
-      cv.width = img.naturalWidth;
-      cv.height = img.naturalHeight;
+      cv.width = img.width;
+      cv.height = img.height;
       const cx = cv.getContext('2d', { willReadFrequently: true });
       cx.drawImage(img, 0, 0);
       this.pixels = cx.getImageData(0, 0, cv.width, cv.height);

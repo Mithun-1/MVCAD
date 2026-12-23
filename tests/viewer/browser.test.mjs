@@ -173,6 +173,9 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
       await page.fill('#ref-slice', String(last));
       assert.equal(await page.evaluate(() => window.__mvcad.state.sliceIndex), last);
       await page.fill('#ref-slice', '0');
+      await page.setChecked('#ref-binary', true);
+      assert.equal(await page.evaluate(() => window.__mvcad.state.sliceBinary), true);
+      await page.setChecked('#ref-binary', false);
       await shot(page, '04b_tiff_slice.png');
       await page.setChecked('#ref-mesh', true);
       await page.setChecked('#ref-stack', false);

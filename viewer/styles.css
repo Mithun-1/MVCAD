@@ -557,6 +557,9 @@ code {
   flex: 1;
   min-width: 0;
 }
+.sub-check {
+  padding-left: 22px;
+}
 .plot-slider {
   display: grid;
   grid-template-columns: 48px minmax(0, 1fr) 46px;

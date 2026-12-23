@@ -22,7 +22,8 @@ up live: the page listens for file changes and reloads only the piece that chang
   - *View*: Side by side, In vivo reference, or Model. A flag is drawn in every
     panel, so a point picked in one view shows in the other. *Link cameras* (side by side only).
   - *Snap to orientation view*: X/Z, X/Y, Y/Z, isometric, Fit.
-  - *View Controls*. *In-Vivo*: the TIFF slice (a slider picks the slice), the 3D raw STL mesh (a slider
+  - *View Controls*. *In-Vivo*: the TIFF slice (a slider picks the slice; *Binary* shows it
+    in black and white, cut at the `threshold` in `stack.json`, instead of the raw gray values), the 3D raw STL mesh (a slider
     sets its opacity), or both.
     *MyModel*: Centerlines, Body, Flags (the human's flags and the orange marks on segments the agent flagged), and
     *Color* by label (A red, V blue, C grey, unlabelled slate), by diameter (viridis) or one colour per segment

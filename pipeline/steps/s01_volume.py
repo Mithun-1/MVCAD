@@ -173,7 +173,12 @@ def run(case: Case, args):
         V_, F_ = mc.surface_from_volume(soft if args.mode == 'mask' else m.astype(np.float32), 0.5, M, args.max_triangles)
         mc.write_reference_mesh(case.dir, 'mask_surface', V_, F_, label='Reference STL', opacity=0.6)
         A = mc.image_to_model(data)
-        mc.write_stack_reference(case.dir, S, A, id='stack', label='Z stack')
+        if args.mode == 'mask':
+            level = 0.5 * full
+        else:   # for looking only: the mask itself comes from the filtered volume above
+            from skimage.filters import threshold_otsu
+            level = threshold_otsu(S[:, ::3, ::3].ravel())
+        mc.write_stack_reference(case.dir, S, A, id='stack', label='Z stack', threshold=level)
         log('reference: mask surface %d triangles, %d slices' % (len(F_), len(S)))
         st.mesh(V_, F_, mask_fraction=round(float(m.mean()), 4), volume_shape=list(V.shape), grey_levels=int(levels))
         st.notes('mask %s mode; %d slices -> %s um volume' % (args.mode, len(S), 'x'.join(map(str, V.shape))))

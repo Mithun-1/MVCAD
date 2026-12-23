@@ -91,24 +91,46 @@ export function onCaseChange(callback, { onStatus } = {}) {
 }
 
 // ---- image stack ----
+// A slice image as a canvas: its pixels can be read and it can be a texture. Through fetch, like every other case file.
 const imageCache = new Map();
 export function loadImage(url, { reload = false } = {}) {
   if (reload) imageCache.delete(url);
   if (!imageCache.has(url))
     imageCache.set(
       url,
-      new Promise((ok, fail) => {
-        const image = new Image();
-        image.decoding = 'async';
-        image.onload = () => ok(image);
-        image.onerror = () => {
+      (async () => {
+        try {
+          const response = await fetch(url, reload ? { cache: 'reload' } : undefined);
+          if (!response.ok) throw new Error(String(response.status));
+          const bitmap = await createImageBitmap(await response.blob());
+          const canvas = document.createElement('canvas');
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          canvas.getContext('2d', { willReadFrequently: true }).drawImage(bitmap, 0, 0);
+          bitmap.close();
+          return canvas;
+        } catch (error) {
           imageCache.delete(url);
-          fail(new Error(`Could not load image ${decodeURIComponent(url)}`));
-        };
-        image.src = reload ? `${url}${url.includes('?') ? '&' : '?'}t=${Date.now()}` : url;
-      }),
+          throw new Error(`Could not load image ${decodeURIComponent(url)} (${error.message})`);
+        }
+      })(),
     );
   return imageCache.get(url);
+}
+// The slice in black and white: white where the gray value reaches the level (0-255).
+export function binaryImage(image, level = 128) {
+  const canvas = document.createElement('canvas');
+  canvas.width = image.width;
+  canvas.height = image.height;
+  const ctx = canvas.getContext('2d');
+  const data = image.getContext('2d').getImageData(0, 0, image.width, image.height);
+  const px = data.data;
+  for (let i = 0; i < px.length; i += 4) {
+    px[i] = px[i + 1] = px[i + 2] = px[i] >= level ? 255 : 0;
+    px[i + 3] = 255;
+  }
+  ctx.putImageData(data, 0, 0);
+  return canvas;
 }
 export function clearImageCache() {
   imageCache.clear();

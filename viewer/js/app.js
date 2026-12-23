@@ -56,6 +56,7 @@ const state = {
   display: { lines: true, body: true, color: 'label', flags: true },
   section: { on: false, axis: 'y', center: 0, thickness: 10 },
   sliceIndex: 0,
+  sliceBinary: false, // the slice in black and white instead of its gray values
   sliceInModel: false,
   page: 'review',
   panel: 'stages',
@@ -271,7 +272,8 @@ async function reloadReferences() {
   if (stackItem) {
     try {
       state.stack = (await loadRefData(stackItem)).frame;
-      state.sliceIndex = Math.min(state.sliceIndex, state.stack.count - 1);
+      state.sliceIndex = state.stackSeen ? Math.min(state.sliceIndex, state.stack.count - 1) : state.stack.count >> 1; // start in the middle
+      state.stackSeen = true;
       if (!state.sectionTouched) state.section.axis = state.stack.axis;
     } catch (error) {
       state.stackError = error.message;
@@ -424,7 +426,7 @@ async function buildVisual(vp, entry) {
     outline.material.fog = false;
     group.add(outline);
     visual.retheme = () => {
-      visual.plane.material.color.set(theme().slice);
+      styleSlicePlane(visual.plane);
       outline.material.color.set(theme().box);
     };
   } else if (data.kind === 'image') {
@@ -448,14 +450,25 @@ function makeSlicePlane(frame) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2));
   geometry.setIndex([0, 1, 2, 0, 2, 3]);
-  // The slice is drawn as ink: bright (vessel) pixels in ink (light in dark mode) and opaque, the black background clear,
-  // so the surface behind the plane stays visible. The Slice page shows the raw image.
   const material = new THREE.MeshBasicMaterial({ color: theme().slice, side: THREE.DoubleSide, transparent: true, opacity: 1, depthWrite: false, fog: false });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.renderOrder = 5;
   mesh.userData.frame = frame;
   mesh.userData.index = -1;
   return mesh;
+}
+// On its own the slice is the image itself. With the surface shown too it is drawn as ink: bright (vessel) pixels in
+// ink (light in dark mode), the black background clear, so the surface behind the plane stays visible.
+function styleSlicePlane(mesh) {
+  const m = mesh.material,
+    texture = mesh.userData.texture ?? null;
+  if (mesh !== right.modelPlane) {
+    const alone = !$('#ref-mesh').checked;
+    m.map = alone ? texture : null;
+    m.alphaMap = alone ? null : texture;
+    m.color.set(alone ? 0xffffff : theme().slice);
+  } else m.alphaMap = texture;
+  m.needsUpdate = true;
 }
 const textureCache = new Map();
 async function updateSlicePlane(mesh, index) {
@@ -479,12 +492,14 @@ async function updateSlicePlane(mesh, index) {
     return;
   }
   mesh.visible = true;
+  const binary = state.sliceBinary;
   try {
-    const key = `${url}|${version('reference/stack')}`;
+    const key = `${url}|${version('reference/stack')}|${binary ? 'binary' : 'raw'}`;
     let texture = textureCache.get(key);
     if (!texture) {
       const img = await C.loadImage(url);
-      texture = new THREE.Texture(img);
+      texture = new THREE.Texture(binary ? C.binaryImage(img, frame.meta.threshold) : img);
+      texture.userData.raw = img; // what a click reads
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.needsUpdate = true;
       textureCache.set(key, texture);
@@ -494,9 +509,9 @@ async function updateSlicePlane(mesh, index) {
         textureCache.delete(first);
       }
     }
-    if (mesh.userData.index !== index) return;
-    mesh.material.alphaMap = texture;
-    mesh.material.needsUpdate = true;
+    if (mesh.userData.index !== index || state.sliceBinary !== binary) return;
+    mesh.userData.texture = texture;
+    styleSlicePlane(mesh);
   } catch (error) {
     console.warn(error);
   }
@@ -954,11 +969,11 @@ const pixelCanvas = document.createElement('canvas');
 function pixelValue(frame, index, col, row) {
   const url = frame.imageUrl(index);
   const tex = [...textureCache.entries()].find(([k]) => k.startsWith(url))?.[1];
-  const img = tex?.image;
+  const img = tex?.userData.raw;
   if (!img) return null;
   const c = Math.round(col),
     r = Math.round(row);
-  if (c < 0 || r < 0 || c >= img.naturalWidth || r >= img.naturalHeight) return null;
+  if (c < 0 || r < 0 || c >= img.width || r >= img.height) return null;
   pixelCanvas.width = 1;
   pixelCanvas.height = 1;
   const ctx = pixelCanvas.getContext('2d', { willReadFrequently: true });
@@ -1575,11 +1590,18 @@ function syncSliceSlider() {
     stack = state.stack;
   slider.disabled = !stack || !$('#ref-stack').checked;
   slider.closest('.plot-slider').classList.toggle('off', slider.disabled);
+  $('#ref-binary').disabled = slider.disabled;
+  $('#ref-binary').checked = state.sliceBinary;
   slider.max = String(stack ? stack.count - 1 : 0);
   slider.value = String(state.sliceIndex);
   $('#ref-slice-value').textContent = stack ? `${state.sliceIndex + 1} / ${stack.count}` : '';
   slider.title = stack ? `${stack.axis} = ${fmt.n(stack.sliceCoord(state.sliceIndex), 1)} µm` : '';
 }
+$('#ref-binary').addEventListener('change', (e) => {
+  state.sliceBinary = e.target.checked;
+  updateSliceObjects();
+  for (const vp of viewports) vp.requestRender();
+});
 $('#ref-slice').addEventListener('input', (e) => setSlice(Number(e.target.value)));
 $('#ref-opacity').addEventListener('input', (e) => {
   const opacity = Number(e.target.value);

@@ -68,11 +68,6 @@ function renderBuild(app) {
   );
   const outputs = Object.entries(s.outputs ?? {}).filter(([, v]) => typeof v === 'string');
   const outside = (v) => /^([a-zA-Z]:)?[\\/]/.test(v);
-  const meta = [
-    c?.mesh?.size_um ? `${c.mesh.size_um} µm mesh` : 'mesh size not set',
-    c?.domain ? `${c.domain.max.map((v, k) => fmt.n(v - c.domain.min[k], 0)).join(' × ')} µm` : 'domain not set',
-    c?.Lstar_um ? `L* ${c.Lstar_um} µm` : null,
-  ].filter(Boolean).join(' · ');
   const log = b.log_tail ?? b.last_spawn?.output ?? '';
   const chip = $('#build-state');
   chip.className = `state-chip ${stateName}`;
@@ -97,7 +92,7 @@ function renderBuild(app) {
           h('div', { class: 'button-row' }, h('button', { class: 'primary-button', onclick: () => saveDir(picker.relative ?? picker.path) }, 'Use this folder')),
         )
       : null,
-    h('div', { class: 'button-row build-actions' }, startButton, h('span', { class: 'muted small', text: meta })),
+    h('div', { class: 'button-row build-actions' }, startButton),
     s.error ? h('p', { class: 'form-error', text: typeof s.error === 'string' ? s.error : JSON.stringify(s.error) }) : null,
     b.cli_available === false ? h('p', { class: 'form-error', text: 'mvcad.mjs is missing next to viewer/, so the build cannot start here.' }) : null,
     outputs.length

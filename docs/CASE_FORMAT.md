@@ -145,6 +145,7 @@ triangles); they are for looking, not for measuring.
 ```
 
 One 8-bit gray PNG per slice, `count` of them, all `width` x `height`. The viewer's slice slider uses these.
+`threshold` (optional, 0-255, default 128) is the gray value where vessel starts in the viewer's *Binary* slice.
 
 ## views/<id>.json
 

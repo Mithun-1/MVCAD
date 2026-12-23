@@ -586,9 +586,10 @@ def to_uint8(img, lo=None, hi=None):
 
 
 def write_stack_reference(case, slices, image_to_model, id='stack', label='Z stack', slice_axis_model=None,
-                          lo=None, hi=None, sub='stack', note=None) -> Path:
+                          lo=None, hi=None, sub='stack', note=None, threshold=None) -> Path:
     """Slices (iterable of 2D arrays, row x col, in slice order) -> reference/<sub>/z###.png + stack.json.
-    image_to_model maps [col, row, slice, 1] to model um. All slices share one gray scale."""
+    image_to_model maps [col, row, slice, 1] to model um. All slices share one gray scale.
+    threshold: the slice value where vessel starts, for the viewer's Binary slice (default: half the gray scale)."""
     S = [np.asarray(s) for s in slices]
     if not S:
         raise ValueError('no slices')
@@ -614,6 +615,8 @@ def write_stack_reference(case, slices, image_to_model, id='stack', label='Z sta
     meta = {'count': len(S), 'width': int(S[0].shape[1]), 'height': int(S[0].shape[0]), 'files': files,
             'slice_axis_model': slice_axis_model, 'image_to_model': A.tolist(), 'gray': [lo, hi],
             'note': note or 'pixel (col,row,slice) -> model um via image_to_model (3x4, applied to [col,row,slice,1])'}
+    if threshold is not None:
+        meta['threshold'] = round(float(np.clip((threshold - lo) / max(hi - lo, 1e-12) * 255, 1, 255)), 1)   # on the PNG's 0-255
     write_json(folder / 'stack.json', meta)
     set_reference(case, id, 'stack', f'{sub}/stack.json', label=label)
     return folder / 'stack.json'

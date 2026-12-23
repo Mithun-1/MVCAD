@@ -63,7 +63,8 @@
             <h3>View Controls</h3>
             <fieldset class="plot-group">
               <legend>In-Vivo</legend>
-              <label class="check" title="One slice of the image stack"><input type="checkbox" id="ref-stack" /> TIFF slice</label>
+              <label class="check" title="One slice of the raw image stack"><input type="checkbox" id="ref-stack" /> TIFF slice</label>
+              <label class="check sub-check" title="The slice in black and white: vessel or not, instead of the raw gray values"><input type="checkbox" id="ref-binary" /> Binary</label>
               <div class="plot-slider">
                 <label for="ref-slice">Slice</label>
                 <input type="range" id="ref-slice" min="0" max="0" step="1" value="0" />
