@@ -36,6 +36,8 @@ class Net:
             s.adj[a].append(e)
             s.adj[b].append(e)
         s.N = {n: p for n, p in s.N.items() if s.adj.get(n)}
+        ids = list(s.E)
+        s.rising = all(x < y for x, y in zip(ids, ids[1:]))
 
     def deg(s, n):
         return len(s.adj.get(n, ()))
@@ -66,9 +68,15 @@ class Net:
         s.reindex()
 
     def contract(s, e):
-        """remove edge e and join its two nodes at their degree-weighted mean; the shift fades out along each vessel"""
+        """remove edge e and join its two nodes at their degree-weighted mean; the shift fades out along each vessel.
+        adj has to be up to date: only the two nodes are re-indexed, which gives the same adj as reindex()"""
         a, b, P = s.E.pop(e)
-        s.reindex()
+        for n in (a, b):
+            if n in s.adj:
+                s.adj[n] = [f for f in s.adj[n] if f != e]
+                if not s.adj[n]:
+                    del s.adj[n]
+                    s.N.pop(n, None)
         if a == b or a not in s.N or b not in s.N:
             return
         m = (s.N[a] * s.deg(a) + s.N[b] * s.deg(b)) / (s.deg(a) + s.deg(b))
@@ -85,7 +93,11 @@ class Net:
                     Q += np.clip(1 - (L - d) / w, 0, 1)[:, None] * (m - s.N[n])
                 s.E[f] = [a if x in (a, b) else x, a if y in (a, b) else y, Q]
         s.N[a] = m
-        s.reindex()
+        if not s.rising:       # edge ids out of order: only reindex() knows the order
+            s.reindex()
+            return
+        s.adj[a] = sorted(s.adj[a] + s.adj.pop(b))
+        del s.N[b]
 
     # storage
     def to_dict(s):

@@ -402,6 +402,7 @@ def apply(G, edits, edt, image_vol, log=print):
                 failed.append((src, E))
         except Exception as x:  # keep going: one bad edit must not stop a rebuild
             log('  edit failed', src, E, repr(x))
+            G.reindex()        # it may have stopped halfway
             failed.append((src, E))
     log('edits applied', n, 'of', len(edits))
     return G, n, failed
