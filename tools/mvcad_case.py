@@ -728,6 +728,21 @@ def write_stack_reference(case, slices, image_to_model, id='stack', label='Z sta
     return folder / 'stack.json'
 
 
+def write_mask_slices(case, mask, sub='stack') -> Path:
+    """The vessel mask itself, one black and white PNG per slice (same slices, rows and columns as the stack), for the
+    viewer's Binary slice. Without it, Binary is only the raw slice cut at `threshold`. Call after write_stack_reference."""
+    folder = Path(case) / 'reference' / sub
+    meta = read_json(folder / 'stack.json')
+    if tuple(np.shape(mask)) != (meta['count'], meta['height'], meta['width']):
+        raise ValueError(f"mask {np.shape(mask)} does not match the stack {(meta['count'], meta['height'], meta['width'])}")
+    meta['mask_files'] = []
+    for k in range(meta['count']):
+        fn = f'm{k:03d}.png'
+        png_gray(folder / fn, np.asarray(mask[k]).astype(bool).astype(np.uint8) * 255)
+        meta['mask_files'].append(fn)
+    return write_json(folder / 'stack.json', meta)
+
+
 # ----------------------------------------------------------------------------------------------- views
 def write_view(case, view: dict) -> Path:
     """views/<id>.json. Required: id, title. layout: split | single | slice. Sources: 'reference:<id>' or

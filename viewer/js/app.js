@@ -560,7 +560,9 @@ async function updateSlicePlane(mesh, index) {
     let texture = textureCache.get(key);
     if (!texture) {
       const img = await C.loadImage(url);
-      texture = new THREE.Texture(binary ? C.binaryImage(img, frame.meta.threshold) : img);
+      // Binary shows the real vessel mask; without one, the raw slice cut at one gray level
+      const mask = binary && frame.maskUrl(index);
+      texture = new THREE.Texture(mask ? await C.loadImage(mask) : binary ? C.binaryImage(img, frame.meta.threshold) : img);
       texture.userData.raw = img; // what a click reads
       texture.colorSpace = THREE.SRGBColorSpace;
       texture.needsUpdate = true;

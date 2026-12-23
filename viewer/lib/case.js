@@ -212,6 +212,12 @@ export function makeStackFrame(meta, dirRel = '') {
       if (!name) return null;
       return caseUrl(dirRel ? `${dirRel}/${name}` : name);
     },
+    // The vessel mask of the same slice, when the pipeline wrote one.
+    maskUrl(s) {
+      const name = meta.mask_files?.[s];
+      if (!name) return null;
+      return caseUrl(dirRel ? `${dirRel}/${name}` : name);
+    },
   };
   return frame;
 }

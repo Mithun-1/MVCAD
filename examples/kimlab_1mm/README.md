@@ -32,3 +32,12 @@ Z1410 to Z1651 in one folder and crop them with `--local`:
 ```bash
 python examples/kimlab_1mm/fetch_raw.py examples/kimlab_1mm/boxB_frame.json ../raw_boxB --local ../raw_boxB_full
 ```
+
+### Step 01 on this data
+
+Capillaries are about ten times dimmer than the penetrating vessels here, so the default Otsu level loses most of them.
+Use the local rule, and compare Binary with the raw slice in the viewer before building:
+
+```bash
+python pipeline/run.py cases/KimLab_BoxB --step 01 --stack SourceFiles/KimLab_U504_BoxB --mode raw --detect local
+```

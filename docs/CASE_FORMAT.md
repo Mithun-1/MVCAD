@@ -163,6 +163,7 @@ cuts, nearest the view centre first, up to `max_triangles`. Meanwhile it hides t
 
 One 8-bit gray PNG per slice, `count` of them, all `width` x `height`. The viewer's slice slider uses these.
 `threshold` (optional, 0-255, default 128) is the gray value where vessel starts in the viewer's *Binary* slice.
+`mask_files` (optional) lists one black and white PNG per slice with the real vessel mask; *Binary* then shows those.
 
 ## views/<id>.json
 
