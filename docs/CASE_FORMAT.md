@@ -1,0 +1,226 @@
+# The case folder
+
+A case is one geometry being built. It is a plain folder, by default `cases/<name>/`, and it is the only thing
+the agent, the CLI and the viewer share: the agent writes stages, references and views into it, the viewer
+shows them and writes the human's flags and domain settings back, and the CLI builds the final model
+from it. Nothing else is shared, so any agent in any language can take part by reading and writing these files.
+
+- All lengths are in **µm**, in the **model frame** (the frame the solver uses, set in `case.json`).
+- Paths inside case files are relative: to the case folder for `case.json`, to `stages/` for a stage `file`,
+  to `reference/` for a reference `file`. They must stay inside the case folder.
+- Write JSON atomically (write a temporary file in the same folder, then rename it over the old one), and keep
+  fields you do not know: other tools may have added them. `tools/mvcad_case.py` does both for Python.
+- `node mvcad.mjs check <case>` validates everything below and says what is wrong in plain words.
+
+```
+<case>/
+  case.json
+  reference/
+    references.json     list of reference items shown on the left panel
+    *.stl | *.glb       surfaces in the model frame
+    stack/              slice images as PNG (8-bit gray), stack.json describes them
+  stages/
+    stages.json         ordered pipeline stages, status, file, stats
+    <id>.json           stage data
+  views/
+    <id>.json           declarative extra views the agent made
+    <id>/index.html     optional custom page (may import /viewer/lib/*.js)
+  review/
+    flags.json          written by the viewer; read and answered by the agent
+  edits/                the agent's corrections, read by the pipeline (docs/HOW_TO_BUILD_GEOMETRY.md)
+  work/                 the pipeline's own files
+  model/
+    <name>.mvcad        project the full build uses
+    full/               background full-fidelity build output + build_status.json + verify.json
+```
+
+`node mvcad.mjs init <case> [--name N] [--model FILE.mvcad]` makes this skeleton with empty lists.
+
+## case.json
+
+```json
+{
+  "schema": 1,
+  "name": "InVivo1",
+  "description": "free text",
+  "units": "um",
+  "domain": { "min": [0, 0, 0], "max": [420, 70, 520] },
+  "Lstar_um": 5.2,
+  "grid": { "dx_um": 0.4, "N": [1050, 176, 1300] },
+  "mesh": { "size_um": 0.385 },
+  "frame": { "note": "x = col+10.5, y = slice*1.5+9, z = 509.5-row", "image_to_model": [[1,0,0,10.5],[0,0,1.5,9],[0,-1,0,509.5]] },
+  "model": "model/InVivo1.mvcad"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | Always 1. |
+| `name` | Name of the geometry. The solver mesh is called `<name>_Mesh` (lab rule 10). |
+| `units` | Always `"um"`. |
+| `domain` | The computational box, µm. `null` until set. `min` must be `[0, 0, 0]`: the kernel cuts the network at 0 and at `max`, so the model frame has its origin at the box corner. y should be the shortest side (lab rule 7). |
+| `Lstar_um` | Reference length L*, µm, or `null` until the human sets it. The full build writes `MyGeom_nondim.dat` = coordinates / L* only when it is set. |
+| `grid` | Solver grid: cell size `dx_um` and grid counts `N`. `N` is the solver's NX, NY, NZ: dx = Lx / NX, Ly = (NY - 1) dx, Lz = NZ dx. The viewer's Domain panel takes Lx and the counts and computes the rest. Each side of the domain divided by `dx_um` must be a whole number; a wrong `N` is shown as a hint, not enforced. |
+| `mesh.size_um` | Mean triangle side of the full build. The lab's maximum is 0.4056 µm (lab rule 8). The mean side comes out a little above this value, so 0.38-0.385 is typical; a new case starts at 0.385. |
+| `frame` | How image pixels map to the model: `image_to_model` is 3 x 4, applied to `[col, row, slice, 1]`. Should be a rotation, not a mirror (determinant +1). |
+| `model` | The `.mvcad` project the full build uses, relative to the case folder. |
+| `output_dir` | Optional. Folder the full build saves the model in: relative to the case folder, or a full path. Default `model/full`. Set by the human in the Build panel; `build --out DIR` overrides it for one run. `build_status.json` and `build.log` always stay in `model/full`. |
+
+`domain`, `Lstar_um`, `grid` and `mesh.size_um` are edited by the human in the viewer's Domain panel
+(`PUT /api/case`). Read them back before each build; do not overwrite them with your own values once a human has
+set them.
+
+### Which domain wins
+
+**The domain in case.json wins.** It is what the human set in the Domain panel. The kernel opens a vessel end only
+where it lies exactly on a face of the project's box, so the `.mvcad` has to be made for that same box: its
+bounding box must be `0..domain.max`. If they differ, `check` reports an error and `build` refuses to run,
+with both boxes in the message. Rebuild the `.mvcad` for the case domain (vessel ends flush with the new faces,
+lab rule 5), or ask the human to set the domain back. The build never silently uses the project's box instead.
+
+## stages/stages.json
+
+```json
+{ "stages": [
+  { "id": "01_skeleton", "title": "Centerline extraction", "kind": "centerlines", "file": "01_skeleton.json",
+    "status": "done", "updated": "2026-12-19T23:00:00Z", "notes": "free text", "stats": { "segments": 1200 } }
+] }
+```
+
+- `id`: letters, digits, `_ . -`; unique. Number them in build order (`01_...`, `02_...`).
+- `status`: `pending` | `running` | `done` | `failed`.
+- `file` is optional. A stage without one is a checklist-only step: the viewer ticks it off but has nothing to
+  show. Keep files only for the steps worth looking at (centerline extraction, the graph, the audit, the final
+  centerlines, the model); intermediate steps need no file.
+- `role`: optional, `"comparison"` for a stage that is not part of this build (for example a model delivered
+  earlier). The viewer lists it after the pipeline steps and never opens it by default. Give it a high id
+  (`99_delivered`).
+- `kind`: `centerlines` (graph with optional diameters), `points`, `mesh` (file is `.stl` or `.glb`), `image` (`.png`).
+- The left panel lists the stages as a compact checklist; the right panel shows the selected stage. The default is the latest `done` stage that has a file.
+
+### Centerline stage file (`kind: centerlines`)
+
+```json
+{
+  "schema": 1,
+  "points": [x0,y0,z0, x1,y1,z1, ...],
+  "segments": [
+    { "id": 17, "p": [i0, i1, i2], "d": 5.2, "label": "A", "flag": null }
+  ],
+  "junctions": [i, ...],
+  "openings": [ { "p": i, "face": "xmin", "n": 12 } ]
+}
+```
+
+- `points`: flat float array, µm.
+- `segments[].p`: indices into `points`, in polyline order, at least two.
+- `segments[].d`: diameter in µm, or `dp`: one diameter per point of `p`, or neither.
+- `segments[].label`: `"A"` arteriole, `"V"` venule, `"C"` capillary, or `null`.
+- `segments[].flag`: `null` or a short string such as `"crossing?"`; the viewer highlights flagged segments.
+- `junctions` (optional): point indices where segments meet. A junction is a point index shared by segments.
+- `openings` (optional): `p` point index, `face` one of `xmin xmax ymin ymax zmin zmax`, `n` the opening number.
+
+Files can be large (a 1 mm³ cortex block has about 15,000 segments and a million points). Keep them as compact
+JSON (no indentation, rounded coordinates); the viewer is built to stay fast at that size.
+
+A `points` stage file is `{ "points": [x0, y0, z0, ...] }`.
+
+## reference/references.json
+
+```json
+{ "items": [
+  { "id": "mask_surface", "kind": "stl", "file": "mask_surface.stl", "label": "Reference STL", "opacity": 0.6 },
+  { "id": "stack", "kind": "stack", "file": "stack/stack.json", "label": "TIFF stack" }
+] }
+```
+
+The left view shows these, in green unless an item sets its own `color`. Surfaces are in the model frame.
+Keep them light (a few hundred thousand
+triangles); they are for looking, not for measuring.
+
+### reference/stack/stack.json
+
+```json
+{ "count": 36, "width": 400, "height": 500, "files": ["z000.png", "..."],
+  "slice_axis_model": "y", "image_to_model": [[1,0,0,10.5],[0,0,1.5,9],[0,-1,0,509.5]],
+  "note": "pixel (col,row,slice) -> model µm via image_to_model (3x4, applied to [col,row,slice,1])" }
+```
+
+One 8-bit gray PNG per slice, `count` of them, all `width` x `height`. The viewer's slice slider uses these.
+`threshold` (optional, 0-255, default 128) is the gray value where vessel starts in the viewer's *Binary* slice.
+
+## views/<id>.json
+
+A view the agent made for the human to look at, for example one per suspicious spot.
+
+```json
+{ "id": "spot_A", "title": "False junction at arteriole", "layout": "split",
+  "left": { "source": "reference:mask_surface" }, "right": { "source": "stage:03_crossfix" },
+  "camera": { "target": [232, 28, 197], "position": [232, -60, 197], "up": [0,0,1] },
+  "clip": { "axis": "y", "center": 28, "thickness": 10 },
+  "slice": { "index": 13 },
+  "highlight": { "segments": [17, 18], "points": [[232.6, 28.1, 197.5]] },
+  "notes": "markdown-ish free text shown beside the view" }
+```
+
+- `id` equals the file name without `.json`.
+- `layout`: `split` (reference left, model right), `single` or `slice` (stack slice with the model cut).
+- `source`: `stage:<id>` or `reference:<id>`, naming an existing stage or reference.
+- `views/<id>/index.html` is an optional custom page. It may import the viewer's modules from `/viewer/lib/*.js`
+  and read case files from `/case/...`.
+
+## review/flags.json
+
+Written by the viewer when the human plants a flag; read and answered by the agent, with `node mvcad.mjs flags <case>`
+and `flags <case> --reply ID "text"` (or `tools/mvcad_case.py flags` and `reply`).
+
+```json
+{ "flags": [
+  { "id": "f_20261219T231500_ab12", "created": "ISO time", "author": "human",
+    "status": "open",
+    "position": [x, y, z], "panel": "model", "stage": "03_crossfix", "view": "overview", "segment": 17, "camera": {},
+    "text": "this junction looks like a crossing",
+    "replies": [ { "author": "agent", "created": "...", "text": "split it in edit 25_..." } ] }
+] }
+```
+
+- `status`: `open` | `addressed` | `wontfix` | `resolved`.
+- The agent works on `open` flags, then adds a reply and sets `addressed` (or `wontfix`, with the reason).
+  Only the human sets `resolved`, in the viewer.
+- `text` can be empty: a flag without a note means "check this place".
+- `panel`: `model` | `reference` | `slice`, where the human clicked. `position` is in the model frame, µm; `segment` is an
+  id in the file of `stage`. `clip` and `slice` (`{axis, index}`, index from 0) say what they were looking at.
+- Cases made before kit 0.3 have the same list in `review/comments.json` as `{"comments": [...]}`. It is read when
+  there is no `flags.json`, and moves there with the first change.
+
+## model/full/build_status.json
+
+Written by `node mvcad.mjs build <case>` at every step; the viewer polls it.
+
+```json
+{ "state": "done", "started": "...", "finished": "...", "pid": 1234,
+  "log": "model/full/build.log",
+  "outputs": { "tecplot": "model/full/MyGeom.dat", "tecplot_nondim": "model/full/MyGeom_nondim.dat",
+               "mesh": "model/full/InVivo1_Mesh", "surf": "model/full/InVivo1.surf",
+               "openings": "model/full/InVivo1_openings.csv" },
+  "summary": { "triangles": 7585620, "openings": 186, "pieces": 17, "euler": -262, "meanSide": 0.394, "...": "" },
+  "input": { "model": "model/InVivo1.mvcad", "domain": {}, "Lstar_um": 5.2, "size_um": 0.385, "output_dir": "model/full" },
+  "step": "done",
+  "error": null }
+```
+
+- `state`: `idle` | `running` | `done` | `failed`. `step` is the latest progress line while running.
+- `summary` is the last JSON line of the kernel: vessels, joints, openings, connected pieces, triangles, mean
+  and longest side, angle range, distance off the ideal wall, Euler number, seconds.
+- Outputs, all in µm unless named nondim:
+  - `<name>_Mesh`: solver wall mesh, Abaqus-style text, one `ELSET=SurfaceN` per connected piece, one node set
+    per opening (`OpeningN_<face>`).
+  - `MyGeom.dat`: the same mesh as Tecplot (FEPOINT triangles).
+  - `MyGeom_nondim.dat`: `MyGeom.dat` with coordinates divided by `Lstar_um`; only when L* is set.
+  - `<name>.surf`: binary mesh (see `save` in `engine/network.cpp`).
+  - `<name>_openings.csv`: every opening: number, face, centre, diameter, area, piece, ring nodes.
+- Output paths are relative to the case folder when the output folder is inside it, else full paths.
+- `node mvcad.mjs verify <case>` checks the result and writes `model/full/verify.json`: `state` (`passed`, `look`,
+  `failed`), `checks` (`{name, result, value, limit}`, result `pass`, `look` or `fail`) and `not_checked`.
+- A build removes the outputs of the previous build before it starts, so files left in `model/full` are never
+  from an older model than `build_status.json` says.

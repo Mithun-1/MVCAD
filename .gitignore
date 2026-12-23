@@ -1,16 +1,22 @@
-node_modules/
-dist/
-dist-web/
+# Cases are your data; they live outside the kit's history.
+cases/
+# Kernel compiled on this computer, Zig and its caches
 .tools/
-test-results/
-playwright-report/
-*.tsbuildinfo
-*.log
 .zig-cache/
+zig-cache/
+zig-out/
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+# Packaging and test output
+dist/
 release/
-output/
-SampleFiles/*
-!SampleFiles/Geom2_Centerline.STEP
+*.zip
+*.log
+*.tmp
+node_modules/
 .env
 .env.*
 !.env.example
@@ -18,3 +24,6 @@ SampleFiles/*
 *.p12
 *.pfx
 .DS_Store
+
+# Lab data: kept out of the public repo, shipped only in the kit zip
+examples/armaan_invivo/InVivo1.mvcad

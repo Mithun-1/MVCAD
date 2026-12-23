@@ -1,0 +1,128 @@
+[
+ {
+  "op": "dissolve",
+  "at": [
+   44.4,
+   401.3,
+   50.7
+  ],
+  "r": 8.0,
+  "lmax": 14.0,
+  "mother_first": true,
+  "why": "+ junction [8, 141]: two branches at one place on the mother = one vessel passing over or under"
+ },
+ {
+  "op": "dissolve",
+  "at": [
+   15.3,
+   191.1,
+   343.7
+  ],
+  "r": 8.0,
+  "lmax": 14.0,
+  "mother_first": true,
+  "why": "+ junction [37, 38]: two branches at one place on the mother = one vessel passing over or under"
+ },
+ {
+  "op": "dissolve",
+  "at": [
+   27.1,
+   78.3,
+   349.2
+  ],
+  "r": 8.0,
+  "lmax": 14.0,
+  "mother_first": true,
+  "why": "+ junction [48, 49]: two branches at one place on the mother = one vessel passing over or under"
+ },
+ {
+  "op": "dissolve",
+  "at": [
+   3.4,
+   173.8,
+   229.2
+  ],
+  "r": 8.0,
+  "lmax": 14.0,
+  "mother_first": true,
+  "why": "X junction [61]: two branches at one place on the mother = one vessel passing over or under"
+ },
+ {
+  "op": "cutbranch",
+  "at": [
+   45.5,
+   148.6,
+   16.0
+  ],
+  "toward": [
+   42.7,
+   149.9,
+   8.1
+  ],
+  "why": "+ junction [69, 70]: two branches at one place on the mother; the small one (seg 521, D 5.6, 27 um) only runs to the boundary"
+ },
+ {
+  "op": "cutbranch",
+  "at": [
+   47.7,
+   351.1,
+   59.0
+  ],
+  "toward": [
+   48.7,
+   354.8,
+   66.6
+  ],
+  "why": "X junction [139]: two branches at one place on the mother; the small one (seg 485, D 4.8, 47 um) only runs to the boundary"
+ },
+ {
+  "op": "dissolve",
+  "at": [
+   30.2,
+   408.1,
+   166.3
+  ],
+  "r": 8.0,
+  "lmax": 14.0,
+  "mother_first": true,
+  "why": "+ junction [174, 274]: two branches at one place on the mother = one vessel passing over or under"
+ },
+ {
+  "op": "dissolve",
+  "at": [
+   24.7,
+   375.8,
+   123.7
+  ],
+  "r": 8.0,
+  "lmax": 14.0,
+  "mother_first": true,
+  "why": "X junction [186]: two branches at one place on the mother = one vessel passing over or under"
+ },
+ {
+  "op": "dissolve",
+  "at": [
+   25.6,
+   428.4,
+   244.0
+  ],
+  "r": 8.0,
+  "lmax": 14.0,
+  "mother_first": true,
+  "why": "+ junction [253, 254]: two branches at one place on the mother = one vessel passing over or under"
+ },
+ {
+  "op": "cutbranch",
+  "at": [
+   45.0,
+   56.0,
+   367.9
+  ],
+  "toward": [
+   47.6,
+   56.8,
+   376.0
+  ],
+  "why": "+ junction [335, 336]: two branches at one place on the mother; the small one (seg 503, D 4.3, 42 um) only runs to the boundary"
+ }
+]

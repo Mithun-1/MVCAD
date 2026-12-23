@@ -1,0 +1,259 @@
+"""Step 6 (guide step 5, "one diameter per segment"): measure every segment in the image, then fit all at once.
+
+    python -m pipeline.steps.s08_diameters CASE [--cap 6]
+
+measure: straighten each segment along its image axis and read the width at half brightness from rays that run
+sideways (the microscope blurs along depth), station by station; keep the spread.
+fit: one diameter per segment, closest to the readings (weighted by length, steadiness and agreement with the first
+radius), where along the flow an arteriole never widens at a split and a venule never narrows at a merge, and
+parent^3 ~ sum of children^3 (soft). Smallest diameter 3.2 um for capillaries, 4 um for arterioles and venules.
+A capillary whose flow direction forces a diameter the image clearly contradicts is tried the other way round.
+Without a first flow (no labels) only the readings are fitted. Writes work/meas.npz, work/diam.npz and stage
+08_diameters (flagged where the fit differs from the reading by more than 30%).
+Ported from v2/measure.py and v2/diam.py.
+"""
+from __future__ import annotations
+
+from collections import Counter
+
+import numpy as np
+from scipy import ndimage as ndi
+from scipy.optimize import minimize
+from scipy.spatial import cKDTree
+
+from ..common import Case, Log, load, load_volume, mc, save, step_main
+from ..geometry_core import Geo, frame, tang
+from ..segnet import SegNet
+from ..stageio import seg_polylines
+
+ID, TITLE = '08_diameters', 'Diameters (measured and fitted)'
+A24 = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+
+
+def add_args(ap):
+    ap.add_argument('--cap', type=float, default=6., help='weight cap of the flow-tree rule on capillaries (default 6)')
+
+
+def measure(V, g, sn, log):
+    S = sn.S
+    SH = np.array(V.shape)
+    XI = g.X0
+    tree = cKDTree(g.X)
+    out = []
+    for q, s in enumerate(S):
+        i = tree.query(s['P'])[1]
+        P = XI[i]
+        L = s['s']
+        ra = max([S[j]['D'] / 2 for j in sn.at[s['a']] if j != q] or [0])
+        rb = max([S[j]['D'] / 2 for j in sn.at[s['b']] if j != q] or [0])
+        RG = max(s['D'] / 2, 1.8)
+
+        def fw(p, r):
+            """half-maximum radius of one radial profile"""
+            core = np.median(p[r < max(1., .35 * RG)])
+            lo = np.percentile(p[(r > 1.5 * RG) | (r > r[-1] * .7)], 25)
+            h = lo + .5 * (core - lo)
+            b = np.where(p < h)[0]
+            b = b[b > 0]
+            if core <= lo or not len(b):
+                return np.nan, core, lo
+            k = b[0]
+            return r[k - 1] + (p[k - 1] - h) / max(p[k - 1] - p[k], 1e-6) * (r[1] - r[0]), core, lo
+        u = np.arange(0, L[-1] + .01, 1.)
+        Q = np.c_[tuple(np.interp(u, L, P[:, k]) for k in range(3))]
+        ina = ((Q > 0) & (Q < SH - 1)).all(1)
+        m = (u > min(ra + 2, .4 * L[-1])) & (u < L[-1] - min(rb + 2, .4 * L[-1])) & ina
+        if m.sum() < 2:
+            m = ina if ina.sum() >= 2 else np.ones(len(u), bool)
+        T = tang(Q) if len(Q) > 3 else np.repeat((Q[-1:] - Q[:1]) / max(np.linalg.norm(Q[-1] - Q[0]), 1e-6), len(Q), 0)
+        e1, e2 = frame(T)
+        d = np.cos(A24)[None, :, None] * e1[:, None] + np.sin(A24)[None, :, None] * e2[:, None]
+        R = np.arange(0, 2.4 * RG + 6, .25)
+        pr = ndi.map_coordinates(V, (Q[m][:, None, None] + d[m][:, :, None] * R[None, None, :, None]).reshape(-1, 3).T, order=1, mode='nearest').reshape(m.sum(), 24, len(R))
+        lat = np.abs(d[m][:, :, 0]) < .5
+        W = np.where(lat[..., None], pr, np.nan)
+        with np.errstate(all='ignore'):
+            ray = np.nanpercentile(W, 35, axis=1)     # neighbours brighten some rays: lower side of the rays
+            r_all, core, bg = fw(np.nanmedian(ray, 0), R)
+            st = np.array([fw(ndi.uniform_filter1d(ray, min(5, len(ray)), axis=0)[k], R)[0] for k in range(len(ray))])
+        ok = np.isfinite(st)
+        zz = np.nanstd(V[tuple(np.clip(Q[m] + d[m][:, 0] * R[-1], 0, SH - 1).astype(int).T)])
+        out.append(dict(r=r_all, n=int(m.sum()), core=core, bg=bg, st=np.nanpercentile(st, [10, 25, 50, 75, 90]) if ok.sum() > 1 else np.full(5, r_all),
+                        inside=float(ina.mean()), snr=(core - bg) / max(zz, 1e-3)))
+    Dm = 2 * np.array([o['r'] for o in out])
+    D = np.array([s['D'] for s in S])
+    ok = np.isfinite(Dm)
+    log('measured', int(ok.sum()), 'of', len(S), '| reading / first radius, pct 5/25/50/75/95', np.percentile((Dm / D)[ok], [5, 25, 50, 75, 95]).round(2).tolist() if ok.any() else '-')
+    return out
+
+
+def fit(sn, M, F, cap, log):
+    S, at = sn.S, sn.at
+    n = len(S)
+    a = np.array([s['a'] for s in S])
+    b = np.array([s['b'] for s in S])
+    L = np.array([s['L'] for s in S])
+    D1 = np.array([s['D'] for s in S])
+    Dm = 2 * np.array([m['r'] for m in M])
+    cls = np.array(sn.cls, dtype='<U1')
+    nN = len(sn.X)
+    if F is not None:
+        Q, P = F['Q'], F['P']
+        up = np.where(Q >= 0, a, b)
+        dn = np.where(Q >= 0, b, a)
+        okp = (np.isclose(P[up], P[dn]) | (P[up] > P[dn])).mean()
+        if okp < .99:
+            log('WARNING: flow and pressure disagree on %.1f%% of segments' % (100 * (1 - okp)))
+    else:
+        up, dn = a.copy(), b.copy()
+    meas = np.isfinite(Dm)
+    Dm_ = np.where(meas, Dm, D1)
+    # image reading: geometric mean of the two estimates; trust falls with disagreement, spread, short length and poor signal
+    x0 = .5 * (np.log(D1) + np.log(np.clip(Dm_, 2.5, 40)))
+    dis = abs(np.log(D1) - np.log(np.clip(Dm_, 2.5, 40)) - .1)
+    sp_ = np.array([(m['st'][3] - m['st'][1]) / max(m['st'][2], 1) if np.isfinite(m['st']).all() else 1. for m in M])
+    ln = np.array([m['n'] for m in M])
+    w = np.minimum(ln, 60) / 20. / (1 + (dis / .15) ** 2 + (sp_ / .3) ** 2)
+    w[np.array([m['inside'] for m in M]) < .3] *= .1
+    w[~meas] *= .1
+    w = np.clip(w, .02, 3)
+    lo = np.where(cls == '-', np.log(3.2), np.log(4.))
+    hi = np.full(n, np.log(32.))
+    x0 = np.clip(x0, lo, hi)
+    st = {}
+
+    def setup():
+        in_ = [[] for _ in range(nN)]
+        ou = [[] for _ in range(nN)]
+        for s in range(n):
+            in_[dn[s]].append(s)
+            ou[up[s]].append(s)
+        pairs = []
+        mur = []                                          # (wide, narrow), (trunk, parts)
+        if F is not None:
+            for v in range(nN):
+                i, o = in_[v], ou[v]
+                if len(i) == 1 and len(o) >= 2:
+                    pairs += [(i[0], c) for c in o]
+                    mur.append((i[0], o))
+                elif len(o) == 1 and len(i) >= 2:
+                    pairs += [(o[0], c) for c in i]
+                    mur.append((o[0], i))
+        pw = np.array(pairs, int).reshape(-1, 2)
+        st.update(in_=in_, ou=ou, pw=pw, tree=(cls[pw] != '-').any(1) if len(pw) else np.zeros(0, bool),
+                  T=np.array([m[0] for m in mur], int), mm=[m[1] for m in mur])
+        st['Pj'] = np.concatenate([np.full(len(c), j) for j, c in enumerate(st['mm'])]).astype(int) if mur else np.zeros(0, int)
+        st['Pc'] = np.concatenate(st['mm']).astype(int) if mur else np.zeros(0, int)
+    setup()
+    k3, wm = 3., .6
+
+    def obj(x, mu):
+        d = x - x0
+        h = .25
+        q = np.where(abs(d) < h, d * d, 2 * h * abs(d) - h * h)
+        g = np.where(abs(d) < h, 2 * d, 2 * h * np.sign(d))
+        f = (w * q).sum()
+        g = w * g
+        T, Pj, Pc, pw, tree = st['T'], st['Pj'], st['Pc'], st['pw'], st['tree']
+        if len(T):
+            e = np.exp(k3 * x[Pc])
+            s = np.bincount(Pj, e, len(T))
+            r = x[T] - np.log(s) / k3
+            h = .2
+            q = np.where(abs(r) < h, r * r, 2 * h * abs(r) - h * h)
+            z = np.where(abs(r) < h, 2 * r, 2 * h * np.sign(r)) * wm
+            f += wm * q.sum()
+            np.add.at(g, T, z)
+            np.add.at(g, Pc, -z[Pj] * e / s[Pj])
+        if len(pw):
+            v = np.maximum(x[pw[:, 1]] - x[pw[:, 0]] + .02, 0)
+            m_ = np.where(tree, mu, np.minimum(mu, cap))
+            f += (m_ * v * v).sum()
+            np.add.at(g, pw[:, 1], 2 * m_ * v)
+            np.add.at(g, pw[:, 0], -2 * m_ * v)
+        return f, g
+
+    def run_fit(x, mus=(1, 10, 100, 1000), it=3000):
+        for mu in mus:
+            q = minimize(obj, x, args=(mu,), jac=True, method='L-BFGS-B', bounds=list(zip(lo, hi)), options=dict(maxiter=it, maxcor=30))
+            x = q.x
+        return x, q.fun
+    x, f = run_fit(x0.copy())
+    log('objective', round(f, 2))
+    flipped = []
+    if F is not None:
+        # a capillary whose flow direction forces a diameter the image clearly contradicts: try it the other way round
+        for rnd in range(4):
+            z = abs(x - x0) * np.sqrt(w)
+            cand = set()
+            for q in np.argsort(-z)[:70]:
+                cand |= {int(q)} | {int(c) for v in (a[q], b[q]) for c in at[v]}
+            ch = 0
+            for q in sorted(cand, key=lambda q: -z[q]):
+                if cls[q] != '-' or q in flipped:
+                    continue
+                u, v = up[q], dn[q]
+                in_, ou = st['in_'], st['ou']
+                if (len(ou[u]) == 1 and len(in_[u]) > 0) or (len(in_[v]) == 1 and len(ou[v]) > 0):
+                    continue      # would leave a junction without an inlet or an outlet
+                up[q], dn[q] = v, u
+                setup()
+                y, fy = run_fit(x, (30, 1000), 300)
+                if fy < f - .35:
+                    flipped.append(q)
+                    x, f = y, fy
+                    ch += 1
+                else:
+                    up[q], dn[q] = u, v
+                    setup()
+            log('round', rnd, 'flow directions changed', ch, 'objective', round(f, 2))
+            if not ch:
+                break
+        x, f = run_fit(x)
+    D = np.exp(x)
+    pw = st['pw']
+    if len(pw):
+        v = x[pw[:, 1]] - x[pw[:, 0]]
+        log('rule broken by more than 1%:', int((v > .01).sum()), '>10%', int((v > .1).sum()), '>25%', int((v > .22).sum()), 'max', np.exp(v.max()).round(3))
+    if len(st['T']):
+        r = x[st['T']] - np.log(np.bincount(st['Pj'], np.exp(k3 * x[st['Pc']]), len(st['T']))) / k3
+        log('junction law ratio pct 5/50/95', np.exp(np.percentile(r, [5, 50, 95])).round(2).tolist())
+    ch = np.exp(x - x0)
+    log('fit / reading pct 1/5/25/50/75/95/99', np.percentile(ch, [1, 5, 25, 50, 75, 95, 99]).round(2).tolist())
+    for c in 'AV-':
+        k = cls == c
+        if k.any():
+            log(c, int(k.sum()), 'D first median %.1f fit %.1f' % (np.median(D1[k]), np.median(D[k])), 'fit pct 5/95', np.percentile(D[k], [5, 95]).round(1).tolist())
+    return dict(D=D, ref=np.exp(x0), w=w, D1=D1, Dm=Dm, up=up, dn=dn, cls=[str(c) for c in cls], L=L, a=a, b=b,
+                flipped=np.array(flipped, int))
+
+
+def run(case: Case, args=None):
+    log = Log(case, ID)
+    fr = case.frame()
+    with mc.stage(case.dir, ID, TITLE, keep=False) as st:
+        image = load_volume(case, 'image')
+        V = ndi.gaussian_filter(image, .6)
+        g = Geo.from_dict(load(case.w('geom.npz')))
+        sn = SegNet.load(case.w('seg.npz'))
+        M = measure(V, g, sn, log)
+        save(case.w('meas.npz'), dict(r=np.array([m['r'] for m in M]), n=np.array([m['n'] for m in M]), st=np.array([m['st'] for m in M]),
+                                      inside=np.array([m['inside'] for m in M]), snr=np.array([m['snr'] for m in M])))
+        F = load(case.w('flow.npz')) if case.w('flow.npz').exists() else None
+        if F is None:
+            log('no first flow (labels missing): fitting the readings only, without the flow-tree rules')
+        R = fit(sn, M, F, getattr(args, 'cap', 6.), log)
+        save(case.w('diam.npz'), R)
+        D, Dm = R['D'], R['Dm']
+        flags = {q: 'D %.1f vs image %.1f' % (D[q], Dm[q]) for q in range(len(D))
+                 if np.isfinite(Dm[q]) and abs(np.log(D[q] / Dm[q])) > np.log(1.3) and R['L'][q] > 10}
+        cls = np.array(R['cls'])
+        st.centerlines(seg_polylines(sn, fr, D=D, flags=flags), measured=int(np.isfinite(Dm).sum()), segments=len(D),
+                       D_min=round(float(D.min()), 2), D_max=round(float(D.max()), 2),
+                       D_cap_median=round(float(np.median(D[cls == '-'])), 2) if (cls == '-').any() else None,
+                       flow_rules=F is not None, flipped=len(R['flipped']), flagged=len(flags))
+    log.close()
+
+
+if __name__ == '__main__':
+    step_main(run, add_args, __doc__)

@@ -1,0 +1,62 @@
+{
+ "name": "InVivo1",
+ "description": "Armaan's in vivo network: 36 segmented slices (Z1407_ch02..Z1442_ch02, or any *.tif in name order), 400 x 500 px, 8-bit masks",
+ "units": "um",
+ "domain": {
+  "min": [
+   0,
+   0,
+   0
+  ],
+  "max": [
+   420,
+   70,
+   520
+  ]
+ },
+ "Lstar_um": null,
+ "grid": {
+  "dx_um": 0.4,
+  "N": [
+   1050,
+   176,
+   1300
+  ]
+ },
+ "mesh": {
+  "size_um": 0.385
+ },
+ "frame": {
+  "note": "pixel 1 um (Armaan), slice spacing 1.5 um (inferred from vessel shape; files do not record it). x = col + 10.5, y = slice*1.5 + 9, z = 509.5 - row. Rotation, not a mirror (det +1).",
+  "image_to_model": [
+   [
+    1,
+    0,
+    0,
+    10.5
+   ],
+   [
+    0,
+    0,
+    1.5,
+    9
+   ],
+   [
+    0,
+    -1,
+    0,
+    509.5
+   ]
+  ]
+ },
+ "source": {
+  "files": "Z1407_ch02 .. Z1442_ch02 (36 TIFF)",
+  "glob": "Z14*_ch02*.tif*",
+  "kind": "mask",
+  "grey_levels": 11,
+  "size_px": [
+   400,
+   500
+  ]
+ }
+}

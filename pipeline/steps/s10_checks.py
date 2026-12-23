@@ -1,0 +1,196 @@
+"""Step 8 (guide step 6 checks): bends, small loops, room between openings, and the Euler number to expect.
+
+    python -m pipeline.steps.s10_checks CASE
+
+bends:   tightest bend of every segment against its radius (bend radius / vessel radius); limit 1.3 everywhere.
+loops:   closed loops under 70 um around and their hole size; decide on every hole under 3.5 um: drop the link
+         (edits/drop_links.json, then rerun 09) if the image shows two walls touching, or keep it and lower the
+         rounding there (edits/roundings.json, read by 12_model).
+margins: pairs of openings on one face whose pressure patches (rim + 2 um) would meet (fixed by 11_spread).
+euler:   chi = 2(V - E) - b of the graph; the engine prints the mesh's own value at the end of a build.
+Reads work/model_spread.npz if it exists, else work/model.npz. Writes work/checks.json, stage 10_checks (flagged
+segments) and views/check_*.json. Ported from v2/bends.py, loops.py, loops2.py and margins.py.
+"""
+from __future__ import annotations
+
+import networkx as nx
+import numpy as np
+
+from ..common import Case, Log, load, mc, step_main
+from ..segnet import SegNet
+from ..stageio import model_polylines
+
+ID, TITLE = '10_checks', 'Checks: bends, loops, openings'
+BEND_LIMIT = 1.3
+HOLE_LIMIT = 3.5
+NEED = 4.1
+
+
+def add_args(ap):
+    pass
+
+
+def model_file(case):
+    return case.w('model_spread.npz') if case.w('model_spread.npz').exists() else case.w('model.npz')
+
+
+def curv(p):
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))]
+    k = np.zeros(len(p))
+    a, b, c = p[:-2], p[1:-1], p[2:]
+    A = np.linalg.norm(np.cross(b - a, c - a), axis=1)
+    k[1:-1] = 2 * A / np.maximum(np.linalg.norm(b - a, axis=1) * np.linalg.norm(c - b, axis=1) * np.linalg.norm(c - a, axis=1), 1e-12)
+    return s, k
+
+
+def bends(M):
+    P, off, runs, D = M['P'], M['off'], M['runs'], M['D']
+    out = []
+    for c, a, b, q in runs.tolist():
+        p = P[off[c] + a:off[c] + b + 1]
+        if len(p) < 3:
+            continue
+        s, k = curv(p)
+        f = k * D[q] / 2
+        i = int(f.argmax())
+        out.append(dict(seg=int(q), ratio=round(float(1 / max(f[i], 1e-9)), 3), D=round(float(D[q]), 2), at=p[i].round(1).tolist(),
+                        from_end=round(float(min(s[i], s[-1] - s[i])), 1)))
+    out.sort(key=lambda r: r['ratio'])
+    return out
+
+
+def loops(M, sn):
+    P, off, runs, D = M['P'], M['off'], M['runs'], M['D']
+    S = sn.S
+    g = nx.Graph()
+    pts = {}
+    par = []
+    for c, a, b, q in runs.tolist():
+        p = P[off[c] + a:off[c] + b + 1]
+        pts[q] = p
+        L = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
+        u, v = S[q]['a'], S[q]['b']
+        if g.has_edge(u, v):
+            par.append((q, g[u][v]['q']))
+            L = min(L, g[u][v]['L'])
+        if not g.has_edge(u, v) or L < g[u][v]['L']:
+            g.add_edge(u, v, L=L, q=q)
+    ln = lambda q: np.linalg.norm(np.diff(pts[q], axis=0), axis=1).sum()
+    found = {}
+    for u, v, d in list(g.edges(data=True)):
+        g.remove_edge(u, v)
+        try:
+            w = nx.shortest_path(g, u, v, 'L')
+            t = nx.path_weight(g, w, 'L') + d['L']
+            if t < 70:
+                found[frozenset([d['q']] + [g[a][b]['q'] for a, b in zip(w[:-1], w[1:])])] = t
+        except nx.NetworkXNoPath:
+            pass
+        g.add_edge(u, v, **d)
+    for a, b in par:
+        found[frozenset((a, b))] = ln(a) + ln(b)
+
+    def hole(s):
+        s = list(s)
+        C = np.concatenate([pts[q] for q in s])
+        R = np.concatenate([np.full(len(pts[q]), D[q] / 2) for q in s])
+        c = C.mean(0)
+        best = 0
+        u, _, vt = np.linalg.svd(C - c)
+        n = vt[2]
+        r = np.linspace(-15, 15, 61)
+        for x in r:
+            for y in r:
+                o = c + vt[0] * x + vt[1] * y
+                e = C - o
+                e2 = e - (e @ n)[:, None] * n
+                best_ = (np.linalg.norm(e2, axis=1) - R).min()
+                a = np.arctan2(e @ vt[1], e @ vt[0])
+                h = np.histogram(a, 16, (-np.pi, np.pi))[0]
+                if (h > 0).sum() >= 13:
+                    best = max(best, best_)
+        return 2 * best
+    out = []
+    for s, t in sorted(found.items(), key=lambda z: z[1]):
+        out.append(dict(segs=sorted(int(q) for q in s), around_um=round(float(t), 1), hole_um=round(float(hole(s)), 2),
+                        at=np.concatenate([pts[q] for q in s]).mean(0).round(1).tolist()))
+    return out
+
+
+def margins(M):
+    """rim boxes (centre +- r in the two face axes) of openings on one face closer than rim + 2 um each"""
+    P, off, runs, D, op = M['P'], M['off'], M['runs'], M['D'], M['open']
+    lo, hi = M['box_min'], M['box_max']
+    pr = np.zeros(len(P))
+    for c, a, b, q in runs:
+        pr[off[c] + a:off[c] + b + 1] = np.maximum(pr[off[c] + a:off[c] + b + 1], D[q] / 2)
+    rims = []
+    for k, (c, e) in enumerate(op):
+        i = off[c] if e == 0 else off[c + 1] - 1
+        p = P[i]
+        ax = min(range(3), key=lambda a: min(abs(p[a] - lo[a]), abs(p[a] - hi[a])))
+        side = 0 if abs(p[ax] - lo[ax]) < abs(p[ax] - hi[ax]) else 1
+        r = pr[i]
+        o = [q for q in range(3) if q != ax]
+        rims.append(dict(k=k, face=(ax, side), o=o, box=np.array([p - r, p + r]), r=r, i=i))
+    pairs = []
+    for i in range(len(rims)):
+        for j in range(i + 1, len(rims)):
+            if rims[i]['face'] != rims[j]['face']:
+                continue
+            g = [max(rims[i]['box'][0][q] - rims[j]['box'][1][q], rims[j]['box'][0][q] - rims[i]['box'][1][q]) for q in rims[i]['o']]
+            z = int(np.argmax(g))
+            if g[z] < NEED - .02:
+                pairs.append(dict(a=i + 1, b=j + 1, gap=round(float(g[z]), 2), axis=int(rims[i]['o'][z]), at=P[rims[i]['i']].round(1).tolist()))
+    return pairs, rims
+
+
+def euler(M, sn):
+    drop = set(np.asarray(M['drop']).tolist())
+    E = [q for q in range(len(sn.S)) if q not in drop]
+    V = {sn.S[q][e] for q in E for e in 'ab'}
+    b = len(M['open'])
+    return 2 * (len(V) - len(E)) - b, len(V), len(E), b
+
+
+def run(case: Case, args=None):
+    log = Log(case, ID)
+    with mc.stage(case.dir, ID, TITLE, keep=False) as st:
+        M = load(model_file(case))
+        sn = SegNet.load(case.w('seg.npz'))
+        B = bends(M)
+        Lp = loops(M, sn)
+        Mg, _ = margins(M)
+        chi, V, E, b = euler(M, sn)
+        tight = [x for x in B if x['ratio'] < BEND_LIMIT]
+        small = [x for x in Lp if x['hole_um'] < HOLE_LIMIT]
+        log('tightest bend radius / vessel radius: %s; under %.1f: %d segments' % (B[0]['ratio'] if B else '-', BEND_LIMIT, len(tight)))
+        for x in B[:8]:
+            log('  bend %.2f seg %d D %.1f at %s, %.1f um from the segment end' % (x['ratio'], x['seg'], x['D'], x['at'], x['from_end']))
+        log('loops under 70 um', len(Lp), '| holes under %.1f um: %d' % (HOLE_LIMIT, len(small)))
+        for x in Lp[:8]:
+            log('  loop %.0f um, hole %.1f um, segments %s at %s' % (x['around_um'], x['hole_um'], x['segs'], x['at']))
+        log('opening pairs closer than rim + 2 um:', len(Mg))
+        log('Euler number of the graph chi = 2(V - E) - b = 2(%d - %d) - %d = %d' % (V, E, b, chi))
+        mc.write_json(case.w('checks.json'), dict(bends=B[:200], loops=Lp, margins=Mg, euler=dict(chi=chi, V=V, E=E, b=b),
+                                                   model=model_file(case).name))
+        flags = {}
+        for x in tight:
+            flags[x['seg']] = 'tight bend %.2f' % x['ratio']
+        for x in small:
+            for q in x['segs']:
+                flags.setdefault(q, 'small loop, hole %.1f um' % x['hole_um'])
+        mc.remove_views(case.dir, 'check_')
+        k = 0
+        for lab, items in (('Tight bend', tight[:20]), ('Small loop', small[:20]), ('Openings close', Mg[:20])):
+            for x in items:
+                mc.write_view(case.dir, mc.focus_view('check_%02d' % k, '%s at %s' % (lab, np.round(x['at']).astype(int).tolist()), x['at'], '09_centerlines',
+                                                      radius=15, segments=x.get('segs', [x['seg']] if 'seg' in x else []), notes=str(x)))
+                k += 1
+        st.centerlines(model_polylines(M, flags=flags), bend_ratio_min=B[0]['ratio'] if B else None, bends_under_limit=len(tight),
+                       loops=len(Lp), small_holes=len(small), close_openings=len(Mg), euler_graph=chi, V=V, E=E, openings=b)
+    log.close()
+
+
+if __name__ == '__main__':
+    step_main(run, add_args, __doc__)

@@ -1,0 +1,412 @@
+// Headless browser check of the viewer (node --test tests/viewer/browser.test.mjs).
+//
+// Needs playwright-core (any recent version) and Chrome or Chromium. It is skipped when either is missing.
+//   CHROME_PATH            browser executable (default: google-chrome / chromium in the usual places)
+//   PLAYWRIGHT_CORE        path of a playwright-core folder, if it is not resolvable from here
+//   MVCAD_DEMO_PROJECT     an .mvcad project for the demo case (e.g. InVivo1.mvcad); without it a small
+//                          synthetic network is used and the stack / reference checks are skipped
+//   MVCAD_SCREENS          folder for the screenshots (default: <tmp>/mvcad-viewer-screens)
+//   MVCAD_PERF=1           also run the 15k-segment / 1M-point performance check
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { startServer } from '../../viewer/server.mjs';
+import { makeLargeCase } from './make_large_case.mjs';
+
+const SCREENS = process.env.MVCAD_SCREENS || join(tmpdir(), 'mvcad-viewer-screens');
+const chromePath = [process.env.CHROME_PATH, '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'].find((p) => p && existsSync(p));
+async function loadPlaywright() {
+  const tries = [process.env.PLAYWRIGHT_CORE && pathToFileURL(join(process.env.PLAYWRIGHT_CORE, 'index.mjs')).href, 'playwright-core'].filter(Boolean);
+  for (const t of tries) {
+    try {
+      return await import(t);
+    } catch {}
+  }
+  return null;
+}
+const pw = await loadPlaywright();
+const skip = !pw ? 'playwright-core not found' : !chromePath ? 'no Chrome/Chromium found' : false;
+
+async function launch() {
+  return pw.chromium.launch({ executablePath: chromePath, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+}
+function watchErrors(page) {
+  const errors = [];
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(`console: ${m.text()}`);
+  });
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('requestfailed', (r) => errors.push(`requestfailed: ${r.url()}`));
+  return errors;
+}
+const shot = async (page, name) => {
+  await page.waitForTimeout(350);
+  await page.screenshot({ path: join(SCREENS, name) });
+};
+const ready = (page) => page.waitForFunction(() => window.__mvcadReady, null, { timeout: 120000 });
+const state = (page, expr) => page.evaluate(`(() => { const s = window.__mvcad.state; return ${expr}; })()`);
+
+// Plot panel zone layers: 'lines', 'body' or 'both' (both = see-through body over the lines)
+async function setLayers(page, mode) {
+  await page.setChecked('#layer-lines', mode !== 'body');
+  await page.setChecked('#layer-body', mode !== 'lines');
+}
+
+test('viewer end to end', { skip, timeout: 600000 }, async () => {
+  await mkdir(SCREENS, { recursive: true });
+  const root = await mkdtemp(join(tmpdir(), 'mvcad viewer e2e '));
+  const caseDir = join(root, 'demo case');
+  const project = process.env.MVCAD_DEMO_PROJECT;
+  const demo = project && existsSync(project);
+  if (demo) {
+    const { makeDemoCase } = await import('./make_demo_case.mjs');
+    await makeDemoCase(project, caseDir);
+  } else await makeLargeCase(caseDir, { segments: 400, points: 30000 });
+  const server = await startServer({ caseDir, port: 0, open: false, quiet: true, cli: join(root, 'no-cli.mjs') });
+  const browser = await launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    const errors = watchErrors(page);
+    await page.goto(server.url);
+    await ready(page);
+    await shot(page, '01_review_default.png');
+
+    // a centerline stage: select it in the timeline
+    const stageId = demo ? '02_crossfix' : 'large';
+    await page.click(`.stage-row[data-id="${stageId}"]`);
+    await page.waitForFunction((id) => window.__mvcad.state.perf.stage?.id === id, stageId);
+    await shot(page, '02_review_centerlines.png');
+
+    // dark by default; the theme button recolours the 3D views too
+    const look = () =>
+      page.evaluate(() => {
+        const { left, right } = window.__mvcad;
+        for (const vp of [left, right]) vp.renderNow();
+        const fog = (vp) => ({ color: vp.scene.fog.color.getHexString(), on: vp.scene.fog.far < 1e8 });
+        return { dark: document.body.classList.contains('theme-dark'), left: fog(left), right: fog(right), scale: document.querySelector('#right-scale').textContent };
+      });
+    const dark = await look();
+    assert.ok(dark.dark && dark.left.on && dark.right.on, 'far vessels fade in both views');
+    assert.match(dark.scale, /^[125]0* (µm|mm)$/);
+    await page.click('.theme-toggle');
+    const light = await look();
+    assert.ok(!light.dark && light.left.color !== dark.left.color && light.right.color !== dark.right.color, 'the 3D views follow the theme');
+    await shot(page, '02b_light.png');
+    await page.click('.theme-toggle');
+
+    // a click on the model plants a flag, opens its note and reads the point; try until a segment is hit
+    const box = await page.locator('#right-host canvas').boundingBox();
+    let probe = null;
+    for (const [fx, fy] of [
+      [0.5, 0.5],
+      [0.45, 0.4],
+      [0.55, 0.6],
+      [0.4, 0.55],
+      [0.6, 0.45],
+      [0.5, 0.3],
+    ]) {
+      await page.mouse.click(box.x + box.width * fx, box.y + box.height * fy);
+      await page.waitForTimeout(150);
+      probe = await state(page, 's.probe');
+      if (probe?.segment !== undefined) break;
+    }
+    assert.ok(probe?.segment !== undefined, 'a click on the model gives a segment');
+    assert.equal(probe.panel, 'model');
+    assert.equal(probe.position.length, 3);
+    assert.match(await page.textContent('#probe-body'), /Segment.*Diameter/);
+    assert.ok(await page.isVisible('#flag-note'));
+    await page.fill('#comment-text', 'e2e: is this junction real?');
+    await page.click('#comment-save');
+    await page.waitForFunction(() => window.__mvcad.state.comments.some((c) => c.text === 'e2e: is this junction real?'));
+    const saved = JSON.parse(await readFile(join(caseDir, 'review', 'flags.json'), 'utf8')).flags.find((c) => c.text === 'e2e: is this junction real?');
+    assert.equal(saved.segment, probe.segment);
+    assert.equal(saved.stage, stageId);
+    assert.equal(saved.status, 'open');
+    assert.ok(saved.camera?.position);
+    assert.equal(await page.isVisible('#flag-note'), false);
+    await shot(page, '03_probe_comment.png');
+
+    // Flags panel open: the cursor is a flag
+    assert.equal(await state(page, 's.panel'), 'flags');
+    assert.match(await page.locator('#right-host canvas').evaluate((c) => getComputedStyle(c).cursor), /url\(.*crosshair/);
+    const [px, py] = await page.evaluate((p) => window.__mvcad.right.project(p), probe.position);
+    await page.mouse.click(box.x + px, box.y + py + 2);
+    await page.waitForFunction(() => window.__mvcad.state.draft);
+    assert.deepEqual(await page.evaluate(() => [window.__mvcad.left, window.__mvcad.right].map((vp) => vp.pins.userData.items.some((i) => i.draft))), [true, true]);
+    assert.ok(await page.evaluate(() => document.activeElement.id === 'comment-text'));
+    await page.keyboard.press('Escape');
+    assert.equal(await state(page, 's.draft'), null);
+    await page.mouse.click(box.x + px, box.y + py + 2);
+    await shot(page, '03b_flag_note.png');
+    await page.keyboard.press('Enter'); // the note is optional
+    await page.waitForFunction(() => window.__mvcad.state.comments.some((c) => c.text === '' && c.position));
+    assert.ok(await state(page, 's.probe?.segment !== undefined'), 'a saved flag keeps showing its point');
+    await page.click('#ribbon [data-panel="stages"]');
+    assert.doesNotMatch(await page.locator('#right-host canvas').evaluate((c) => getComputedStyle(c).cursor), /url/);
+
+    // Plot panel: layers and colour
+    await setLayers(page, 'body');
+    await page.selectOption('#color-select', 'diameter');
+    assert.equal(await state(page, 's.display.color'), 'diameter');
+    await shot(page, '04_body_by_diameter.png');
+    await setLayers(page, 'both');
+    await page.selectOption('#color-select', 'label');
+
+    // View Controls: Flags hides the flags; In-Vivo picks the TIFF slice, the mesh or both
+    const pins = () => page.evaluate(() => window.__mvcad.right.pins.userData.items.length);
+    const planted = await pins();
+    assert.ok(planted >= 2);
+    await page.setChecked('#show-flags', false);
+    assert.equal(await pins(), 0);
+    await page.setChecked('#show-flags', true);
+    assert.equal(await pins(), planted);
+    if (demo) {
+      const refs = () => page.evaluate(() => window.__mvcad.left.shown.map((v) => v.kind).join());
+      assert.equal(await refs(), 'mesh,stack');
+      await page.setChecked('#ref-mesh', false);
+      await page.waitForFunction(() => window.__mvcad.left.shown.map((v) => v.kind).join() === 'stack');
+      const last = Number(await page.getAttribute('#ref-slice', 'max'));
+      await page.fill('#ref-slice', String(last));
+      assert.equal(await page.evaluate(() => window.__mvcad.state.sliceIndex), last);
+      await page.fill('#ref-slice', '0');
+      await page.setChecked('#ref-binary', true);
+      assert.equal(await page.evaluate(() => window.__mvcad.state.sliceBinary), true);
+      await page.setChecked('#ref-binary', false);
+      await shot(page, '04b_tiff_slice.png');
+      await page.setChecked('#ref-mesh', true);
+      await page.setChecked('#ref-stack', false);
+      await page.waitForFunction(() => window.__mvcad.left.shown.map((v) => v.kind).join() === 'mesh');
+      await page.setChecked('#ref-stack', true);
+      await page.waitForFunction(() => window.__mvcad.left.shown.length === 2);
+    } else assert.ok(await page.isDisabled('#ref-stack'));
+
+    // view drop-down: one panel or side by side
+    await page.selectOption('#view-select', 'model');
+    assert.equal(await page.getAttribute('#workspace', 'data-layout'), 'model');
+    assert.equal(await page.isVisible('#left-panel'), false);
+    await page.waitForTimeout(100);
+    const wide = (await page.locator('#right-host canvas').boundingBox()).width;
+    assert.ok(wide > 1000, `the model fills the workspace (${wide} px)`);
+    await page.selectOption('#view-select', 'reference');
+    assert.equal(await page.isVisible('#right-panel'), false);
+    await page.selectOption('#view-select', 'split');
+    assert.equal(await page.isVisible('#left-panel'), true);
+    assert.equal(await page.isVisible('#right-panel'), true);
+
+    // section slab on both panels
+    await page.check('#section-on');
+    await page.click('#section-axis button[data-value="y"]');
+    await page.click('#view-buttons button[data-view="front"]');
+    await shot(page, '05_section_y.png');
+
+    // slice page: slider + arrow keys
+    // no Slice tab: agent views (layout "slice") and #/slice open the overlay
+    assert.equal(await page.locator('[data-page="slice"], [data-panel="slice"]').count(), 0);
+    await page.evaluate(() => window.__mvcad.setPage('slice'));
+    await page.waitForTimeout(500);
+    const before = await state(page, 's.sliceIndex');
+    await page.locator('#slice-host canvas').click({ position: { x: 5, y: 5 } });
+    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
+    const afterKeys = await state(page, 's.sliceIndex');
+    assert.equal(afterKeys, before + 4, 'arrow keys move the slice');
+    // the section slider moves the slice when the slab runs along the stack axis
+    const mid = await page.evaluate(() => { const f = window.__mvcad.state.stack; return f ? f.sliceCoord(Math.floor(f.count / 2)) : null; });
+    if (mid !== null) {
+      await page.locator('#section-center').fill(String(mid));
+      assert.equal(await state(page, 's.sliceIndex'), await page.evaluate((m) => window.__mvcad.state.stack.sliceAt(m), mid), 'the section slider moves the slice');
+      assert.match(await page.textContent('#section-center-value'), /^\d+\.\d µm$/);
+    }
+    // flag on the slice
+    const sb = await page.locator('#slice-host canvas').boundingBox();
+    await page.mouse.click(sb.x + sb.width / 2, sb.y + sb.height / 2);
+    await page.waitForFunction(() => window.__mvcad.state.probe?.panel === 'slice');
+    await shot(page, '06_slice.png');
+    await page.keyboard.press('Escape');
+
+    // the slice overlay closes back to the 3D review
+    await page.click('#slice-close');
+    await page.waitForFunction(() => window.__mvcad.state.page === 'review');
+
+    // agent views open by link, also while the viewer is open
+    const openView = (id) => page.evaluate((v) => (location.hash = `#/view/${v}`), id);
+    if (demo) {
+      await openView('spot_A');
+      await page.waitForFunction(() => window.__mvcad.state.activeView === 'spot_A' && window.__mvcad.state.perf.stage?.id === '01_skeleton');
+      assert.ok(await state(page, 's.highlight.segments.size === 1'));
+      await shot(page, '08_view_spot_A.png');
+      await openView('spot_A_slice');
+      await page.waitForFunction(() => window.__mvcad.state.page === 'slice');
+      await shot(page, '09_view_slice_overlay.png');
+      // flags can be planted on the slice too
+      await page.click('#ribbon [data-panel="flags"]');
+      await page.locator('#slice-host canvas').click({ position: { x: 200, y: 500 } });
+      assert.equal(await state(page, 's.draft?.panel'), 'slice');
+      assert.ok(await page.isVisible('#left-panel #flag-note'));
+      await page.keyboard.press('Escape');
+      await page.click('#ribbon [data-panel="stages"]');
+      // the link of a page-only view leads to its page
+      const tab = await browser.newPage();
+      await tab.goto(`${server.url}#/view/diameters`);
+      await tab.locator('table tr').nth(1).waitFor();
+      await shot(tab, '10_custom_page.png');
+      await tab.close();
+      await page.click('#slice-close');
+      // the same link opens it again
+      await openView('spot_A');
+      await page.waitForFunction(() => window.__mvcad.state.activeView === 'spot_A');
+      await page.click('#view-notes-close');
+    }
+
+    // the case name in the header is edited in place and saved to case.json
+    await page.fill('#case-title', 'Renamed case');
+    await page.press('#case-title', 'Enter');
+    await page.waitForFunction(() => window.__mvcad.state.case?.name === 'Renamed case');
+    assert.equal(JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8')).name, 'Renamed case');
+
+    // a typed point, like Tecplot's Probe At
+    await page.click('#ribbon [data-panel="build"]'); // pressing the open panel's button would close it
+    await page.click('#ribbon [data-panel="flags"]');
+    const target = await page.evaluate(() => { const b = window.__mvcad.state.case.domain; return b.max.map((v, k) => Math.round((v + b.min[k]) / 2)); });
+    for (const [k, a] of ['x', 'y', 'z'].entries()) await page.fill(`#probe-at-${a}`, String(target[k]));
+    await page.click('#probe-at-go');
+    await page.waitForFunction((t) => window.__mvcad.state.probe?.position.join() === t.join(), target);
+    assert.ok((await state(page, 's.probe')).segment !== undefined, 'a typed point names the nearest segment');
+    await shot(page, '10b_typed_point.png');
+    await page.keyboard.press('Escape');
+    await page.click('#ribbon [data-panel="stages"]');
+
+    // comments panel: resolve one
+    await page.click('#ribbon [data-panel="flags"]');
+    await page.click('#comment-filter button[data-value="all"]');
+    await page.locator('#comment-list .comment-item').first().click();
+    await shot(page, '11_comments.png');
+    await page.locator('#comment-list .comment-item .primary-button', { hasText: 'Mark resolved' }).first().click();
+    await page.waitForFunction(() => window.__mvcad.state.comments.some((c) => c.status === 'resolved'));
+
+    // domain: L* and grid
+    await page.click('#ribbon [data-panel="domain"]');
+    await page.waitForFunction(() => window.__mvcad.state.page === 'domain');
+    await page.fill('#lstar', '5.2');
+    // Ly and Lz follow from Lx and the counts: dx = Lx / Nx, Ly = (Ny - 1) dx, Lz = Nz dx
+    const side = JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8')).domain.max;
+    const counts = [side[0] / 0.4, side[1] / 0.4 + 1, side[2] / 0.4].map(Math.round);
+    await page.fill('#domain-lx', String(side[0]));
+    for (const [k, a] of ['x', 'y', 'z'].entries()) await page.fill(`#grid-n${a}`, String(counts[k]));
+    await page.click('#domain-save');
+    await page.waitForFunction(() => window.__mvcad.state.case?.Lstar_um === 5.2);
+    const c = JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8'));
+    assert.equal(c.Lstar_um, 5.2);
+    assert.ok(Math.abs(c.grid.dx_um - 0.4) < 1e-9);
+    assert.deepEqual(c.grid.N, counts);
+    c.domain.max.forEach((v, k) => assert.ok(Math.abs(v - side[k]) < 1e-6));
+    await shot(page, '12_domain.png');
+
+    // live reload: the agent writes a new stage and answers the comment
+    await page.click('#ribbon [data-panel="stages"]');
+    await page.waitForFunction(() => window.__mvcad.state.page === 'review');
+    const stages = JSON.parse(await readFile(join(caseDir, 'stages', 'stages.json'), 'utf8'));
+    const src = stages.stages.find((s) => s.id === stageId);
+    const data = JSON.parse(await readFile(join(caseDir, 'stages', src.file), 'utf8'));
+    data.segments[0].flag = 'live: new flag';
+    await writeFile(join(caseDir, 'stages', '05_live.json'), JSON.stringify(data));
+    stages.stages.push({ id: '05_live', title: 'Live update', kind: 'centerlines', file: '05_live.json', status: 'done', notes: 'written while the viewer was open' });
+    await writeFile(join(caseDir, 'stages', 'stages.json'), JSON.stringify(stages));
+    await page.waitForFunction(() => window.__mvcad.state.stages.some((s) => s.id === '05_live'), null, { timeout: 15000 });
+    const comments = JSON.parse(await readFile(join(caseDir, 'review', 'flags.json'), 'utf8'));
+    const mine = comments.flags.find((x) => x.text === 'e2e: is this junction real?');
+    mine.status = 'addressed';
+    mine.replies.push({ author: 'agent', created: new Date().toISOString(), text: 'e2e: split it in 05_live' });
+    await writeFile(join(caseDir, 'review', 'flags.json'), JSON.stringify(comments));
+    await page.waitForFunction(() => window.__mvcad.state.comments.some((c) => c.replies?.some((r) => r.text === 'e2e: split it in 05_live')), null, { timeout: 15000 });
+    await page.click('.stage-row[data-id="05_live"]');
+    await page.waitForFunction(() => window.__mvcad.state.perf.stage?.id === '05_live');
+    await page.click('#ribbon [data-panel="flags"]');
+    await page.click('#comment-filter button[data-value="all"]');
+    await shot(page, '13_live_reload.png');
+
+    // build page (the CLI is a missing stand-in here, so the button reports that)
+    await page.click('#ribbon [data-panel="build"]');
+    // pick the save folder with the folder browser
+    await page.click('#page-build .out-row button');
+    await page.locator('.folder-picker .folder-path').waitFor();
+    const first = await page.textContent('.folder-picker .folder-path span');
+    await page.click('.folder-picker .folder-path button'); // up one folder
+    await page.waitForFunction((was) => document.querySelector('.folder-picker .folder-path span')?.textContent !== was, first);
+    const picked = await page.textContent('.folder-picker .folder-path span');
+    await shot(page, '14_build_picker.png');
+    await page.click('.folder-picker .primary-button');
+    await page.waitForFunction(() => !document.querySelector('.folder-picker'));
+    const outDir = JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8')).output_dir;
+    assert.equal(resolve(caseDir, outDir), picked);
+    await page.fill('#page-build .out-dir', 'export');
+    await page.press('#page-build .out-dir', 'Enter');
+    await page.waitForFunction(() => window.__mvcad.state.case?.output_dir === 'export');
+    await shot(page, '14_build.png');
+
+    // pressing the open section again hides the right panel; Ctrl+Shift+B brings it back
+    const closed = (cls) => page.evaluate((c) => document.querySelector('#main').classList.contains(c), cls);
+    await page.click('#ribbon [data-panel="build"]');
+    assert.ok(await closed('right-closed'));
+    await page.keyboard.press('Control+Shift+b');
+    assert.ok(!(await closed('right-closed')));
+    // Ctrl+B hides and shows the Plot panel
+    await page.keyboard.press('Control+b');
+    assert.ok(await closed('sidebar-closed'));
+    await page.keyboard.press('Control+b');
+    assert.ok(!(await closed('sidebar-closed')));
+
+    assert.deepEqual(errors, [], 'no console errors');
+  } finally {
+    await browser.close();
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('viewer performance at 15k segments / 1M points', { skip: skip || (process.env.MVCAD_PERF !== '1' && 'set MVCAD_PERF=1'), timeout: 600000 }, async () => {
+  await mkdir(SCREENS, { recursive: true });
+  const root = await mkdtemp(join(tmpdir(), 'mvcad viewer perf '));
+  const caseDir = join(root, 'large');
+  const made = await makeLargeCase(caseDir);
+  const server = await startServer({ caseDir, port: 0, open: false, quiet: true });
+  const browser = await launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+    const errors = watchErrors(page);
+    const t0 = Date.now();
+    await page.goto(server.url);
+    await page.waitForFunction(() => window.__mvcadReady && window.__mvcad.state.perf.stage, null, { timeout: 120000 });
+    const readyMs = Date.now() - t0;
+    const stage = await state(page, 's.perf.stage');
+    await shot(page, 'perf_15k_review.png');
+    const frames = {};
+    frames.moving_coarse = await page.evaluate(() => window.__mvcad.benchmark({ frames: 20, moving: true }));
+    for (const mode of ['lines', 'body', 'both']) {
+      await setLayers(page, mode);
+      frames[mode] = await page.evaluate(() => window.__mvcad.benchmark({ frames: 12 }));
+    }
+    const box = await page.locator('#right-host canvas').boundingBox();
+    const pick = {};
+    for (const mode of ['body', 'lines']) {
+      await setLayers(page, mode);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(300);
+      pick[mode] = await state(page, '({ ms: s.perf.pickMs, segment: s.probe?.segment })');
+    }
+    const info = await page.evaluate(() => ({ renderer: (() => { const gl = window.__mvcad.right.renderer.getContext(); const ext = gl.getExtension('WEBGL_debug_renderer_info'); return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'unknown'; })() }));
+    const report = { case: made, readyMs, stage, frames, pick, gpu: info.renderer };
+    console.log(JSON.stringify(report, null, 2));
+    await writeFile(join(SCREENS, 'perf_15k.json'), JSON.stringify(report, null, 2));
+    assert.ok(readyMs < 60000, 'loads within a minute even on a software renderer');
+    assert.ok(pick.body.segment !== undefined || pick.lines.segment !== undefined, 'probing works at this size');
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

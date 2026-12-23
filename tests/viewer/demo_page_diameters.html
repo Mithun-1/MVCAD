@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Diameter histogram</title>
+    <link rel="stylesheet" href="/viewer/styles.css" />
+    <style>
+      body { background: #f2f5f7; }
+      main { max-width: 900px; margin: 0 auto; padding: 22px 26px; }
+      canvas { width: 100%; height: 320px; background: #fff; border: 1px solid #000; border-radius: 6px; }
+      table { margin-top: 14px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 style="font-size: 18px; font-weight: 600">Segment diameters by label</h1>
+      <p class="lead muted" id="lead" style="margin: 6px 0 14px; font-size: 12px">Loading…</p>
+      <canvas id="chart" width="1700" height="640"></canvas>
+      <table class="grid-table" id="table"></table>
+    </main>
+    <script type="module">
+      // An example of an agent-made custom page: it reads the case through /viewer/lib and reloads live.
+      import { getStages, loadJson, onCaseChange } from '/viewer/lib/case.js';
+      import { parseCenterlines, LABEL_COLORS } from '/viewer/lib/centerlines.js';
+
+      async function draw() {
+        const { stages } = await getStages();
+        const stage = stages.filter((s) => s.kind === 'centerlines' && s.status === 'done').pop();
+        if (!stage) return (document.getElementById('lead').textContent = 'No finished centerline stage yet.');
+        const cl = parseCenterlines(await loadJson(`stages/${stage.file}`));
+        document.getElementById('lead').textContent = `${stage.title} (${stage.id}): ${cl.stats.segments} segments. Bin 0.5 µm.`;
+        const bins = new Map();
+        const labels = ['A', 'V', 'C', 'null'];
+        let max = 0, dmax = 0;
+        for (const s of cl.segments) {
+          const d = s.d ?? (s.dp ? s.dp.reduce((a, b) => a + b, 0) / s.dp.length : null);
+          if (d === null) continue;
+          const b = Math.floor(d / 0.5);
+          const l = labels.includes(String(s.label)) ? String(s.label) : 'null';
+          const row = bins.get(b) ?? Object.fromEntries(labels.map((x) => [x, 0]));
+          row[l]++;
+          bins.set(b, row);
+          max = Math.max(max, Object.values(row).reduce((a, c) => a + c, 0));
+          dmax = Math.max(dmax, d);
+        }
+        const c = document.getElementById('chart').getContext('2d');
+        const W = c.canvas.width, H = c.canvas.height, pad = 60;
+        c.clearRect(0, 0, W, H);
+        const nb = Math.ceil(dmax / 0.5) + 1, bw = (W - 2 * pad) / nb;
+        c.font = '22px DM Sans, system-ui';
+        c.fillStyle = '#8b9aaa';
+        for (let b = 0; b < nb; b += 2) c.fillText(`${b * 0.5}`, pad + b * bw, H - 20);
+        c.fillText('µm', W - pad + 10, H - 20);
+        for (const [b, row] of bins) {
+          let y = H - pad;
+          for (const l of labels) {
+            const h = ((H - 2 * pad) * row[l]) / max;
+            c.fillStyle = LABEL_COLORS[l];
+            c.fillRect(pad + b * bw + 1, y - h, bw - 2, h);
+            y -= h;
+          }
+        }
+        const table = document.getElementById('table');
+        table.replaceChildren();
+        const head = table.insertRow();
+        for (const t of ['label', 'segments', 'mean d µm']) head.append(Object.assign(document.createElement('th'), { textContent: t }));
+        for (const l of labels) {
+          const segs = cl.segments.filter((s) => (labels.includes(String(s.label)) ? String(s.label) : 'null') === l && s.d !== null);
+          if (!segs.length) continue;
+          const r = table.insertRow();
+          r.insertCell().textContent = l;
+          r.insertCell().textContent = segs.length;
+          r.insertCell().textContent = (segs.reduce((a, s) => a + s.d, 0) / segs.length).toFixed(2);
+        }
+      }
+      draw();
+      onCaseChange((paths) => paths.some((p) => p.startsWith('stages')) && draw());
+    </script>
+  </body>
+</html>
