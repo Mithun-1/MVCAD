@@ -3,12 +3,12 @@
     python -m pipeline.steps.s09_centerlines CASE [--iter 140] [--anchor 100]
 
 geom:   which vessels run straight through each junction (best aligned, widest), one curve each; one radius per
-        segment (junction points take the wider); faired (bend limit), relaxed (walls 1.3 um apart, points held within
+        segment (junction points take the wider); faired (bend limit), relaxed (walls 3.3 um apart, points held within
         4 + 0.3 r of the image axis, more near faces) and respaced in rounds; last close pairs pushed apart.
 export: to the model frame; links listed in edits/drop_links.json are cut out (loops too small for the image).
 smooth: all vessels together, one sparse least-squares problem solved again and again: stay on the image axis
         (across the vessel only), little bending and much stiffer where the bend radius < 2 x vessel radius (1.55 near
-        faces for wide vessels), walls 1.3 um apart, walls inside the box, open ends meeting their face squarely.
+        faces for wide vessels), walls 3.3 um apart, walls inside the box, open ends meeting their face squarely.
         Each point is matched to its own place along the vessel (no hairpin swaps) and junctions stay near the image.
 Writes work/model.npz (P, off, runs, D, J, open, ...; model frame) and stage 09_centerlines.
 Ported from v2/geom.py, v2/export.py and v2/smooth.py.
@@ -33,7 +33,9 @@ from ..segnet import SegNet
 from ..stageio import model_polylines
 
 ID, TITLE = '09_centerlines', 'Final centerlines (smoothed, model frame)'
-GAP = 1.3
+# Lab rule 12 is 3 um between walls. A little more is aimed at, because the .mvcad keeps every third point and cuts bends short.
+GAP = 3.3
+RAMP = .4, .8       # the smoothing starts at 1.3 um and widens the gap between these parts of its rounds
 
 
 def add_args(ap):
@@ -461,7 +463,7 @@ def smooth(A, ITER, ANCHOR, log):
         d = np.linalg.norm(X[I] - X[K], axis=1)
         k = d < r[I] + r[K] + GAP + slack
         I, K, d = I[k], K[k], d[k]
-        k = ~related(I.astype(np.int64), K.astype(np.int64), np.ceil((3 * (r[I] + r[K]) + 4) / H).astype(np.int64), G.indptr.astype(np.int64), G.indices.astype(np.int64), N)
+        k = ~related(I.astype(np.int64), K.astype(np.int64), np.ceil(3 * (r[I] + r[K] + GAP) / H).astype(np.int64), G.indptr.astype(np.int64), G.indices.astype(np.int64), N)
         return I[k], K[k], d[k]
     # distance from each point to the open end of its vessel
     face = {}
@@ -581,7 +583,8 @@ def smooth(A, ITER, ANCHOR, log):
             rhs[3 * z + k] += JW * JP[:, k]
         I, K, d = pairs()
         u = (X[I] - X[K]) / d[:, None]
-        need = r[I] + r[K] + GAP
+        # full room from the start would push tight loops shut before they have settled, so it grows
+        need = r[I] + r[K] + 1.3 + (GAP - 1.3) * np.clip((it / ITER - RAMP[0]) / (RAMP[1] - RAMP[0]), 0, 1)
         vio = np.maximum(need - d, 0)
         key = I.astype(np.int64) * N + K
         old = np.array([gap.get(int(k), 0.) for k in key])

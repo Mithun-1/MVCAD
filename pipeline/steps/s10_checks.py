@@ -1,4 +1,4 @@
-"""Step 8 (guide step 6 checks): bends, small loops, room between openings, and the Euler number to expect.
+"""Step 8 (guide step 6 checks): bends, small loops, room between vessels and openings, and the Euler number to expect.
 
     python -m pipeline.steps.s10_checks CASE
 
@@ -6,6 +6,8 @@ bends:   tightest bend of every segment against its radius (bend radius / vessel
 loops:   closed loops under 70 um around and their hole size; decide on every hole under 3.5 um: drop the link
          (edits/drop_links.json, then rerun 09) if the image shows two walls touching, or keep it and lower the
          rounding there (edits/roundings.json, read by 12_model).
+close:   places where two vessels run closer than 3 um, wall to wall (lab rule 12), closest first. Stretches joined by
+         a path along the network under 3 (r1 + r2 + 3) um are the start of a fork and do not count.
 margins: pairs of openings on one face whose pressure patches (rim + 2 um) would meet (fixed by 11_spread).
 euler:   chi = 2(V - E) - b of the graph; the engine prints the mesh's own value at the end of a build.
 Reads work/model_spread.npz if it exists, else work/model.npz. Writes work/checks.json, stage 10_checks (flagged
@@ -15,14 +17,17 @@ from __future__ import annotations
 
 import networkx as nx
 import numpy as np
+from scipy.spatial import cKDTree
 
 from ..common import Case, Log, load, mc, step_main
+from ..geometry_core import geo_filter
 from ..segnet import SegNet
 from ..stageio import model_polylines
 
-ID, TITLE = '10_checks', 'Checks: bends, loops, openings'
+ID, TITLE = '10_checks', 'Checks: bends, loops, clearance, openings'
 BEND_LIMIT = 1.3
 HOLE_LIMIT = 3.5
+CLEARANCE = 3.
 NEED = 4.1
 
 
@@ -117,6 +122,38 @@ def loops(M, sn):
     return out
 
 
+def close_vessels(M, limit=CLEARANCE):
+    """places where two stretches of vessel are closer than limit, one per spot and pair of segments, closest first"""
+    P, off, runs, D, J = M['P'], M['off'], M['runs'], M['D'], M['J']
+    node = np.arange(len(P))           # points of different curves that are one junction share a number
+    first = {}
+    for j, c, e in J[:, :3].tolist():
+        node[off[c] + e] = first.setdefault(j, off[c] + e)
+    r = np.zeros(len(P))
+    seg = np.zeros(len(P), int)
+    for c, a, b, q in runs.tolist():
+        r[off[c] + a:off[c] + b + 1] = np.maximum(r[off[c] + a:off[c] + b + 1], D[q] / 2)
+        seg[off[c] + a:off[c] + b + 1] = q
+    i = np.setdiff1d(np.arange(len(P) - 1), np.asarray(off[1:-1]) - 1)      # last point of a curve does not lead to the next one
+    a, b, w = np.r_[node[i], node[i + 1]], np.r_[node[i + 1], node[i]], np.tile(np.linalg.norm(P[i + 1] - P[i], axis=1), 2)
+    o = np.argsort(a, kind='stable')
+    start = np.r_[0, np.cumsum(np.bincount(a, minlength=len(P)))].astype(np.int64)
+    I, K = cKDTree(P).query_pairs(2 * r.max() + limit, output_type='ndarray').T.astype(np.int64)
+    gap = np.linalg.norm(P[I] - P[K], axis=1) - r[I] - r[K]
+    k = gap < limit
+    I, K, gap = I[k], K[k], gap[k]
+    k = geo_filter(node[I], node[K], start, b[o].astype(np.int64), w[o], 3 * (r[I] + r[K] + limit)) if len(I) else np.zeros(0, bool)
+    I, K, gap = I[k], K[k], gap[k]
+    out = []
+    for z in np.argsort(gap):
+        s, at = sorted({int(seg[I[z]]), int(seg[K[z]])}), (P[I[z]] + P[K[z]]) / 2
+        if not any(x['segs'] == s and np.linalg.norm(x['at'] - at) < 15 for x in out):
+            out.append(dict(segs=s, gap_um=round(float(gap[z]), 2), at=at))
+    for x in out:
+        x['at'] = x['at'].round(1).tolist()
+    return out
+
+
 def margins(M):
     """rim boxes (centre +- r in the two face axes) of openings on one face closer than rim + 2 um each"""
     P, off, runs, D, op = M['P'], M['off'], M['runs'], M['D'], M['open']
@@ -160,6 +197,7 @@ def run(case: Case, args=None):
         sn = SegNet.load(case.w('seg.npz'))
         B = bends(M)
         Lp = loops(M, sn)
+        Cl = close_vessels(M)
         Mg, _ = margins(M)
         chi, V, E, b = euler(M, sn)
         tight = [x for x in B if x['ratio'] < BEND_LIMIT]
@@ -170,9 +208,12 @@ def run(case: Case, args=None):
         log('loops under 70 um', len(Lp), '| holes under %.1f um: %d' % (HOLE_LIMIT, len(small)))
         for x in Lp[:8]:
             log('  loop %.0f um, hole %.1f um, segments %s at %s' % (x['around_um'], x['hole_um'], x['segs'], x['at']))
+        log('places where vessels are closer than %.0f um:' % CLEARANCE, len(Cl))
+        for x in Cl[:8]:
+            log('  gap %.2f um, segments %s at %s' % (x['gap_um'], x['segs'], x['at']))
         log('opening pairs closer than rim + 2 um:', len(Mg))
         log('Euler number of the graph chi = 2(V - E) - b = 2(%d - %d) - %d = %d' % (V, E, b, chi))
-        mc.write_json(case.w('checks.json'), dict(bends=B[:200], loops=Lp, margins=Mg, euler=dict(chi=chi, V=V, E=E, b=b),
+        mc.write_json(case.w('checks.json'), dict(bends=B[:200], loops=Lp, close=Cl, margins=Mg, euler=dict(chi=chi, V=V, E=E, b=b),
                                                    model=model_file(case).name))
         flags = {}
         for x in tight:
@@ -180,15 +221,18 @@ def run(case: Case, args=None):
         for x in small:
             for q in x['segs']:
                 flags.setdefault(q, 'small loop, hole %.1f um' % x['hole_um'])
+        for x in Cl:
+            for q in x['segs']:
+                flags.setdefault(q, 'close to another vessel, gap %.1f um' % x['gap_um'])
         mc.remove_views(case.dir, 'check_')
         k = 0
-        for lab, items in (('Tight bend', tight[:20]), ('Small loop', small[:20]), ('Openings close', Mg[:20])):
+        for lab, items in (('Tight bend', tight[:20]), ('Small loop', small[:20]), ('Vessels close', Cl[:20]), ('Openings close', Mg[:20])):
             for x in items:
                 mc.write_view(case.dir, mc.focus_view('check_%02d' % k, '%s at %s' % (lab, np.round(x['at']).astype(int).tolist()), x['at'], '09_centerlines',
                                                       radius=15, segments=x.get('segs', [x['seg']] if 'seg' in x else []), notes=str(x)))
                 k += 1
         st.centerlines(model_polylines(M, flags=flags), bend_ratio_min=B[0]['ratio'] if B else None, bends_under_limit=len(tight),
-                       loops=len(Lp), small_holes=len(small), close_openings=len(Mg), euler_graph=chi, V=V, E=E, openings=b)
+                       loops=len(Lp), small_holes=len(small), close_vessels=len(Cl), close_openings=len(Mg), euler_graph=chi, V=V, E=E, openings=b)
     log.close()
 
 
