@@ -557,6 +557,26 @@ code {
   flex: 1;
   min-width: 0;
 }
+.plot-slider {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 46px;
+  align-items: center;
+  gap: 7px;
+  padding-left: 22px;
+  color: var(--muted);
+}
+.plot-slider input[type='range'] {
+  width: 100%;
+  min-width: 0;
+}
+.plot-slider output {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.plot-slider.off {
+  opacity: 0.5;
+}
 .tool-stack {
   display: grid;
   gap: 7px;
@@ -1209,14 +1229,16 @@ label.field {
 .form-body input {
   width: 100%;
 }
-.triple {
+.domain-grid {
   display: grid;
-  grid-template-columns: 14px 1fr 1fr;
+  grid-template-columns: 34px minmax(0, 1fr) 26px;
   align-items: center;
-  gap: 5px 6px;
+  gap: 6px;
 }
-.triple span {
-  text-align: center;
+.domain-grid label {
+  font-weight: 600;
+}
+.domain-grid span {
   color: var(--muted);
 }
 .field-hint {

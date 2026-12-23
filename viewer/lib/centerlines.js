@@ -4,9 +4,9 @@
 //   const cl = parseCenterlines(await loadJson('stages/02_final.json'));
 //   scene.add(buildLines(cl).object, buildBody(cl).object);
 //
-// Lines are drawn exactly (one LineSegments over all points). The "body" is a quick look only:
-// instanced open cylinders along a simplified copy of each polyline, plus instanced spheres at
-// junctions, ends and sharp bends. It is meant to show blobs, wrong junctions and wrong
+// Lines are drawn exactly (one LineSegments over all points). The "body" is a quick look only: a
+// round tube swept along a lightly simplified copy of each polyline, plus instanced spheres at
+// junctions, ends and sharp bends. Networks too big for that get instanced 8-sided cylinders. It is meant to show blobs, wrong junctions and wrong
 // connections at a glance, at 15k segments / 1M points, not to be the real surface.
 import * as THREE from '../vendor/three.module.min.js';
 
@@ -209,10 +209,23 @@ export function buildLines(cl, options = {}) {
   return lines;
 }
 
-// ---------- body (approximate, instanced) ----------
+// ---------- body (approximate) ----------
+// Detail levels, finest first. buildBody takes the first one that stays under MAX_TRIANGLES; the last
+// one always fits. tol, len: how far the chord may leave the polyline and how long it may get, in radii,
+// with their floors in um; dr: the radius change that ends a span; sides: around a tube; ball: sphere segments;
+// swept: one mesh with a ring per point, or an instanced open cylinder per span; bend: cos of the bend that
+// gets a ball.
+const DETAIL = [
+  { tol: 0.08, minTol: 0.05, len: 3, minLen: 1.5, dr: 0.05, sides: 24, ball: [24, 16], swept: true, bend: 0.6 },
+  { tol: 0.15, minTol: 0.12, len: 5, minLen: 2.5, dr: 0.1, sides: 14, ball: [14, 10], swept: true, bend: 0.6 },
+  { tol: 0.3, minTol: 0.25, len: 10, minLen: 4, dr: 0.2, sides: 8, ball: [8, 6], swept: false, bend: 0.85 },
+];
+const MAX_TRIANGLES = 1e6; // below the 1.5 M where the views switch to coarse lines while moving
+const MAX_FINE_POINTS = 400000; // do not even try the finer levels above this
+
 // Greedy polyline simplification: keep a point when the chord would leave the polyline by more than
-// tol, get longer than maxLen, or the radius changes by more than 20 %.
-function simplify(cl, seg, out) {
+// tol, get longer than maxLen, or the radius changes by more than the level allows.
+function simplify(cl, seg, out, level) {
   const P = cl.points,
     p = seg.p;
   let a = 0;
@@ -222,8 +235,8 @@ function simplify(cl, seg, out) {
     az = (i) => P[3 * p[i] + 2];
   while (a < p.length - 1) {
     const ra = radiusAt(seg, a);
-    const tol = Math.max(0.25, 0.3 * ra),
-      maxLen = Math.max(4, 10 * ra);
+    const tol = Math.max(level.minTol, level.tol * ra),
+      maxLen = Math.max(level.minLen, level.len * ra);
     let best = a + 1;
     for (let j = a + 2; j < p.length; j++) {
       const dx = ax(j) - ax(a),
@@ -232,7 +245,7 @@ function simplify(cl, seg, out) {
       const len2 = dx * dx + dy * dy + dz * dz;
       if (len2 > maxLen * maxLen) break;
       const rj = radiusAt(seg, j);
-      if (Math.abs(rj - ra) > 0.2 * ra) break;
+      if (Math.abs(rj - ra) > level.dr * ra) break;
       let ok = true;
       for (let i = a + 1; i < j && ok; i++) {
         const qx = ax(i) - ax(a),
@@ -253,31 +266,129 @@ function simplify(cl, seg, out) {
   return out;
 }
 
-let cylinderGeometry, sphereGeometry;
-const unitCylinder = () => {
+let cylinderGeometry;
+const unitCylinder = (sides) => {
   if (!cylinderGeometry) {
-    cylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
+    cylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, sides, 1, true);
     cylinderGeometry.translate(0, 0.5, 0);
   }
   return cylinderGeometry;
 };
-const unitSphere = () => (sphereGeometry ??= new THREE.SphereGeometry(1, 8, 6));
+const sphereGeometries = new Map();
+const unitSphere = ([w, h]) => {
+  if (!sphereGeometries.has(w)) sphereGeometries.set(w, new THREE.SphereGeometry(1, w, h));
+  return sphereGeometries.get(w);
+};
+
+// The kept points of every segment at the finest level that fits, and that level.
+function chooseDetail(cl) {
+  let ends = 0;
+  for (const seg of cl.segments) ends += seg.p.length > 1 ? 2 : 0; // about one ball per end
+  const first = cl.points.length / 3 > MAX_FINE_POINTS ? DETAIL.length - 1 : 0;
+  for (const level of DETAIL.slice(first)) {
+    const kept = cl.segments.map((seg) => simplify(cl, seg, [], level));
+    const spans = kept.reduce((n, k) => n + k.length - 1, 0);
+    const triangles = 2 * level.sides * spans + 2 * level.ball[0] * (level.ball[1] - 1) * ends;
+    if (triangles <= MAX_TRIANGLES || level === DETAIL[DETAIL.length - 1]) return { level, kept };
+  }
+}
+
+// One smooth tube per segment: a ring at every kept point, turned along the path without twisting.
+function sweepTubes(cl, kept, sides) {
+  const P = cl.points;
+  let rings = 0,
+    spans = 0;
+  for (const k of kept) if (k.length > 1) (rings += k.length), (spans += k.length - 1);
+  const position = new Float32Array(rings * sides * 3),
+    normal = new Float32Array(rings * sides * 3),
+    index = new Uint32Array(spans * sides * 6),
+    ringSeg = new Int32Array(rings),
+    ringK = new Int32Array(rings);
+  const cos = Array.from({ length: sides }, (_, s) => Math.cos((2 * Math.PI * s) / sides)),
+    sin = Array.from({ length: sides }, (_, s) => Math.sin((2 * Math.PI * s) / sides));
+  let ring = 0,
+    at = 0;
+  const unit = (v) => {
+    const l = Math.hypot(v[0], v[1], v[2]);
+    return l > 1e-9 ? [v[0] / l, v[1] / l, v[2] / l] : null;
+  };
+  cl.segments.forEach((seg, si) => {
+    const keep = kept[si],
+      n = keep.length;
+    if (n < 2) return;
+    const dir = [];
+    for (let m = 1; m < n; m++) {
+      const i = 3 * seg.p[keep[m - 1]],
+        j = 3 * seg.p[keep[m]];
+      dir.push(unit([P[j] - P[i], P[j + 1] - P[i + 1], P[j + 2] - P[i + 2]]) ?? dir[m - 2] ?? [0, 0, 1]);
+    }
+    let e = null; // the ring's first axis, carried along
+    for (let m = 0; m < n; m++) {
+      const u = dir[Math.max(0, m - 1)],
+        v = dir[Math.min(n - 2, m)];
+      const t = unit([u[0] + v[0], u[1] + v[1], u[2] + v[2]]) ?? v;
+      if (e) {
+        const d = e[0] * t[0] + e[1] * t[1] + e[2] * t[2];
+        e = unit([e[0] - d * t[0], e[1] - d * t[1], e[2] - d * t[2]]);
+      }
+      if (!e) {
+        const w = Math.abs(t[0]) < 0.6 ? [1, 0, 0] : Math.abs(t[1]) < 0.6 ? [0, 1, 0] : [0, 0, 1];
+        e = unit([t[1] * w[2] - t[2] * w[1], t[2] * w[0] - t[0] * w[2], t[0] * w[1] - t[1] * w[0]]);
+      }
+      const f = [t[1] * e[2] - t[2] * e[1], t[2] * e[0] - t[0] * e[2], t[0] * e[1] - t[1] * e[0]];
+      const c = 3 * seg.p[keep[m]],
+        r = radiusAt(seg, keep[m]);
+      for (let s = 0; s < sides; s++) {
+        const q = 3 * (ring * sides + s);
+        for (let a = 0; a < 3; a++) {
+          const o = cos[s] * e[a] + sin[s] * f[a];
+          normal[q + a] = o;
+          position[q + a] = P[c + a] + r * o;
+        }
+      }
+      if (m > 0)
+        for (let s = 0; s < sides; s++) {
+          const s2 = (s + 1) % sides,
+            a = (ring - 1) * sides + s,
+            b = (ring - 1) * sides + s2,
+            c0 = ring * sides + s,
+            d = ring * sides + s2;
+          index[at++] = a;
+          index[at++] = b;
+          index[at++] = d;
+          index[at++] = a;
+          index[at++] = d;
+          index[at++] = c0;
+        }
+      ringSeg[ring] = seg.index;
+      ringK[ring] = keep[m];
+      ring++;
+    }
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(rings * sides * 3), 3, true));
+  geometry.setIndex(new THREE.BufferAttribute(index, 1));
+  geometry.boundingBox = cl.box.clone();
+  geometry.boundingSphere = cl.box.getBoundingSphere(new THREE.Sphere());
+  return { geometry, ringSeg, ringK };
+}
 
 export function buildBody(cl, options = {}) {
+  const { level, kept } = chooseDetail(cl);
   // body spans: ax ay az bx by bz r, segment index, first fine point index position
   const spans = [];
   const spanSeg = [];
   const spanK = [];
   const balls = [];
   const ballSeg = [];
-  const keep = [];
   const P = cl.points;
   const maxR = new Float32Array(cl.points.length / 3);
   for (const seg of cl.segments)
     for (let k = 0; k < seg.p.length; k++) maxR[seg.p[k]] = Math.max(maxR[seg.p[k]], radiusAt(seg, k));
-  for (const seg of cl.segments) {
-    keep.length = 0;
-    simplify(cl, seg, keep);
+  for (const [si, seg] of cl.segments.entries()) {
+    const keep = kept[si];
     for (let m = 1; m < keep.length; m++) {
       const i = seg.p[keep[m - 1]],
         j = seg.p[keep[m]];
@@ -294,7 +405,7 @@ export function buildBody(cl, options = {}) {
           vy = P[3 * k2 + 1] - P[3 * j + 1],
           vz = P[3 * k2 + 2] - P[3 * j + 2];
         const cos = (ux * vx + uy * vy + uz * vz) / (Math.hypot(ux, uy, uz) * Math.hypot(vx, vy, vz) || 1);
-        if (cos < 0.85) {
+        if (cos < level.bend) {
           balls.push(P[3 * j], P[3 * j + 1], P[3 * j + 2], radiusAt(seg, keep[m]));
           ballSeg.push(seg.index);
         }
@@ -320,10 +431,11 @@ export function buildBody(cl, options = {}) {
     color: 0xffffff,
     clippingPlanes: options.clippingPlanes ?? null,
   });
-  const tubes = new THREE.InstancedMesh(unitCylinder(), material, Math.max(1, ns));
-  tubes.count = ns;
-  const m = tubes.instanceMatrix.array;
-  for (let s = 0; s < ns; s++) {
+  const swept = level.swept ? sweepTubes(cl, kept, level.sides) : null;
+  const sweptMaterial = swept ? new THREE.MeshLambertMaterial({ vertexColors: true, clippingPlanes: options.clippingPlanes ?? null }) : null;
+  const tubes = swept ? new THREE.Mesh(swept.geometry, sweptMaterial) : new THREE.InstancedMesh(unitCylinder(level.sides), material, Math.max(1, ns));
+  const m = swept ? null : tubes.instanceMatrix.array;
+  for (let s = 0; s < (swept ? 0 : ns); s++) {
     const o = 7 * s;
     const ax = spans[o],
       ay = spans[o + 1],
@@ -371,9 +483,12 @@ export function buildBody(cl, options = {}) {
     m[q + 14] = az;
     m[q + 15] = 1;
   }
-  tubes.instanceMatrix.needsUpdate = true;
-  tubes.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, ns) * 3), 3);
-  const balls3 = new THREE.InstancedMesh(unitSphere(), material, Math.max(1, nb));
+  if (!swept) {
+    tubes.count = ns;
+    tubes.instanceMatrix.needsUpdate = true;
+    tubes.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, ns) * 3), 3);
+  }
+  const balls3 = new THREE.InstancedMesh(unitSphere(level.ball), material, Math.max(1, nb));
   balls3.count = nb;
   const bm = balls3.instanceMatrix.array;
   for (let s = 0; s < nb; s++) {
@@ -393,24 +508,9 @@ export function buildBody(cl, options = {}) {
     mesh.frustumCulled = false;
     mesh.raycast = () => {}; // picking is analytic, see pickBody
   }
-  // See-through mode draws the body twice: a depth-only pass, then colour where the depth matches, so
-  // only the nearest tube surface is blended over the centerlines (no stacked layers of glass).
-  const depthMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, clippingPlanes: options.clippingPlanes ?? null });
-  const prepass = [];
-  for (const mesh of [tubes, balls3]) {
-    const depth = new THREE.InstancedMesh(mesh.geometry, depthMaterial, mesh.instanceMatrix.count);
-    depth.instanceMatrix = mesh.instanceMatrix;
-    depth.count = mesh.count;
-    depth.frustumCulled = false;
-    depth.raycast = () => {};
-    depth.renderOrder = 1;
-    depth.visible = false;
-    mesh.renderOrder = 2;
-    prepass.push(depth);
-  }
   const object = new THREE.Group();
   object.name = 'body';
-  object.add(...prepass, tubes, balls3);
+  object.add(tubes, balls3);
   const spanArr = Float32Array.from(spans);
   // Coarse lines along the simplified spans: drawn instead of everything while the camera moves
   // on big networks (see Viewport 'motion').
@@ -430,21 +530,35 @@ export function buildBody(cl, options = {}) {
     object,
     material,
     lod,
-    stats: { cylinders: ns, spheres: nb, triangles: ns * unitCylinder().index.count / 3 + nb * unitSphere().index.count / 3 },
+    stats: { cylinders: ns, spheres: nb, sides: level.sides, triangles: 2 * level.sides * ns + (nb * unitSphere(level.ball).index.count) / 3 },
     spans: spanArr,
     spanSeg: Int32Array.from(spanSeg),
     spanK: Int32Array.from(spanK),
     balls: Float32Array.from(balls),
     ballSeg: Int32Array.from(ballSeg),
     colorize(colorer) {
-      const c1 = tubes.instanceColor.array;
+      const c1 = swept ? new Float32Array(ns * 3) : tubes.instanceColor.array;
       for (let s = 0; s < ns; s++) {
         const c = colorer(cl.segments[spanSeg[s]], spanK[s]);
         c1[3 * s] = c.r;
         c1[3 * s + 1] = c.g;
         c1[3 * s + 2] = c.b;
       }
-      tubes.instanceColor.needsUpdate = true;
+      if (swept) {
+        // three.js colours are linear; the shader takes them as they are
+        const vc = swept.geometry.attributes.color.array,
+          { sides } = level;
+        for (let g = 0, q = 0; g < swept.ringSeg.length; g++) {
+          const c = colorer(cl.segments[swept.ringSeg[g]], swept.ringK[g]);
+          const [cr, cg, cb] = [c.r, c.g, c.b].map((v) => Math.round(255 * Math.min(1, Math.max(0, v))));
+          for (let s = 0; s < sides; s++) {
+            vc[q++] = cr;
+            vc[q++] = cg;
+            vc[q++] = cb;
+          }
+        }
+        swept.geometry.attributes.color.needsUpdate = true;
+      } else tubes.instanceColor.needsUpdate = true;
       const lc = lodGeometry.attributes.color.array;
       for (let s = 0; s < ns; s++) {
         const c = c1.subarray(3 * s, 3 * s + 3);
@@ -461,22 +575,13 @@ export function buildBody(cl, options = {}) {
       }
       balls3.instanceColor.needsUpdate = true;
     },
-    setOpacity(opacity) {
-      const glass = opacity < 1;
-      if (material.transparent === glass && material.opacity === opacity) return;
-      material.transparent = glass;
-      material.opacity = opacity;
-      material.depthWrite = !glass;
-            material.needsUpdate = true;
-      // the depth pass must be in the transparent queue too, so it runs after the (opaque) lines
-      depthMaterial.transparent = glass;
-      for (const d of prepass) d.visible = glass;
-    },
     dispose() {
-      tubes.dispose();
+      if (swept) {
+        swept.geometry.dispose();
+        sweptMaterial.dispose();
+      } else tubes.dispose();
       balls3.dispose();
       material.dispose();
-      depthMaterial.dispose();
       lodGeometry.dispose();
       lodMaterial.dispose();
     },

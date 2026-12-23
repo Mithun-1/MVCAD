@@ -34,7 +34,7 @@
             <button class="ribbon-button" type="button" data-panel="comments" aria-pressed="false" title="Flags: click a vessel to read it and leave a flag for the agent"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h14l-3.5 4.5L19 13H5"/></svg><span class="ribbon-label">Flags</span><span class="ribbon-badge" id="comments-count"></span></button>
           </div>
           <div class="ribbon-group" data-group="case">
-            <button class="ribbon-button" type="button" data-panel="domain" aria-pressed="false" title="Computational domain, L*, grid and mesh size"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg><span class="ribbon-label">Domain</span></button>
+            <button class="ribbon-button" type="button" data-panel="domain" aria-pressed="false" title="Computational domain: Lx, L*, grid and mesh size"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg><span class="ribbon-label">Domain</span></button>
             <button class="ribbon-button" type="button" data-panel="build" aria-pressed="false" title="Full model build: save folder, start, outputs"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 6l4 4M3 21l9-9"/><path d="m13 3 8 8-3 3-8-8 3-3z"/></svg><span class="ribbon-label">Build</span><span class="ribbon-badge chip" id="build-chip"></span></button>
           </div>
         </div>
@@ -63,10 +63,17 @@
             <h3>View Controls</h3>
             <fieldset class="plot-group">
               <legend>In-Vivo</legend>
-              <label class="check" title="The stack slice at the section position"><input type="checkbox" id="ref-stack" /> TIFF slice</label>
-              <div class="plot-line">
-                <label class="check" title="The surface extracted from the stack"><input type="checkbox" id="ref-mesh" /> 3D raw STL mesh</label>
-                <input type="range" id="ref-opacity" min="0.05" max="1" step="0.05" aria-label="Opacity of the mesh" title="Opacity of the mesh" />
+              <label class="check" title="One slice of the image stack"><input type="checkbox" id="ref-stack" /> TIFF slice</label>
+              <div class="plot-slider">
+                <label for="ref-slice">Slice</label>
+                <input type="range" id="ref-slice" min="0" max="0" step="1" value="0" />
+                <output id="ref-slice-value" for="ref-slice"></output>
+              </div>
+              <label class="check" title="The surface extracted from the stack"><input type="checkbox" id="ref-mesh" /> 3D raw STL mesh</label>
+              <div class="plot-slider">
+                <label for="ref-opacity">Opacity</label>
+                <input type="range" id="ref-opacity" min="0.05" max="1" step="0.05" />
+                <output id="ref-opacity-value" for="ref-opacity"></output>
               </div>
             </fieldset>
             <fieldset class="plot-group">

@@ -58,7 +58,7 @@ from it. Nothing else is shared, so any agent in any language can take part by r
 | `units` | Always `"um"`. |
 | `domain` | The computational box, µm. `null` until set. `min` must be `[0, 0, 0]`: the kernel cuts the network at 0 and at `max`, so the model frame has its origin at the box corner. y should be the shortest side (lab rule 7). |
 | `Lstar_um` | Reference length L*, µm, or `null` until the human sets it. The full build writes `MyGeom_nondim.dat` = coordinates / L* only when it is set. |
-| `grid` | Solver grid: cell size `dx_um` and grid counts `N`. Each side of the domain divided by `dx_um` must be a whole number. `N[i]` is that number or one more (the guide's NY - 1 = Ly / dx convention); this is shown as a hint, not enforced. |
+| `grid` | Solver grid: cell size `dx_um` and grid counts `N`. `N` is the solver's NX, NY, NZ: dx = Lx / NX, Ly = (NY - 1) dx, Lz = NZ dx. The viewer's Domain panel takes Lx and the counts and computes the rest. Each side of the domain divided by `dx_um` must be a whole number; a wrong `N` is shown as a hint, not enforced. |
 | `mesh.size_um` | Mean triangle side of the full build. The lab's maximum is 0.4056 µm (lab rule 8); 0.38-0.385 is typical. |
 | `frame` | How image pixels map to the model: `image_to_model` is 3 x 4, applied to `[col, row, slice, 1]`. Should be a rotation, not a mirror (determinant +1). |
 | `model` | The `.mvcad` project the full build uses, relative to the case folder. |

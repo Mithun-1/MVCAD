@@ -115,88 +115,63 @@ function renderBuild(app) {
 }
 
 // ---------------------------------------------------------------- domain form
+// The solver's box from Lx and its grid counts: cubic cells, NX cells along x, NZ along z, and NY nodes
+// (NY - 1 cells) along y. Null until all four numbers make sense.
+export function solverBox(lx, [nx, ny, nz]) {
+  const whole = (n, min) => Number.isInteger(n) && n >= min;
+  if (!(lx > 0) || !whole(nx, 1) || !whole(ny, 2) || !whole(nz, 1)) return null;
+  const round = (v) => Math.round(v * 1e9) / 1e9; // drop the float noise, far below the 1e-6 um the kernel needs
+  return { dx: lx / nx, L: [lx, round(((ny - 1) * lx) / nx), round((nz * lx) / nx)] };
+}
+
 export function renderDomainForm(app, root) {
   const c = app.state.case;
   if (!c) {
     fill(root, h('div', { class: 'panel-heading' }, h('h2', { text: 'Computational domain' })), h('p', { class: 'empty-note' }, ...codeSplit(app.state.caseError ? `case.json: ${app.state.caseError}` : 'No `case.json` yet: run `node mvcad.mjs init <case>`.')));
     return;
   }
-  const domain = c.domain ?? { min: [0, 0, 0], max: [100, 100, 100] };
-  const inputs = { min: [], max: [] };
-  const num = (value, attrs = {}) => h('input', { type: 'number', step: 'any', value: value ?? '', ...attrs });
-  const rows = AXES.map((a, k) => {
-    inputs.min[k] = num(domain.min?.[k], { 'aria-label': `${a} min` });
-    inputs.max[k] = num(domain.max?.[k], { 'aria-label': `${a} max` });
-    return [h('span', { text: a }), inputs.min[k], inputs.max[k]];
-  });
-  const lstar = num(c.Lstar_um, { min: 0, placeholder: 'e.g. 5.2', id: 'lstar' });
-  const dx = num(c.grid?.dx_um, { min: 0, placeholder: 'e.g. 0.4', id: 'grid-dx' });
-  const nx = num(c.grid?.N?.[0], { min: 1, step: 1, placeholder: 'NX', id: 'grid-nx' });
-  const mesh = num(c.mesh?.size_um, { min: 0, placeholder: 'e.g. 0.385', id: 'mesh-size' });
+  const num = (id, value, attrs = {}) => h('input', { type: 'number', step: 'any', min: 0, id, value: value ?? '', ...attrs });
+  const val = (input) => (input.value === '' ? null : Number(input.value));
+  // what the case holds now, as the solver's numbers. The counts come from the box and dx, because grid.N of an
+  // older case holds NY without the extra node.
+  const L0 = c.domain ? c.domain.max.map((v, k) => v - c.domain.min[k]) : null;
+  const dx0 = c.grid?.dx_um;
+  const N0 = L0 && dx0 > 0 ? L0.map((l, k) => Math.round(l / dx0) + (k === 1 ? 1 : 0)) : [null, null, null];
+  const lx = num('domain-lx', L0?.[0]);
+  const lstar = num('lstar', c.Lstar_um);
+  const counts = N0.map((n, k) => num(`grid-n${AXES[k]}`, n, { step: 1, min: k === 1 ? 2 : 1 }));
+  const mesh = num('mesh-size', c.mesh?.size_um);
   const table = h('table', { class: 'grid-table' });
+  const meshHint = h('p', { class: 'field-hint' });
   const error = h('p', { class: 'form-error' });
-  const read = () => {
-    const min = inputs.min.map((i) => Number(i.value)),
-      max = inputs.max.map((i) => Number(i.value));
-    return { min, max, lstar: lstar.value === '' ? null : Number(lstar.value), dx: dx.value === '' ? null : Number(dx.value), mesh: mesh.value === '' ? null : Number(mesh.value) };
-  };
+  const inputs = [lx, lstar, ...counts, mesh];
   const update = () => {
-    const v = read();
-    const okBox = v.min.every(Number.isFinite) && v.max.every(Number.isFinite) && v.min.every((m, k) => v.max[k] > m);
-    app.setDomainDraft(okBox ? { min: v.min, max: v.max } : null);
-    const L = v.min.map((m, k) => v.max[k] - m);
-    const head = h('tr', {}, ...['', 'L µm', 'L/dx', 'whole', 'L/L*'].map((t) => h('th', { text: t })));
-    const body = AXES.map((a, k) => {
-      const n = v.dx > 0 ? L[k] / v.dx : null;
-      const whole = n !== null && Math.abs(n - Math.round(n)) < 1e-6;
-      return h(
-        'tr',
-        {},
-        h('td', { text: a }),
-        h('td', { text: fmt.n(L[k], 2) }),
-        h('td', { text: n === null ? '–' : Number.isInteger(Math.round(n * 1e6) / 1e6) ? String(Math.round(n)) : n.toFixed(3) }),
-        h('td', { class: n === null ? '' : whole ? 'ok-text' : 'bad-text', text: n === null ? '–' : whole ? 'yes' : 'no' }),
-        h('td', { text: v.lstar > 0 ? fmt.n(L[k] / v.lstar, 2) : '–' }),
-      );
-    });
-    fill(table, head, ...body);
-    const N = v.dx > 0 ? L.map((l) => l / v.dx) : null;
-    fill(hint, 
-      ...codeSplit(
-        N && N.every((n) => Math.abs(n - Math.round(n)) < 1e-6)
-          ? `NX ${Math.round(N[0])}, NY ${Math.round(N[1]) + 1}, NZ ${Math.round(N[2])}`
-          : 'L/dx should be whole on every axis.',
+    const box = solverBox(val(lx), counts.map(val));
+    app.setDomainDraft(box ? { min: [0, 0, 0], max: box.L } : null);
+    const L = box?.L ?? [val(lx) > 0 ? val(lx) : null, null, null];
+    const ls = val(lstar);
+    fill(
+      table,
+      h('tr', {}, ...['', 'µm', '/ L*'].map((t) => h('th', { text: t }))),
+      ...[...AXES.map((a, k) => [`L${a}`, L[k], 3]), ['dx', box?.dx ?? null, 5]].map(([name, v, digits]) =>
+        h('tr', {}, h('td', { text: name }), h('td', { text: v === null ? '–' : fmt.n(v, digits) }), h('td', { text: v === null || !(ls > 0) ? '–' : fmt.n(v / ls, digits) })),
       ),
     );
-    meshHint.textContent = v.mesh > 0 && v.dx > 0 ? `mesh size / dx = ${fmt.n(v.mesh / v.dx, 3)}${v.mesh > v.dx * 1.014 ? ' (keep under 1.014)' : ''}` : '';
-    error.textContent = okBox ? '' : 'Every max must be larger than its min.';
+    const size = val(mesh);
+    meshHint.textContent = box && size > box.dx * 1.014 ? `Larger than the grid cell (${fmt.n(box.dx, 4)} µm).` : '';
+    error.textContent = '';
   };
-  const hint = h('p', { class: 'field-hint' });
-  const meshHint = h('p', { class: 'field-hint' });
-  nx.addEventListener('input', () => {
-    const v = read();
-    const n = Number(nx.value);
-    if (n > 0 && v.max[0] > v.min[0]) dx.value = String(Math.round(((v.max[0] - v.min[0]) / n) * 1e9) / 1e9);
-    update();
-  });
-  dx.addEventListener('input', () => {
-    const v = read();
-    if (v.dx > 0) nx.value = String(Math.round((v.max[0] - v.min[0]) / v.dx));
-    update();
-  });
-  for (const i of [...inputs.min, ...inputs.max, lstar, mesh]) i.addEventListener('input', update);
+  for (const i of inputs) i.addEventListener('input', update);
   const save = async () => {
-    const v = read();
-    const L = v.min.map((m, k) => v.max[k] - m);
-    const N = v.dx > 0 ? L.map((l) => Math.round(l / v.dx)) : null;
-    const body = {
-      domain: { min: v.min, max: v.max },
-      Lstar_um: v.lstar,
-      grid: { dx_um: v.dx, N: N && N.every((n) => n > 0) ? N : null },
-      mesh: { size_um: v.mesh },
-    };
+    const box = solverBox(val(lx), counts.map(val));
+    if (!box) return void (error.textContent = 'Lx must be above 0, Nx and Nz whole numbers from 1, Ny a whole number from 2.');
     try {
-      await C.putCase(body);
+      await C.putCase({
+        domain: { min: [0, 0, 0], max: box.L },
+        Lstar_um: val(lstar),
+        grid: { dx_um: box.dx, N: counts.map(val) },
+        mesh: { size_um: val(mesh) },
+      });
       toast('Saved case.json');
       await app.reloadCase();
       app.setDomainDraft(null);
@@ -205,30 +180,18 @@ export function renderDomainForm(app, root) {
       error.textContent = e.message;
     }
   };
-  const fromModel = () => {
-    const box = app.modelBounds();
-    if (box.isEmpty()) return toast('No model shown to take the bounds from.', { error: true });
-    AXES.forEach((_, k) => {
-      inputs.min[k].value = String(Math.floor(box.min.getComponent(k)));
-      inputs.max[k].value = String(Math.ceil(box.max.getComponent(k)));
-    });
-    update();
-  };
-  fill(root, 
-    h('div', { class: 'panel-heading' }, h('h2', { text: 'Computational domain' }), ),
+  const row = (name, input, unit = '') => [h('label', { for: input.id, text: name }), input, h('span', { text: unit })];
+  fill(
+    root,
+    h('div', { class: 'panel-heading' }, h('h2', { text: 'Computational domain' })),
     h(
       'div',
       { class: 'form-body' },
-      h('label', { class: 'field', text: 'Domain box' }),
-      h('div', { class: 'triple' }, h('span'), h('span', { class: 'head', text: 'min' }), h('span', { class: 'head', text: 'max' }), ...rows.flat()),
-      h('div', { class: 'button-row', style: { marginTop: '6px' } }, h('button', { class: 'link-button', onclick: fromModel }, 'Use model bounds')),
-      h('label', { class: 'field', for: 'lstar', text: 'L* (µm)' }),
-      lstar,
-      h('label', { class: 'field', for: 'grid-dx', text: 'Grid dx (µm) or NX' }),
-      h('div', { class: 'triple', style: { gridTemplateColumns: '1fr 1fr' } }, dx, nx),
+      h('div', { class: 'domain-grid' }, ...row('Lx', lx, 'µm'), ...row('L*', lstar, 'µm'), ...counts.flatMap((input, k) => row(`N${AXES[k]}`, input))),
+      h('label', { class: 'field', text: 'Computed' }),
       table,
-      hint,
-      h('label', { class: 'field', for: 'mesh-size', text: 'Mesh size (µm)' }),
+      h('p', { class: 'field-hint', text: 'dx = Lx / Nx, Ly = (Ny − 1) dx, Lz = Nz dx' }),
+      h('label', { class: 'field', for: 'mesh-size', text: 'Mesh size on the geometry (µm)' }),
       mesh,
       meshHint,
       error,

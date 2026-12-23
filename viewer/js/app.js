@@ -820,6 +820,7 @@ function setSlice(index) {
   if (state.page === 'slice') renderPanelChrome();
 }
 function updateSliceObjects() {
+  syncSliceSlider();
   // the stack plane in the reference panel, and optionally in the model panel
   for (const vp of viewports) {
     for (const v of vp.visuals.values()) if (v.kind === 'stack' && v.group.visible) updateSlicePlane(v.plane, state.sliceIndex);
@@ -1560,9 +1561,29 @@ function syncRefChecks() {
   const mesh = state.references.find(REF_GROUPS['#ref-mesh']);
   $('#ref-opacity').disabled = !$('#ref-mesh').checked;
   $('#ref-opacity').value = String(mesh ? (state.refOpacity[mesh.id] ?? mesh.opacity ?? 1) : 1);
+  syncOpacityValue();
+  syncSliceSlider();
 }
+function syncOpacityValue() {
+  const slider = $('#ref-opacity');
+  $('#ref-opacity-value').textContent = `${Math.round(100 * Number(slider.value))} %`;
+  slider.closest('.plot-slider').classList.toggle('off', slider.disabled);
+}
+// which slice of the stack is shown; the section view moves it too
+function syncSliceSlider() {
+  const slider = $('#ref-slice'),
+    stack = state.stack;
+  slider.disabled = !stack || !$('#ref-stack').checked;
+  slider.closest('.plot-slider').classList.toggle('off', slider.disabled);
+  slider.max = String(stack ? stack.count - 1 : 0);
+  slider.value = String(state.sliceIndex);
+  $('#ref-slice-value').textContent = stack ? `${state.sliceIndex + 1} / ${stack.count}` : '';
+  slider.title = stack ? `${stack.axis} = ${fmt.n(stack.sliceCoord(state.sliceIndex), 1)} µm` : '';
+}
+$('#ref-slice').addEventListener('input', (e) => setSlice(Number(e.target.value)));
 $('#ref-opacity').addEventListener('input', (e) => {
   const opacity = Number(e.target.value);
+  syncOpacityValue();
   for (const r of state.references.filter(REF_GROUPS['#ref-mesh'])) state.refOpacity[r.id] = opacity;
   for (const vp of viewports) {
     for (const v of vp.visuals.values()) if (v.entry?.type === 'ref') for (const m of v.material ?? []) setOpacity(m, opacity);

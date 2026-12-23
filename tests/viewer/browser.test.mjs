@@ -169,6 +169,10 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
       assert.equal(await refs(), 'mesh,stack');
       await page.setChecked('#ref-mesh', false);
       await page.waitForFunction(() => window.__mvcad.left.shown.map((v) => v.kind).join() === 'stack');
+      const last = Number(await page.getAttribute('#ref-slice', 'max'));
+      await page.fill('#ref-slice', String(last));
+      assert.equal(await page.evaluate(() => window.__mvcad.state.sliceIndex), last);
+      await page.fill('#ref-slice', '0');
       await shot(page, '04b_tiff_slice.png');
       await page.setChecked('#ref-mesh', true);
       await page.setChecked('#ref-stack', false);
@@ -284,12 +288,18 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.click('#ribbon [data-panel="domain"]');
     await page.waitForFunction(() => window.__mvcad.state.page === 'domain');
     await page.fill('#lstar', '5.2');
-    await page.fill('#grid-dx', '0.4');
+    // Ly and Lz follow from Lx and the counts: dx = Lx / Nx, Ly = (Ny - 1) dx, Lz = Nz dx
+    const side = JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8')).domain.max;
+    const counts = [side[0] / 0.4, side[1] / 0.4 + 1, side[2] / 0.4].map(Math.round);
+    await page.fill('#domain-lx', String(side[0]));
+    for (const [k, a] of ['x', 'y', 'z'].entries()) await page.fill(`#grid-n${a}`, String(counts[k]));
     await page.click('#domain-save');
     await page.waitForFunction(() => window.__mvcad.state.case?.Lstar_um === 5.2);
     const c = JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8'));
     assert.equal(c.Lstar_um, 5.2);
-    assert.equal(c.grid.dx_um, 0.4);
+    assert.ok(Math.abs(c.grid.dx_um - 0.4) < 1e-9);
+    assert.deepEqual(c.grid.N, counts);
+    c.domain.max.forEach((v, k) => assert.ok(Math.abs(v - side[k]) < 1e-6));
     await shot(page, '12_domain.png');
 
     // live reload: the agent writes a new stage and answers the comment

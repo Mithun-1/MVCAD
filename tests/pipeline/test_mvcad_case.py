@@ -32,7 +32,7 @@ class CaseTest(unittest.TestCase):
             self.assertTrue((self.case / sub).is_dir(), sub)
         d = mc.read_case(self.case)
         self.assertEqual(d['name'], 'T')
-        self.assertEqual(d['grid']['N'], [250, 75, 250])
+        self.assertEqual(d['grid']['N'], [250, 76, 250])
         self.assertEqual(mc.read_stages(self.case), [])
         self.assertEqual(mc.read_comments(self.case), [])
         # init again keeps what is there and merges new fields

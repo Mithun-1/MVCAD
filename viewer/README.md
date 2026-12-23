@@ -22,7 +22,8 @@ up live: the page listens for file changes and reloads only the piece that chang
   - *View*: Side by side, In vivo reference, or Model. A flag is drawn in every
     panel, so a point picked in one view shows in the other. *Link cameras* (side by side only).
   - *Snap to orientation view*: X/Z, X/Y, Y/Z, isometric, Fit.
-  - *View Controls*. *In-Vivo*: the TIFF slice (at the section position), the 3D raw STL mesh (with its opacity), or both.
+  - *View Controls*. *In-Vivo*: the TIFF slice (a slider picks the slice), the 3D raw STL mesh (a slider
+    sets its opacity), or both.
     *MyModel*: Centerlines, Body, Flags (the human's flags and the orange marks on segments the agent flagged), and
     *Color* by label (A red, V blue, C grey, unlabelled slate), by diameter (viridis) or one colour per segment
     (good for seeing wrong connections).
@@ -42,7 +43,7 @@ up live: the page listens for file changes and reloads only the piece that chang
 | --- | --- |
 | **Pipeline stages** | The stage checklist (`stages/stages.json`); the eye shows a stage in the model panel. |
 | **Flags** | Click the model, the reference or a slice: a flag goes there, the panel shows the point (position, segment, diameter, junction, image pixel) and an optional note opens beside it. Enter or *Save flag* keeps the flag (`review/comments.json`), with or without a note; Esc or another click lets it go. X/Y/Z can be typed (µm, model frame), like Tecplot's Probe At. Below is the list with status, agent replies, reply box, resolve / reopen. Yellow is open, light blue is answered by the agent. While the panel is open the cursor is a flag. |
-| **Domain** | Edit domain min/max, L* (µm), grid dx or NX, surface mesh size. The box is drawn live in both panels (orange). Shows L/dx per axis, whether it is whole, L/L*. Save writes `case.json` (PUT /api/case). |
+| **Domain** | Set Lx, L* (µm), Nx, Ny, Nz and the surface mesh size (µm). The rest follows as in the solver: dx = Lx / Nx, Ly = (Ny − 1) dx, Lz = Nz dx, shown in µm and in L*. The box starts at 0 and is drawn live in both panels (orange). Save writes `case.json` (PUT /api/case). |
 | **Build** | Pick the folder to save the model in (*Browse…* lists the folders on this computer; saved as `output_dir` in `case.json`), start the full build in the background (`node mvcad.mjs build <case> --background`), see its state, the outputs and the log. |
 
 Side panels: drag an inner edge to resize, drag it to the window edge (or double-click it) to hide; Ctrl/⌘ B and Ctrl/⌘ Shift B toggle the left and right panels.
@@ -59,10 +60,10 @@ A flag is saved with the stage, view, panel, segment and camera, and shows in ev
 
 ## The body preview (speed over exactness)
 
-`lib/centerlines.js` simplifies every polyline (keeps a point where the chord leaves the polyline by
-more than 0.3 r, gets longer than 10 r or the radius changes by more than 20 %), then draws one
-instanced open cylinder per simplified span and one instanced sphere per junction, end and sharp bend
-(> ~30°). Diameters come from `d` or `dp` (per point; a span uses the mean of its ends; missing = 3 µm
+`lib/centerlines.js` lightly simplifies every polyline and sweeps a round tube along it, with one instanced
+sphere per junction, end and sharp bend. It takes the finest of three detail levels (`DETAIL`) that stays
+under 1 M triangles: 24 sides, 14 sides, or, for very big networks, one instanced 8-sided cylinder per
+span (chord within 0.3 r, at most 10 r long). Diameters come from `d` or `dp` (per point; missing = 3 µm
 shown). It is enough to see blobs, wrong junctions and wrong connections; it is not the CFD surface.
 On big networks (more than 1.5 M body triangles or 300 k spans) the panels draw coarse lines along the
 simplified spans while the camera moves and the full picture when it stops.

@@ -141,7 +141,8 @@ def init_case(case, name=None, description='', domain=None, frame=None, mesh_siz
         upd['Lstar_um'] = float(Lstar_um)
     if dx_um is not None and (upd.get('domain') or data.get('domain')):
         d = upd.get('domain') or data['domain']
-        upd['grid'] = {'dx_um': float(dx_um), 'N': [int(round((b - a) / dx_um)) for a, b in zip(d['min'], d['max'])]}
+        n = [int(round((b - a) / dx_um)) for a, b in zip(d['min'], d['max'])]
+        upd['grid'] = {'dx_um': float(dx_um), 'N': [n[0], n[1] + 1, n[2]]}   # the solver's NY counts nodes
     if model is not None:
         upd['model'] = model
     data.update(upd)
@@ -189,7 +190,7 @@ def apply_affine(A, pts) -> np.ndarray:
 
 
 def check_grid(data) -> list[str]:
-    """Problems with domain / grid in case.json (empty list = fine). N[i]*dx must equal the box side."""
+    """Problems with domain / grid in case.json (empty list = fine). The box sides must be whole multiples of dx."""
     out = []
     d, g = data.get('domain'), data.get('grid')
     if not d:
