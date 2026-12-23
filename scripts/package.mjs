@@ -1,5 +1,5 @@
 // Write a clean zip of the kit: node scripts/package.mjs [OUT.zip] [--folder MVCAD]
-// Leaves out version control, dependencies, cases (people's data), compiled kernels and caches.
+// Leaves out version control, dependencies, cases and SourceFiles (people's data), compiled kernels and caches.
 // No dependencies: a small zip writer on node:zlib.
 import { readdirSync, readFileSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
@@ -52,7 +52,7 @@ export function kitFiles(base = root) {
     }
   };
   walk(base);
-  return files;
+  return files.filter((f) => !f.startsWith('SourceFiles/') || f === 'SourceFiles/README.md');
 }
 
 const table = Array.from({ length: 256 }, (_, n) => {

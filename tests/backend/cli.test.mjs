@@ -2,10 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { saveProject } from '../../lib/network.mjs';
 import { bifurcation } from './fixtures.mjs';
@@ -188,3 +188,17 @@ test('build saves the model in case.json output_dir, and --out overrides it', ()
     await writeFile(join(dir, 'case.json'), JSON.stringify(c));
     assert.match(run('check', dir).stdout, /output_dir must be a folder path/);
   }));
+
+test("package: the kit's zip leaves out people's images and cases", async () => {
+  const { kitFiles } = await import('../../scripts/package.mjs');
+  const base = await mkdtemp(join(tmpdir(), 'mvcad kit '));
+  try {
+    for (const f of ['SourceFiles/README.md', 'SourceFiles/loose.tif', 'SourceFiles/Mouse 3/a.tif', 'SourceFiles/Mouse 3/README.md', 'cases/A/case.json', 'mvcad.mjs']) {
+      await mkdir(dirname(join(base, f)), { recursive: true });
+      await writeFile(join(base, f), 'x');
+    }
+    assert.deepEqual(kitFiles(base), ['SourceFiles/README.md', 'mvcad.mjs']);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});

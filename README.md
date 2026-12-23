@@ -26,20 +26,18 @@ Apple silicon) and Linux.
 
 1. Unzip `MVCAD-agent-kit.zip` somewhere convenient. Paths with spaces are fine.
 2. Open your agent in the unzipped folder (the one with `AGENTS.md` in it).
-3. Tell it what you have, for example:
-
-   > Read AGENTS.md. Build a geometry from my stack in `D:\Data\Mouse3\stack.tif`. The pixel size is 1 µm and
-   > the slices are 2 µm apart; the vessels are in channel 2.
-
-4. The agent starts the viewer. Open **http://127.0.0.1:5180** in your browser if it does not open by itself.
+3. Put your TIFF files in a folder inside `SourceFiles/`, for example `SourceFiles/Mouse3_Cortex/`.
+4. Copy the prompt from **[STARTING_PROMPT.md](STARTING_PROMPT.md)**, fill in the folder, the pixel size and the slice
+   spacing, and send it to your agent.
+5. The agent starts the viewer. Open **http://127.0.0.1:5180** in your browser if it does not open by itself.
    - In the **Domain** panel, set Lx, L\*, the solver grid (Nx, Ny, Nz) and the mesh size.
    - The **left panel** shows the in vivo reference (a surface from your stack, the slices); the **right
      panel** shows the model, stage by stage, from the centerlines to the final body.
    - Press **Flags** and click on the model to plant a flag with a note for the agent. Use the section views and the slice slider
      to compare the model with the image. The agent may add extra views of places it wants you to check.
-5. Tell the agent when you have planted flags. It reads them, fixes the model, answers each flag, and
+6. Tell the agent when you have planted flags. It reads them, fixes the model, answers each flag, and
    you mark them resolved. Repeat until you are happy.
-6. Ask for the full build (or press **Build full model** in the viewer). The results are in
+7. Ask for the full build (or press **Build full model** in the viewer). The results are in
    `cases/<name>/model/full/`: `<name>_Mesh` for the solver, `MyGeom.dat` (µm) and `MyGeom_nondim.dat`
    (divided by L\*) for Tecplot. The agent then checks the mesh (`verify.json` in the same folder) and reports.
 
