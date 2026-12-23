@@ -269,8 +269,32 @@ class Geo:
         I, J = Q[:, 0], Q[:, 1]
         if not len(I):
             return I, J
-        keep = geo_filter(I.astype(np.int64), J.astype(np.int64), s.start, s.nbr, s.wt, GEO * (R[I] + R[J] + max(0., gap - 1.3)) + 2.0)
+        lim = GEO * (R[I] + R[J] + max(0., gap - 1.3)) + 2.0
+        # Two inner points of the same curve that are closer than lim along it are closer than lim along the network
+        # too, so geo_filter would drop the pair: drop it here without the network search. Exact, and most pairs are
+        # such neighbours, so the search runs on far fewer points (a big speed-up on 1 mm3 networks).
+        cid, pos = s.curve_pos()
+        near = (cid[I] >= 0) & (cid[I] == cid[J]) & (np.abs(pos[I] - pos[J]) < lim)
+        keep = ~near
+        rest = np.nonzero(keep)[0]
+        if len(rest):
+            keep[rest] = geo_filter(I[rest].astype(np.int64), J[rest].astype(np.int64), s.start, s.nbr, s.wt, lim[rest])
         return I[keep], J[keep]
+
+    def curve_pos(s):
+        """per point: the curve it is an inner point of (-1 for curve ends, shared by curves) and the arc length there"""
+        n = len(s.X)
+        cid = np.full(n, -1, np.int64)
+        pos = np.zeros(n)
+        for k, c in enumerate(s.C):
+            if len(c) < 3:
+                continue
+            arc = np.r_[0, np.cumsum(np.linalg.norm(np.diff(s.X[c], axis=0), axis=1))]
+            inner = c[1:-1]
+            cid[inner] = np.where(cid[inner] == -1, k, -2)    # -2: inner point of two curves (should not happen)
+            pos[inner] = arc[1:-1]
+        cid[cid == -2] = -1
+        return cid, pos
 
     # storage
     def to_dict(s):

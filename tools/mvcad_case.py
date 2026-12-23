@@ -446,7 +446,8 @@ def surface_from_volume(volume, level=0.5, voxel_to_model=None, max_triangles=30
     except ImportError as e:
         raise ImportError('surface_from_volume needs scikit-image (pip install scikit-image)') from e
     V = np.asarray(volume)
-    V = V.astype(np.float32) if V.dtype != np.float32 else V
+    if V.dtype != np.float32 and (V.size <= 50_000_000 or smooth_sigma > 0):
+        V = V.astype(np.float32)   # big bool volumes stay bool: the block mean below makes the float copy, smaller
     if smooth_sigma > 0:
         try:
             from scipy.ndimage import gaussian_filter
@@ -454,11 +455,19 @@ def surface_from_volume(volume, level=0.5, voxel_to_model=None, max_triangles=30
         except ImportError:
             pass
     f = 1
+    if V.size > 50_000_000:   # big volume: guess the coarsening from a central block so the first try fits
+        c = [max(0, (n - 160) // 2) for n in V.shape]
+        blk = V[c[0]:c[0] + 160, c[1]:c[1] + 160, c[2]:c[2] + 160].astype(np.float32)
+        if blk.max() > level > blk.min():
+            nf = len(marching_cubes(blk, level=level, allow_degenerate=False)[1]) * V.size / blk.size
+            f = max(1, int(np.floor(np.sqrt(nf / max_triangles))))
     while True:
         W = V
         if f > 1:  # block mean: cheap and keeps thin vessels visible better than striding
             s = [(n // f) * f for n in V.shape]
             W = V[:s[0], :s[1], :s[2]].reshape(s[0] // f, f, s[1] // f, f, s[2] // f, f).mean((1, 3, 5))
+        if W.dtype != np.float32:
+            W = W.astype(np.float32)
         if pad:
             W = np.pad(W, 1, constant_values=min(0.0, float(W.min())))
         if W.max() <= level or W.min() >= level:
@@ -545,6 +554,103 @@ def write_reference_mesh(case, id, vertices, faces, label=None, color=None, opac
         extra['color'] = color
     set_reference(case, id, 'stl', path.name, label=label, opacity=opacity, triangles=int(len(faces)), **extra)
     return path
+
+
+def write_glb(path, vertices, faces) -> Path:
+    """Binary glTF (one mesh: float32 positions and smooth normals, uint32 indices), much smaller than an STL."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    V = np.ascontiguousarray(vertices, np.float32)
+    F = np.ascontiguousarray(np.asarray(faces).reshape(-1, 3), np.uint32)
+    T = V[F.astype(np.int64)]
+    fn = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])          # area-weighted face normals
+    N = np.zeros_like(V)
+    for k in range(3):
+        np.add.at(N, F[:, k].astype(np.int64), fn)
+    N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-20)
+    N = N.astype(np.float32)
+    pos, nor, idx = V.tobytes(), N.tobytes(), F.tobytes()
+    lo = V.min(0).tolist() if len(V) else [0, 0, 0]
+    hi = V.max(0).tolist() if len(V) else [0, 0, 0]
+    gltf = {'asset': {'version': '2.0', 'generator': 'MVCAD'}, 'scene': 0, 'scenes': [{'nodes': [0]}],
+            'nodes': [{'mesh': 0}], 'meshes': [{'primitives': [{'attributes': {'POSITION': 0, 'NORMAL': 1}, 'indices': 2}]}],
+            'buffers': [{'byteLength': len(pos) + len(nor) + len(idx)}],
+            'bufferViews': [{'buffer': 0, 'byteOffset': 0, 'byteLength': len(pos), 'target': 34962},
+                            {'buffer': 0, 'byteOffset': len(pos), 'byteLength': len(nor), 'target': 34962},
+                            {'buffer': 0, 'byteOffset': len(pos) + len(nor), 'byteLength': len(idx), 'target': 34963}],
+            'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': len(V), 'type': 'VEC3', 'min': lo, 'max': hi},
+                          {'bufferView': 1, 'componentType': 5126, 'count': len(V), 'type': 'VEC3'},
+                          {'bufferView': 2, 'componentType': 5125, 'count': int(F.size), 'type': 'SCALAR'}]}
+    js = json.dumps(gltf, separators=(',', ':')).encode()
+    js += b' ' * (-len(js) % 4)
+    binb = pos + nor + idx
+    binb += b'\0' * (-len(binb) % 4)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    with open(tmp, 'wb') as f:
+        f.write(struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(binb)))
+        f.write(struct.pack('<II', len(js), 0x4E4F534A) + js)
+        f.write(struct.pack('<II', len(binb), 0x004E4942) + binb)
+    os.replace(tmp, path)
+    return path
+
+
+def write_mask_tiles(case, volume, voxel_to_model, id='mask_tiles', overview='mask_surface', tile=124, block=2,
+                     level=0.5, label='Reference STL, full detail', opacity=0.6, max_slab_um=150, max_triangles=6_000_000,
+                     log=print) -> Path:
+    """Full-detail surface of a big mask in tiles, for the viewer's Section view: a cube of `tile` voxels per GLB,
+    surface from `block`-voxel block means (2 keeps 4 um capillaries). The viewer loads the tiles that the section
+    slab cuts, nearest the view centre first, up to max_triangles, and hides the coarse `overview` surface meanwhile.
+    Writes reference/<id>/tiles.json + t_<i>_<j>_<k>.glb and the reference item (kind "tiles")."""
+    from skimage.measure import marching_cubes
+    V = volume
+    A = np.asarray(voxel_to_model, float)
+    mirror = np.linalg.det(A[:, :3]) < 0
+    folder = Path(case) / 'reference' / id
+    folder.mkdir(parents=True, exist_ok=True)
+    for old in folder.glob('t_*.glb'):
+        old.unlink()
+    tile = int(tile) // block * block
+    shape = np.array(V.shape)
+    tiles, total = [], 0
+    starts = [range(0, int(n), tile) for n in shape]
+    for i in starts[0]:
+        for j in starts[1]:
+            for k in starts[2]:
+                a = np.array([i, j, k])
+                b = np.minimum(a + tile, shape)
+                lo = np.maximum(a - block, 0)
+                hi = np.minimum(b + block, shape)
+                sub = np.asarray(V[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]], np.float32)
+                s = (np.array(sub.shape) // block) * block
+                W = sub[:s[0], :s[1], :s[2]].reshape(s[0] // block, block, s[1] // block, block, s[2] // block, block).mean((1, 3, 5))
+                W = np.pad(W, 1, constant_values=0.0)
+                if not (W.max() > level > W.min()):
+                    continue
+                verts, faces, _, _ = marching_cubes(W, level=level, allow_degenerate=False)
+                verts = (verts - 1) * block + (block - 1) / 2.0 + lo      # vol index units
+                cen = verts[faces].mean(1)
+                inside = ((cen >= a - 0.5) & (cen < b - 0.5)).all(1)
+                # the padding closes the surface only where the tile meets the box faces
+                faces = faces[inside]
+                if not len(faces):
+                    continue
+                used, inv = np.unique(faces.ravel(), return_inverse=True)
+                faces = inv.reshape(-1, 3)
+                verts = verts[used] @ A[:, :3].T + A[:, 3]
+                if not mirror:
+                    faces = faces[:, ::-1]
+                name = 't_%d_%d_%d.glb' % (i // tile, j // tile, k // tile)
+                write_glb(folder / name, verts, faces)
+                c = np.array([a - 0.5, b - 0.5]) @ A[:, :3].T + A[:, 3]
+                tiles.append({'file': name, 'min': np.round(c.min(0), 3).tolist(), 'max': np.round(c.max(0), 3).tolist(),
+                              'triangles': int(len(faces))})
+                total += len(faces)
+    meta = {'tile_voxels': tile, 'block_voxels': block, 'level': level, 'overview': overview, 'max_slab_um': max_slab_um,
+            'max_triangles': max_triangles, 'triangles': int(total), 'tiles': tiles}
+    write_json(folder / 'tiles.json', meta)
+    set_reference(case, id, 'tiles', f'{id}/tiles.json', label=label, opacity=opacity, triangles=int(total))
+    log('reference detail tiles: %d tiles, %d triangles' % (len(tiles), total))
+    return folder / 'tiles.json'
 
 
 def write_mask_reference(case, volume, voxel_to_model, id='mask_surface', label='Reference STL',

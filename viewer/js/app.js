@@ -238,9 +238,10 @@ async function loadRefData(item) {
       if (item.kind === 'stl' || item.kind === 'glb' || item.kind === 'gltf' || item.kind === 'mesh')
         return { kind: 'mesh', geometry: await loadMeshGeometry(rel) };
       if (item.kind === 'stack') return { kind: 'stack', frame: await C.loadStack(rel) };
+      if (item.kind === 'tiles') return { kind: 'tiles', meta: await C.loadJson(rel), dir: rel.slice(0, rel.lastIndexOf('/') + 1) };
       if (item.kind === 'centerlines') return { kind: 'centerlines', cl: parseCenterlines(await C.loadJson(rel), { name: rel }) };
       if (item.kind === 'points') return { kind: 'points', points: new Float32Array((await C.loadJson(rel)).points ?? []) };
-      throw new Error(`Unknown reference kind "${item.kind}". Use stl, glb, stack, centerlines or points.`);
+      throw new Error(`Unknown reference kind "${item.kind}". Use stl, glb, tiles, stack, centerlines or points.`);
     })();
     dataCache.set(key, job);
     job.catch(() => dataCache.delete(key));
@@ -461,6 +462,15 @@ async function buildVisual(vp, entry) {
       group.add(scene);
       visual.box = new THREE.Box3().setFromObject(scene);
     }
+  } else if (data.kind === 'tiles') {
+    // full-detail surface in tiles: loaded only for the Section view's slab (updateDetail)
+    const material = new THREE.MeshLambertMaterial({ color: refColor(item), side: THREE.DoubleSide, clippingPlanes: clip });
+    setOpacity(material, state.refOpacity[item.id] ?? item.opacity ?? 1);
+    visual.material = [material];
+    visual.retheme = () => material.color.set(refColor(item));
+    visual.meshes = new Map(); // tile file -> mesh in this viewport
+    visual.box = new THREE.Box3();
+    for (const t of data.meta.tiles ?? []) visual.box.expandByPoint(new THREE.Vector3(...t.min)).expandByPoint(new THREE.Vector3(...t.max));
   } else if (data.kind === 'points') {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(data.points, 3));
@@ -653,8 +663,123 @@ function disposeVisual(visual) {
   visual.lines?.dispose();
   visual.body?.dispose();
   visual.group?.traverse((o) => {
-    if (o.isMesh && !o.isInstancedMesh && o.geometry !== visual.data?.geometry) o.geometry?.dispose?.();
+    if (o.isMesh && !o.isInstancedMesh && o.geometry !== visual.data?.geometry && !o.userData.tile) o.geometry?.dispose?.();
   });
+}
+
+// ---------------------------------------------------------------- full-detail reference tiles
+// A big case has a coarse reference surface for the whole box and a full-detail one in tiles (reference kind "tiles").
+// While the Section view's slab is at most max_slab_um thick, the tiles it cuts are loaded (nearest the view centre
+// first, up to max_triangles) and the coarse surface is hidden; geometry is shared by both panels and kept in an LRU.
+const tileCache = new Map(); // url -> { job, geometry, triangles, used }
+let tileClock = 0;
+function loadTile(url, triangles) {
+  let e = tileCache.get(url);
+  if (!e) {
+    e = { triangles, used: 0, geometry: null };
+    e.job = (async () => {
+      const { GLTFLoader } = await import('../vendor/addons/loaders/GLTFLoader.js');
+      const buffer = await C.loadBinary(url);
+      const gltf = await new Promise((ok, fail) => new GLTFLoader().parse(buffer, '', ok, fail));
+      let geometry = null;
+      gltf.scene.traverse((o) => {
+        if (o.isMesh && !geometry) geometry = o.geometry;
+      });
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+      e.geometry = geometry;
+      return geometry;
+    })();
+    e.job.catch(() => tileCache.delete(url));
+    tileCache.set(url, e);
+  }
+  e.used = ++tileClock;
+  return e.job;
+}
+function trimTileCache(keep) {
+  let total = 0;
+  for (const e of tileCache.values()) total += e.triangles;
+  if (total <= keep) return;
+  for (const [url, e] of [...tileCache.entries()].sort((a, b) => a[1].used - b[1].used)) {
+    if (total <= keep) break;
+    if (!e.geometry || e.used === tileClock) continue;
+    for (const vp of viewports)
+      for (const v of vp.visuals.values())
+        if (v.kind === 'tiles') {
+          for (const [file, mesh] of v.meshes)
+            if (mesh.geometry === e.geometry) {
+              v.group.remove(mesh);
+              v.meshes.delete(file);
+            }
+        }
+    e.geometry.dispose();
+    tileCache.delete(url);
+    total -= e.triangles;
+  }
+}
+function detailWanted(meta) {
+  const s = state.section;
+  const on = s.on || state.page === 'slice';
+  return on && s.thickness <= (meta.max_slab_um ?? 150);
+}
+async function updateDetail() {
+  const s = state.section;
+  for (const vp of viewports) {
+    for (const visual of vp.visuals.values()) {
+      if (visual.kind !== 'tiles') continue;
+      const meta = visual.data.meta,
+        shownHere = vp.shown?.includes(visual);
+      const overview = [...vp.visuals.values()].find((v) => v.entry?.type === 'ref' && v.entry.item.id === meta.overview);
+      const active = shownHere && detailWanted(meta);
+      if (overview && vp.shown?.includes(overview)) overview.group.visible = !active;
+      const token = (visual.detailToken = (visual.detailToken ?? 0) + 1);
+      if (!active) {
+        for (const mesh of visual.meshes.values()) mesh.visible = false;
+        vp.requestRender();
+        continue;
+      }
+      const k = AXES.indexOf(s.axis),
+        lo = s.center - s.thickness / 2,
+        hi = s.center + s.thickness / 2;
+      const target = vp.controls?.target ?? visual.box.getCenter(new THREE.Vector3());
+      const cut = (meta.tiles ?? [])
+        .filter((t) => t.min[k] <= hi && t.max[k] >= lo)
+        .map((t) => ({ t, d: new THREE.Vector3((t.min[0] + t.max[0]) / 2, (t.min[1] + t.max[1]) / 2, (t.min[2] + t.max[2]) / 2).distanceTo(target) }))
+        .sort((a, b) => a.d - b.d);
+      const cap = meta.max_triangles ?? 6e6;
+      const want = new Set();
+      let sum = 0;
+      for (const { t } of cut) {
+        if (sum + t.triangles > cap && want.size) break;
+        want.add(t.file);
+        sum += t.triangles;
+      }
+      for (const [file, mesh] of visual.meshes) mesh.visible = want.has(file);
+      visual.detail = { tiles: want.size, of: cut.length, triangles: sum };
+      vp.requestRender();
+      let current = true;
+      for (const { t } of cut) {
+        if (!want.has(t.file) || visual.meshes.has(t.file)) continue;
+        let geometry;
+        try {
+          geometry = await loadTile(`${visual.data.dir}${t.file}`, t.triangles);
+        } catch (error) {
+          console.warn(error);
+          continue;
+        }
+        if (token !== visual.detailToken) {
+          current = false; // the slab moved on: the newer call carries on
+          break;
+        }
+        const mesh = new THREE.Mesh(geometry, visual.material[0]);
+        mesh.userData.tile = true;
+        visual.meshes.set(t.file, mesh);
+        visual.group.add(mesh);
+        vp.requestRender();
+      }
+      if (current) trimTileCache(2 * cap);
+    }
+  }
 }
 
 // ---------------------------------------------------------------- rendering of the workspace
@@ -672,6 +797,7 @@ async function renderPanels() {
   updatePins();
   updateSliceView();
   renderVessel();
+  updateDetail();
   if (firstFit && (state.case?.domain || !modelBounds().isEmpty())) {
     firstFit = false;
     fitAll('iso');
@@ -868,6 +994,7 @@ function applySection() {
   $('#section-thickness').value = String(s.thickness);
   $('#section-thickness-value').textContent = `${fmt.n(s.thickness, Number.isInteger(s.thickness) ? 0 : 1)} µm`;
   updateSliceObjects();
+  updateDetail();
 }
 function setSectionCenter(value, { fromSlice = false } = {}) {
   state.section.center = value;

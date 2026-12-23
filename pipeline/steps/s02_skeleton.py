@@ -8,12 +8,15 @@ Safety net: 3D thinning (Lee) can delete a whole branch whose cross-section is t
 masks: a perfectly straight, axis-aligned tube). If mask parts thicker than 1.5 um lie farther than r + 2.5 um from
 the skeleton (r: wall distance at the nearest skeleton point), the thinning is repeated with a +-0.01 dither of the smoothed mask and the better result kept.
 Memory: about 40 bytes per 1 um voxel of the volume (8 sub-voxels). Ported from cfd_model/scripts/a1_skeleton.py.
+Big volumes (pipeline/bigvol.py, about 1 mm3): the same, slab by slab with 24 um margins in worker processes
+(MVCAD_WORKERS, default 3), about 10 GB per worker at 980^3.
 """
 from __future__ import annotations
 
 import numpy as np
 from scipy import ndimage as ndi
 
+from .. import bigvol as bv
 from .. import netgraph as ng
 from ..common import Case, Log, load_volume, mc, plen, save, step_main
 from ..stageio import net_polylines
@@ -27,9 +30,10 @@ def add_args(ap):
 
 
 def lost_parts(sk, mask, edt, margin=2.5, min_vox=60):
-    """volumes (um3) of mask pieces thicker than 1.5 um that lie farther than r + margin from the skeleton"""
+    """volumes (um3) of mask pieces thicker than 1.5 um that lie farther than r + margin from the skeleton.
+    sk: the skeleton on the 1/U raster, as a bool volume or as voxel coordinates (N x 3)"""
     from scipy.spatial import cKDTree
-    S = (np.argwhere(sk) + .5) / U - .5
+    S = ((np.argwhere(sk) if sk.ndim == 3 else np.asarray(sk)) + .5) / U - .5
     V = np.argwhere(mask)
     if not len(S):
         return [int(mask.sum())]
@@ -51,6 +55,32 @@ def run(case: Case, args=None):
     log = Log(case, ID)
     fr = case.frame()
     with mc.stage(case.dir, ID, TITLE) as st:
+        shape = np.load(case.w('soft.npy'), mmap_mode='r').shape
+        if bv.is_big(shape):
+            log('big volume', shape, ': slab by slab')
+            sk, nt = bv.thin_slabs(case.w('soft.npy'), shape, U, log=log)
+            log('tube voxels', nt, 'skeleton voxels', len(sk))
+            mask, edt = load_volume(case, 'mask', 'edt')
+            lost = lost_parts(sk, mask, edt)
+            if lost:
+                log('thinning lost %d mask parts (%d um3); trying again with a dithered threshold' % (len(lost), sum(lost)))
+                sk2, _ = bv.thin_slabs(case.w('soft.npy'), shape, U, dither=0.01, log=log)
+                lost2 = lost_parts(sk2, mask, edt)
+                log('dithered: lost %d parts (%d um3)' % (len(lost2), sum(lost2)))
+                if sum(lost2) < sum(lost):
+                    sk, lost = sk2, lost2
+            del mask, edt
+            st.stats(lost_mask_parts=len(lost))
+            nodes, edges = bv.skel_graph_points(sk, tuple(n * U for n in shape))
+            nodes = {k: (v + .5) / U - .5 for k, v in nodes.items()}
+            edges = [(a, b, (p + .5) / U - .5) for a, b, p in edges]
+            L = sum(plen(p) for *_, p in edges) / 1000
+            log('raw skeleton graph', len(nodes), 'nodes', len(edges), 'edges', round(L, 2), 'mm')
+            G = ng.Net(nodes, edges)
+            save(case.w('skel_raw.npz'), G.to_dict())
+            st.centerlines(net_polylines(G, fr), nodes=len(nodes), edges=len(edges), length_mm=round(L, 2))
+            log.close()
+            return
         V = load_volume(case, 'soft')
         up = ndi.zoom(V, U, order=1)                    # soft mask on a 0.5 um raster
         del V

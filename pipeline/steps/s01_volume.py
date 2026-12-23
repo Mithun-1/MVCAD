@@ -21,6 +21,7 @@ from pathlib import Path
 import numpy as np
 from scipy import ndimage as ndi
 
+from .. import bigvol as bv
 from ..common import Case, Log, VOXEL, mc, step_main
 
 ID, TITLE = '01_volume', 'Image volume and mask'
@@ -137,6 +138,12 @@ def run(case: Case, args):
         log('stack', S.shape, S.dtype, 'from', len(names), 'file(s); pixel %.4g x %.4g um, slice %.4g um' % (fr.px, fr.py, fr.dz))
         full = float(np.iinfo(S.dtype).max) if np.issubdtype(S.dtype, np.integer) else float(S.max())
         levels = len(np.unique(S[::max(1, len(S) // 6)]))
+        if args.mode == 'raw' and bv.is_big(S.shape):
+            if max(abs(fr.px - VOXEL), abs(fr.py - VOXEL), abs(fr.dz - VOXEL)) < 1e-9:
+                run_big_raw(case, args, log, st, S, names, full, levels)
+                log.close()
+                return
+            log('big stack, but not in 1 um cubes: the whole-volume code runs (it needs about 76 bytes per voxel)')
         Sf = S.astype(np.float32) / max(full, 1e-12)
         if args.fix_edges:
             for ax in (1, 2):
@@ -209,6 +216,95 @@ def run(case: Case, args):
         st.mesh(V_, F_, mask_fraction=round(float(m.mean()), 4), volume_shape=list(V.shape), grey_levels=int(levels))
         st.notes('mask %s mode; %d slices -> %s um volume' % (args.mode, len(S), 'x'.join(map(str, V.shape))))
     log.close()
+
+
+def run_big_raw(case: Case, args, log, st, S, names, full, levels):
+    """raw mode for a big stack already in 1 um cubes (about 1 mm3): the steps of run() and segment_raw(), done in
+    place and slab by slab so the peak stays near 14 bytes per voxel (13 GB at 980^3) instead of about 76."""
+    from skimage.filters import threshold_otsu
+    data = case.data
+    fr = case.frame()
+    shape = S.shape
+    n = shape[0]
+    # reference slices first, then the stack itself is no longer needed
+    A = mc.image_to_model(data)
+    level = threshold_otsu(S[::2, ::3, ::3].ravel())
+    mc.write_stack_reference(case.dir, S, A, id='stack', label='Z stack', threshold=level)
+    V = np.empty(shape, np.float32)
+    for a, b, _, _ in bv.slabs(n, 64, 0):
+        V[a:b] = S[a:b] / np.float32(max(full, 1e-12))
+    del S
+    log('-> 1 um volume', shape, '(depth, row, col), slab by slab (big stack)')
+    sub = V[::2, ::2, ::2]
+    lo, hi = np.percentile(sub, [1, 99.9])
+    del sub
+    image = np.lib.format.open_memmap(case.w('image.npy'), 'w+', np.float16, shape)
+    for a, b, _, _ in bv.slabs(n, 64, 0):
+        image[a:b] = np.clip((V[a:b] - lo) / max(hi - lo, 1e-12), 0, 1.5).astype(np.float16)
+    image.flush()
+    del image
+    # segment_raw: Gaussian 1 um, background per slice (41 um opening), brightness evened out over depth
+    v = np.empty(shape, np.float32)
+    for a, b, l0, h0 in bv.slabs(n, 64, 5):
+        v[a:b] = ndi.gaussian_filter(V[l0:h0], 1.0)[a - l0:b - l0]
+    del V
+    for z in range(n):
+        v[z] -= ndi.gaussian_filter(ndi.grey_opening(v[z], size=(41, 41)), 5)
+    np.maximum(v, 0, out=v)
+    lev = ndi.uniform_filter1d(np.array([np.percentile(v[z], 99) for z in range(n)]), 15, mode='nearest')
+    for z in range(n):
+        v[z] /= max(lev[z], 1e-12)
+    hi_t = threshold_otsu(v[::3, ::3, ::3].ravel())
+    # hysteresis as skimage's apply_hysteresis_threshold: 6-connected pieces of the low mask that hold a high voxel
+    low = v > .5 * hi_t
+    lab, nl = ndi.label(low)
+    del low
+    keep = np.zeros(nl + 1, bool)
+    for a, b, _, _ in bv.slabs(n, 64, 0):
+        keep[np.unique(lab[a:b][v[a:b] > hi_t])] = True
+    keep[0] = False
+    del v
+    m = keep[lab]
+    del lab
+    m = ndi.binary_closing(m, ndi.generate_binary_structure(3, 1))
+    m = bv.fill_holes(m)
+    mo = 1000 if args.min_object is None else args.min_object
+    m = bv.drop_small(m, mo)
+    log('raw mode: Otsu %.3g, mask fraction %.4f' % (hi_t, m.mean()))
+    np.save(case.w('soft.npy'), m.astype(np.float16))
+    np.save(case.w('mask.npy'), m)
+    edt = np.lib.format.open_memmap(case.w('edt.npy'), 'w+', np.float32, shape)
+    bv.edt_slabs(m, edt)
+    ridge = []
+    for a, b, l0, h0 in bv.slabs(n, 64, 1):
+        e = np.asarray(edt[l0:h0])
+        r = e[(e >= 1) & (e == ndi.maximum_filter(e, 3))]
+        ridge.append(r[::7])
+    ridge = np.concatenate(ridge)
+    edt.flush()
+    del edt
+    log('wall distance at the ridge, percentiles 10/50/90/99 (every 7th):', np.percentile(ridge, [10, 50, 90, 99]).round(1).tolist() if len(ridge) else '-')
+    corners = fr.to_model(np.array([[0, 0, 0], np.array(shape) - 1.0]))
+    lo_c, hi_c = corners.min(0), corners.max(0)
+    info = dict(shape=list(shape), voxel_um=VOXEL, mode='raw', source=str(Path(args.stack).name), files=names[:3] + (['...'] if len(names) > 3 else []),
+                n_slices=int(shape[0]), slice_shape=list(shape[1:]), pixel_um=[fr.px, fr.py], slice_um=fr.dz,
+                grey_levels=int(levels), image_box_model=[lo_c.tolist(), hi_c.tolist()], vol_to_model=fr.M.tolist(), big=True)
+    if data.get('domain'):
+        dlo, dhi = np.array(data['domain']['min']), np.array(data['domain']['max'])
+        room = np.c_[lo_c - dlo, dhi - hi_c]
+        info['room_to_faces_um'] = room.round(2).tolist()
+        log('image voxel centres in the model: x %.1f-%.1f, y %.1f-%.1f, z %.1f-%.1f; room to the faces (min,max) %s'
+            % (lo_c[0], hi_c[0], lo_c[1], hi_c[1], lo_c[2], hi_c[2], room.round(1).tolist()))
+        if (room < 0).any():
+            log('WARNING: the image reaches outside the domain; enlarge the domain or crop the stack')
+    (case.w('volume.json')).write_text(json.dumps(info, indent=1), encoding='utf-8')
+    M = fr.voxel_to_model_index()
+    V_, F_ = mc.surface_from_volume(m, 0.5, M, args.max_triangles)
+    mc.write_reference_mesh(case.dir, 'mask_surface', V_, F_, label='Reference STL', opacity=0.6)
+    log('reference: mask surface %d triangles, %d slices' % (len(F_), shape[0]))
+    mc.write_mask_tiles(case.dir, m, M, log=log)   # full detail for the viewer's Section view
+    st.mesh(V_, F_, mask_fraction=round(float(m.mean()), 4), volume_shape=list(shape), grey_levels=int(levels))
+    st.notes('mask raw mode (big stack, slab by slab); %d slices -> %s um volume' % (shape[0], 'x'.join(map(str, shape))))
 
 
 if __name__ == '__main__':
