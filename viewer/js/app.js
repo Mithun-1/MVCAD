@@ -993,10 +993,13 @@ function sliceInfo(info) {
     ...(near ? { segment: near.seg.id, label: near.seg.label, flag: near.seg.flag, diameter: near.diameter, distance: r3(near.distance), junction: near.junction } : {}),
   };
 }
-// a click in a view plants a flag there and reads the point; a click in empty space lets go of it and closes the
-// right panel, unless that would lose a typed note or domain values that are not saved yet
+// a click in a view plants a flag there and reads the point; a click in empty space (or Esc) lets go of it and
+// closes the right panel, unless that would lose a typed note or domain values that are not saved yet
 function pointPicked(info) {
-  if (info) return plantFlag(info);
+  if (info) plantFlag(info);
+  else dismiss();
+}
+function dismiss() {
   clearPoint();
   if (!state.draft && !(state.page === 'domain' && pages.domainFormTyped())) setRightPanel(false);
 }
@@ -1797,7 +1800,10 @@ window.addEventListener('keydown', (e) => {
     else setSidebar($('#main').classList.contains('sidebar-closed'));
     return;
   }
-  if (e.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (e.target.closest?.('input, textarea, select, [contenteditable]')) {
+    if (e.key === 'Escape' && e.target.closest('#right-sidebar')) e.target.blur(); // the next Esc closes the panel
+    return;
+  }
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   const step = e.shiftKey ? 5 : 1;
   const sliceKeys = state.page === 'slice' || state.section.on;
@@ -1809,7 +1815,7 @@ window.addEventListener('keydown', (e) => {
     moveSection(-step);
   } else if (e.key === 'PageUp') moveSection(5);
   else if (e.key === 'PageDown') moveSection(-5);
-  else if (e.key === 'Escape') state.draft ? dropDraft() : clearPoint();
+  else if (e.key === 'Escape') state.draft ? dropDraft() : dismiss();
   else if (e.key === 'f') fitAll();
 });
 function moveSection(steps) {

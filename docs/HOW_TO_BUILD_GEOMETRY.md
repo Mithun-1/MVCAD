@@ -29,6 +29,7 @@ These apply to every network unless Mithun says otherwise.
 9. Do not test or size anything against the current red cell banks. New mouse cells are coming.
 10. Mesh names follow `BG1-2_Mesh` for the wall and `BG1-2_CentMesh` for the centerlines, without a file ending.
 11. Two branches that leave a vessel at almost the same point (a + junction), and a large non-round blob where several vessels meet, are almost always vessels passing over or under each other, usually an image artifact. Do not connect them there. If one of the two branches is a short vessel that only runs to a face, leave it out.
+12. Two vessels stay at least 3 µm apart, measured wall to wall, everywhere except where they join at a junction.
 
 ### The pipeline at a glance
 
@@ -287,6 +288,9 @@ The diameter fit needs flow directions, so it needs a first 1D flow, which needs
 Step 09 decides which vessels run straight through each junction, moves everything to the model frame, and smooths
 all vessels together with four aims: stay on the image axis, keep walls at least 1.3 µm apart, meet faces squarely,
 and never bend tighter than the vessel allows.
+
+The 1.3 µm is less than the 3 µm of rule 12, and no check measures the clearance yet. Until one does, look for vessels
+that run close together in the viewer, move them apart, and name in the report every place that stays under 3 µm.
 
 Step 10 then checks:
 

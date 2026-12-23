@@ -189,6 +189,7 @@ These apply to every network unless Mithun says otherwise. They come from the bu
 9. Do not test or size anything against the current red cell banks. New mouse cells are coming.
 10. Mesh names follow `BG1-2_Mesh` for the wall and `BG1-2_CentMesh` for the centerlines, without a file ending.
 11. Two branches that leave a vessel at almost the same point (a + junction), and a large non-round blob where several vessels meet, are almost always vessels passing over or under each other, usually an image artifact. Do not connect them there. If one of the two branches is a short vessel that only runs to a face, leave it out.
+12. Two vessels stay at least 3 µm apart, measured wall to wall, everywhere except where they join at a junction.
 
 And for agents in particular:
 

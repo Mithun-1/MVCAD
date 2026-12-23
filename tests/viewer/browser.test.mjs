@@ -140,6 +140,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     assert.ok(await page.evaluate(() => document.activeElement.id === 'comment-text'));
     await page.keyboard.press('Escape');
     assert.equal(await state(page, 's.draft'), null);
+    assert.ok(await page.isVisible('#right-sidebar'), 'Esc on a flag that is not saved only lets go of the flag');
     await page.mouse.click(box.x + px, box.y + py + 2);
     await shot(page, '03b_flag_note.png');
     await page.keyboard.press('Enter'); // the note is optional
@@ -395,6 +396,13 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.mouse.click(ex, ey);
     assert.ok(await closed('right-closed'));
     assert.equal(await state(page, 's.page'), 'review');
+    // Esc leaves a text box first, then closes the panel
+    await page.click('#ribbon [data-panel="domain"]');
+    await page.click('#domain-lx');
+    await page.keyboard.press('Escape');
+    assert.ok(!(await closed('right-closed')));
+    await page.keyboard.press('Escape');
+    assert.ok(await closed('right-closed'), 'Esc closes the panel');
     await page.keyboard.press('Control+Shift+b');
     assert.ok(!(await closed('right-closed')));
     // Ctrl+B hides and shows the Plot panel

@@ -16,7 +16,7 @@ up live: the page listens for file changes and reloads only the piece that chang
 ## Layout
 
 - **Title bar**: the case name (click to edit) and four buttons: *Stages*, *Flags*,
-  *Domain*, *Build*. A button opens its section in the right panel; pressing it again closes the panel, and so does a click
+  *Domain*, *Build*. A button opens its section in the right panel; pressing it again closes the panel, and so does Esc or a click
   in empty space in a view (not while a flag note or domain values are typed but not saved). Badges
   show open flags and the build state.
 - **Plot panel** (left), after Tecplot's Plot sidebar:
@@ -53,7 +53,7 @@ up live: the page listens for file changes and reloads only the piece that chang
 Side panels: drag an inner edge to resize, drag it to the window edge (or double-click it) to hide; Ctrl/⌘ B and Ctrl/⌘ Shift B toggle the left and right panels.
 
 Mouse: left-drag orbits, right-drag pans, wheel zooms (to the cursor). A click (no drag) plants a flag and reads the point.
-Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc lets go of the point.
+Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc leaves a text box, lets go of an unsaved flag, then closes the right panel.
 
 **Reading a point.** Click the model: the body is hit-tested analytically (or, with the body hidden, the nearest
 centerline point within 9 px), giving the point, segment id, label, local diameter, junction, flag.
