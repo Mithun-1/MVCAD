@@ -369,6 +369,34 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     assert.ok(await closed('right-closed'));
     await page.keyboard.press('Control+Shift+b');
     assert.ok(!(await closed('right-closed')));
+    // and so does a click in empty space, but not a drag, nor a click while something typed is not saved
+    const empty = async () => {
+      const b = await page.locator('#right-host canvas').boundingBox();
+      return [b.x + 6, b.y + b.height / 2];
+    };
+    let [ex, ey] = await empty();
+    await page.mouse.move(ex, ey);
+    await page.mouse.down();
+    await page.mouse.move(ex + 30, ey + 10, { steps: 3 });
+    await page.mouse.up();
+    assert.ok(!(await closed('right-closed')), 'a drag keeps the panel');
+    await page.click('#view-buttons button >> nth=0');
+    await page.mouse.click(ex, ey);
+    assert.ok(await closed('right-closed'), 'a click in empty space closes the panel');
+    assert.equal(await state(page, 's.draft'), null);
+    await page.click('#ribbon [data-panel="domain"]');
+    const lx = await page.inputValue('#domain-lx');
+    await page.fill('#domain-lx', String(Number(lx) + 1));
+    [ex, ey] = await empty();
+    await page.mouse.click(ex, ey);
+    assert.ok(!(await closed('right-closed')), 'typed domain values are kept');
+    assert.equal(await page.inputValue('#domain-lx'), String(Number(lx) + 1));
+    await page.click('#domain-form-section .secondary-button');
+    await page.mouse.click(ex, ey);
+    assert.ok(await closed('right-closed'));
+    assert.equal(await state(page, 's.page'), 'review');
+    await page.keyboard.press('Control+Shift+b');
+    assert.ok(!(await closed('right-closed')));
     // Ctrl+B hides and shows the Plot panel
     await page.keyboard.press('Control+b');
     assert.ok(await closed('sidebar-closed'));

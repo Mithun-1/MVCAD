@@ -993,10 +993,12 @@ function sliceInfo(info) {
     ...(near ? { segment: near.seg.id, label: near.seg.label, flag: near.seg.flag, diameter: near.diameter, distance: r3(near.distance), junction: near.junction } : {}),
   };
 }
-// a click in a view plants a flag there and reads the point; a click beside the vessels lets go of it
+// a click in a view plants a flag there and reads the point; a click in empty space lets go of it and closes the
+// right panel, unless that would lose a typed note or domain values that are not saved yet
 function pointPicked(info) {
-  if (info) plantFlag(info);
-  else clearPoint();
+  if (info) return plantFlag(info);
+  clearPoint();
+  if (!state.draft && !(state.page === 'domain' && pages.domainFormTyped())) setRightPanel(false);
 }
 function clearPoint() {
   if (state.draft && note.text.value.trim()) return; // never lose a written note to a stray click

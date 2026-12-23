@@ -16,7 +16,8 @@ up live: the page listens for file changes and reloads only the piece that chang
 ## Layout
 
 - **Title bar**: the case name (click to edit) and four buttons: *Stages*, *Flags*,
-  *Domain*, *Build*. A button opens its section in the right panel; pressing it again closes the panel. Badges
+  *Domain*, *Build*. A button opens its section in the right panel; pressing it again closes the panel, and so does a click
+  in empty space in a view (not while a flag note or domain values are typed but not saved). Badges
   show open flags and the build state.
 - **Plot panel** (left), after Tecplot's Plot sidebar:
   - *View*: Side by side, In vivo reference, or Model. A flag is drawn in every
