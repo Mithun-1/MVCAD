@@ -18,18 +18,20 @@ import {
   FLAG_COLOR,
   HIGHLIGHT_COLOR,
 } from '../lib/centerlines.js';
+import { FLAG_BOX, FLAG_CLOTH, flagCursor, flagIcon } from '../lib/flag.js';
 import { Viewport, linkCameras } from '../lib/viewport.js';
 import { SliceView, SLICE_COLORS } from '../lib/slice.js';
 import { $, $$, h, toast, fmt, emptyState, codeSplit, fill } from './dom.js';
 import * as pages from './pages.js';
 
 const AXES = ['x', 'y', 'z'];
-const STATUS_COLORS = { open: '#d8343f', addressed: '#326fc0', resolved: '#4f8a6d', wontfix: '#8b9aaa' };
+// the human's flags by status; apart from the vessel colours, the agent's orange marks and the magenta probe
+const STATUS_COLORS = { open: '#ffd60a', addressed: '#5ad1ff', resolved: '#6fcf97', wontfix: '#aeb6bb' };
 export const BASE_VIEWS = [
   { id: 'overview', title: 'Overview', layout: 'split', base: true, notes: 'In vivo reference on the left, the selected stage on the right, cameras linked.' },
   { id: 'section', title: 'Section', layout: 'split', base: true, notes: 'A clip slab through both panels. Move it with the Section slider or the arrow keys.' },
   { id: 'slice', title: 'Slice overlay', layout: 'slice', base: true, notes: 'The stack slice with the model cross-sections drawn on it.' },
-  { id: 'comments', title: 'Comments', layout: 'comments', base: true, notes: 'All review comments with their status and the agent replies.' },
+  { id: 'comments', title: 'Flags', layout: 'comments', base: true, notes: 'All flags with their status and the agent replies.' },
 ];
 
 // ---------------------------------------------------------------- state
@@ -63,7 +65,7 @@ const state = {
   rightSource: 'stage',
   highlight: { segments: new Set(), points: [] },
   probe: null,
-  commenting: false,
+  draft: null, // the flag being written: a probe-like point
   selectedComment: null,
   commentFilter: 'open',
   refHidden: new Set(),
@@ -95,8 +97,9 @@ const left = new Viewport($('#left-host'), { name: 'reference', label: 'In vivo 
 const right = new Viewport($('#right-host'), { name: 'model', label: 'Model' });
 const link = linkCameras(left, right);
 const sliceView = new SliceView($('#slice-host'), {
-  onProbe: (info) => probeFromSlice(info),
-  onPin: (pin) => selectComment(pin.id, { fly: false }),
+  onProbe: (info) => pointPicked(sliceInfo(info)),
+  onDraw: () => placeNote(),
+  onPin: (pin) => pin.draft || selectComment(pin.id, { fly: false }),
 });
 const viewports = [left, right];
 app.left = left;
@@ -104,6 +107,7 @@ app.right = right;
 for (const vp of viewports) {
   vp.visuals = new Map();
   vp.on('render', () => updatePerfStatus());
+  vp.on('render', () => placeNote());
   const bar = $(vp === left ? '#left-scale' : '#right-scale');
   vp.on('render', () => {
     const { um, px } = vp.scaleBar();
@@ -136,7 +140,6 @@ applyTheme();
 window.addEventListener('mvcad-theme', () => {
   applyTheme();
   refreshDisplay();
-  renderRefList();
 });
 
 // ---------------------------------------------------------------- loading
@@ -721,7 +724,7 @@ function legendFor(visual, slice = false) {
     const r = visual.data.cl.diameterRange;
     out.push(h('span', {}, `${fmt.n(r?.[0])} µm`, h('i', { class: 'ramp' }), `${fmt.n(r?.[1])} µm`));
   } else out.push(h('span', {}, 'one colour per segment'));
-  if (state.display.flags && visual.flagged.length) out.push(h('span', {}, h('i', { style: { background: FLAG_COLOR } }), `flagged (${visual.flagged.length})`));
+  if (state.display.flags && visual.flagged.length) out.push(h('span', {}, h('i', { style: { background: FLAG_COLOR } }), `agent marks (${visual.flagged.length})`));
   if (state.highlight.segments.size) out.push(h('span', {}, h('i', { style: { background: slice ? SLICE_COLORS.highlight : HIGHLIGHT_COLOR } }), 'highlighted'));
   return out;
 }
@@ -738,7 +741,7 @@ function updateFlags() {
 function updateHighlights() {
   const pts = state.highlight.points.map((p) => ({ position: p, color: HIGHLIGHT_COLOR }));
   const sel = state.comments.find((c) => c.id === state.selectedComment);
-  if (sel?.position) pts.push({ position: sel.position, color: '#ffb000' });
+  if (sel?.position && state.display.flags) pts.push({ position: sel.position, color: '#ffb000' });
   for (const vp of viewports) {
     vp.highlights.userData.set(pts);
     vp.probeMarker.userData.set(state.probe?.position ? [{ position: state.probe.position, color: '#ff2d8a' }] : []);
@@ -749,8 +752,9 @@ function updateHighlights() {
 }
 function updatePins() {
   const pins = state.comments
-    .filter((c) => Array.isArray(c.position) && (state.commentFilter === 'all' || !['resolved', 'wontfix'].includes(c.status)))
+    .filter((c) => state.display.flags && Array.isArray(c.position) && (state.commentFilter === 'all' || !['resolved', 'wontfix'].includes(c.status)))
     .map((c) => ({ position: c.position, color: STATUS_COLORS[c.status] ?? STATUS_COLORS.open, id: c.id, selected: c.id === state.selectedComment }));
+  if (state.draft) pins.push({ position: state.draft.position, color: STATUS_COLORS.open, draft: true });
   for (const vp of viewports) {
     vp.pins.userData.set(pins);
     vp.requestRender();
@@ -851,7 +855,9 @@ function probeModel(event) {
   state.perf.pickMs = performance.now() - t0;
 }
 function probeModelNow({ x, y, ray, viewport }) {
-  const marker = viewport.pickMarker(viewport.pins, x, y);
+  const k = 22 / FLAG_BOX;
+  const marker = viewport.pickMarker(viewport.pins, x, y, 9, FLAG_CLOTH.map((v) => v * k));
+  if (marker?.draft) return;
   if (marker) return selectComment(marker.id, { fly: false });
   const flag = viewport.pickMarker(viewport.flags, x, y, 8);
   const visual = currentModel(viewport);
@@ -880,7 +886,7 @@ function probeModelNow({ x, y, ray, viewport }) {
     }
     if (result) {
       const cl2 = cl;
-      return setProbe({
+      return pointPicked({
         panel: viewport === left ? 'reference' : 'model',
         position: result.position.map(r3),
         centerline: result.centerline.map(r3),
@@ -896,8 +902,7 @@ function probeModelNow({ x, y, ray, viewport }) {
   }
   // meshes / points (mesh stages, references shown in this panel)
   const hit = raycastContent(viewport, ray, clip);
-  if (hit) return setProbe(describeHit(viewport, hit));
-  setProbe(null);
+  pointPicked(hit ? describeHit(viewport, hit) : null);
 }
 function stageOf(vp) {
   const v = vp.shown?.find((x) => x.entry?.type === 'stage');
@@ -959,20 +964,25 @@ function pixelValue(frame, index, col, row) {
   ctx.drawImage(img, c, r, 1, 1, 0, 0, 1, 1);
   return ctx.getImageData(0, 0, 1, 1).data[0];
 }
-function probeFromSlice(info) {
+function sliceInfo(info) {
   const near = info.nearest;
-  setProbe({
+  return {
     panel: 'slice',
     position: info.position.map(r3),
     image: { col: Math.round(info.col), row: Math.round(info.row), slice: info.slice, intensity: info.intensity },
     stage: state.selectedStage,
     ...(near ? { segment: near.seg.id, label: near.seg.label, flag: near.seg.flag, diameter: near.diameter, distance: r3(near.distance), junction: near.junction } : {}),
-  });
+  };
+}
+// a click in a view: a flag while the Flags panel is open, else a probe
+function pointPicked(info) {
+  if (!flagging()) return setProbe(info);
+  if (info) plantFlag(info);
+  else if (!state.draft) toast('Click on a vessel to plant the flag.');
 }
 function setProbe(probe) {
   state.probe = probe;
   if (probe && state.panel !== 'probe') setPanel('probe');
-  state.commenting = false;
   renderProbe();
   updateHighlights();
   $('#status-probe').textContent = probe ? `probe ${fmt.xyz(probe.position)} µm${probe.segment !== undefined ? ` · segment ${probe.segment}` : ''}` : '';
@@ -1041,59 +1051,103 @@ function renderProbe() {
     if (p.distance !== undefined) rows.push(['From centerline', `${fmt.n(p.distance, 2)} µm`]);
     if (p.junction) rows.push(['Junction', 'yes']);
   }
-  if (p.flag) rows.push(['Flag', p.flag]);
+  if (p.flag) rows.push(['Agent mark', p.flag]);
   if (p.image) rows.push(['Image px', `col ${p.image.col}, row ${p.image.row}, slice ${p.image.slice}${p.image.intensity !== null && p.image.intensity !== undefined ? ` · I ${p.image.intensity}` : ''}`]);
   if (p.stage) rows.push(['Stage', p.stage]);
   const dl = h('dl', {}, ...rows.flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: String(v) })]));
   const actions = h(
     'div',
     { class: 'button-row' },
-    h('button', { class: 'primary-button', id: 'probe-comment', onclick: () => ((state.commenting = true), renderProbe(), $('#comment-text')?.focus()) }, 'Comment here'),
+    h('button', { class: 'primary-button', id: 'probe-comment', onclick: () => (setPanel('comments'), plantFlag(p)) }, 'Flag here'),
     h('button', { class: 'secondary-button', onclick: () => flyTo(p.position, 60) }, 'Zoom here'),
     p.segment !== undefined ? h('button', { class: 'secondary-button', onclick: () => toggleHighlightSegment(p.segment) }, state.highlight.segments.has(p.segment) ? 'Unmark' : 'Mark seg') : null,
     h('button', { class: 'link-button', onclick: () => setProbe(null) }, 'Clear'),
   );
-  fill(body, dl, state.commenting ? commentForm(p) : actions);
+  fill(body, dl, actions);
 }
-function commentForm(p) {
-  const text = h('textarea', { id: 'comment-text', placeholder: 'What is wrong here? e.g. "this junction looks like a crossing"' });
-  const save = async () => {
-    if (!text.value.trim()) return text.focus();
-    const vp = p.panel === 'reference' ? left : right;
-    const frame = sliceFrame();
-    const body = {
-      text: text.value,
-      position: p.position,
-      panel: p.panel,
-      stage: p.stage ?? state.selectedStage,
-      view: state.page === 'slice' ? 'slice' : state.activeView,
-      segment: p.segment ?? null,
-      camera: p.panel === 'slice' ? null : vp.getCamera(),
-    };
-    if (state.section.on || state.page === 'slice') body.clip = { ...state.section, on: undefined };
-    if (frame && (p.panel === 'slice' || p.image)) body.slice = { axis: frame.axis, index: p.image?.slice ?? state.sliceIndex };
-    try {
-      const created = await C.postComment(body);
-      state.commenting = false;
-      await reloadComments();
-      selectComment(created.id, { fly: false });
-      renderProbe();
-      toast('Comment saved to review/comments.json');
-    } catch (error) {
-      toast(error.message, { error: true });
-    }
+
+// ---------------------------------------------------------------- planting a flag
+// While the Flags panel is open the cursor is a flag. A click plants it and opens a small note beside it.
+const flagging = () => state.panel === 'comments' && !$('#main').classList.contains('right-closed');
+document.body.style.setProperty('--flag-cursor', flagCursor(STATUS_COLORS.open));
+const note = {
+  text: h('textarea', { id: 'comment-text', rows: 3, placeholder: 'What should the agent check here?', 'aria-label': 'Note for the agent' }),
+  meta: h('span', { class: 'muted small' }),
+};
+note.box = h(
+  'div',
+  { class: 'flag-note hidden', id: 'flag-note' },
+  note.text,
+  h('div', { class: 'button-row' }, h('button', { class: 'primary-button', id: 'comment-save', title: 'Enter', onclick: () => saveFlag() }, 'Save'), h('button', { class: 'link-button', title: 'Esc', onclick: () => dropDraft() }, 'Cancel'), note.meta),
+);
+note.text.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    saveFlag();
+  }
+  if (e.key === 'Escape') dropDraft();
+});
+// a second click moves the flag and keeps what was typed
+function plantFlag(info) {
+  state.draft = info;
+  showFlags(true);
+  state.selectedComment = null;
+  note.meta.textContent = info.segment !== undefined ? `segment ${info.segment}` : '';
+  note.box.classList.remove('hidden');
+  renderComments();
+  updatePins();
+  placeNote();
+  note.text.focus({ preventScroll: true });
+}
+function dropDraft() {
+  state.draft = null;
+  note.text.value = '';
+  note.box.classList.add('hidden');
+  updatePins();
+}
+// keep the note beside its flag, inside the view it was planted in
+function placeNote() {
+  const p = state.draft;
+  if (!p) return;
+  const inSlice = p.panel === 'slice' && state.page === 'slice';
+  const vp = state.page !== 'slice' && (state.layout === 'reference' || (p.panel === 'reference' && state.layout === 'split')) ? left : right;
+  const host = $(inSlice || vp === left ? '#left-panel' : '#right-panel');
+  if (note.box.parentElement !== host) host.append(note.box);
+  const [x, y] = inSlice ? sliceView.project(p.position) : vp.project(p.position);
+  const { offsetWidth: w, offsetHeight: height } = note.box;
+  const beside = x + 24 + w + 8 <= host.clientWidth ? x + 24 : x - w - 12;
+  note.box.style.left = `${Math.max(8, Math.min(host.clientWidth - w - 8, beside))}px`;
+  note.box.style.top = `${Math.max(40, Math.min(host.clientHeight - height - 40, y - 24))}px`;
+}
+let savingFlag = false;
+async function saveFlag() {
+  const p = state.draft;
+  if (!p || savingFlag) return;
+  if (!note.text.value.trim()) return note.text.focus();
+  const frame = sliceFrame();
+  const body = {
+    text: note.text.value,
+    position: p.position,
+    panel: p.panel,
+    stage: p.stage ?? state.selectedStage,
+    view: state.page === 'slice' ? 'slice' : state.activeView,
+    segment: p.segment ?? null,
+    camera: p.panel === 'slice' ? null : (p.panel === 'reference' ? left : right).getCamera(),
   };
-  text.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) save();
-    if (e.key === 'Escape') ((state.commenting = false), renderProbe());
-  });
-  return h(
-    'div',
-    { class: 'comment-form' },
-    h('div', { class: 'form-meta', text: `${p.panel} · ${p.stage ?? 'no stage'}${p.segment !== undefined ? ` · segment ${p.segment}` : ''}` }),
-    text,
-    h('div', { class: 'button-row' }, h('button', { class: 'primary-button', id: 'comment-save', onclick: save }, 'Save comment'), h('button', { class: 'secondary-button', onclick: () => ((state.commenting = false), renderProbe()) }, 'Cancel'), h('span', { class: 'muted small' }, 'Ctrl+Enter')),
-  );
+  if (state.section.on || state.page === 'slice') body.clip = { ...state.section, on: undefined };
+  if (frame && (p.panel === 'slice' || p.image)) body.slice = { axis: frame.axis, index: p.image?.slice ?? state.sliceIndex };
+  savingFlag = true;
+  try {
+    const created = await C.postComment(body);
+    dropDraft();
+    await reloadComments();
+    selectComment(created.id, { fly: false });
+    document.activeElement?.blur();
+  } catch (error) {
+    toast(error.message, { error: true });
+  } finally {
+    savingFlag = false;
+  }
 }
 function toggleHighlightSegment(id) {
   const set = state.highlight.segments;
@@ -1103,14 +1157,14 @@ function toggleHighlightSegment(id) {
   renderProbe();
 }
 
-// ---------------------------------------------------------------- comments (sidebar list)
+// ---------------------------------------------------------------- flags (sidebar list; saved in review/comments.json)
 function renderComments() {
   const list = $('#comment-list');
   const open = state.comments.filter((c) => !['resolved', 'wontfix'].includes(c.status));
   const count = $('#comments-count');
   count.textContent = open.length ? String(open.length) : '';
   count.classList.toggle('alert', state.comments.some((c) => c.status === 'addressed'));
-  count.title = 'open + addressed comments';
+  count.title = 'open + addressed flags';
   const shown = (state.commentFilter === 'all' ? state.comments : open).slice().reverse();
   $$('#comment-filter button').forEach((b) => b.classList.toggle('active', b.dataset.value === state.commentFilter));
   if (!shown.length) {
@@ -1119,8 +1173,8 @@ function renderComments() {
         'li',
         { class: 'empty-note' },
         state.comments.length
-          ? 'No open comments.'
-          : 'No comments yet.',
+          ? 'No open flags. Click a vessel to plant one.'
+          : 'Click a vessel to plant a flag, then write what the agent should check.',
       ),
     );
     return;
@@ -1132,7 +1186,7 @@ function commentItem(c, { compact = false } = {}) {
   const li = h(
     'li',
     { class: `comment-item ${selected ? 'selected' : ''}`, dataset: { id: c.id }, onclick: (e) => (e.target.closest('button,textarea,a') ? null : selectComment(c.id)) },
-    h('div', { class: 'comment-head' }, h('span', { class: `chip ${c.status ?? 'open'}`, text: c.status ?? 'open' }), h('span', { text: [c.stage, c.segment !== null && c.segment !== undefined ? `seg ${c.segment}` : null, c.panel].filter(Boolean).join(' · ') }), h('span', { class: 'when', text: fmt.when(c.created) })),
+    h('div', { class: 'comment-head' }, h('span', { class: 'flag-status' }, flagIcon(STATUS_COLORS[c.status] ?? STATUS_COLORS.open), c.status ?? 'open'), h('span', { text: [c.stage, c.segment !== null && c.segment !== undefined ? `seg ${c.segment}` : null, c.panel].filter(Boolean).join(' · ') }), h('span', { class: 'when', text: fmt.when(c.created) })),
     h('div', { class: 'comment-text', text: c.text ?? '' }),
   );
   const replies = Array.isArray(c.replies) ? c.replies : [];
@@ -1206,7 +1260,7 @@ function goToComment(c) {
   updatePins();
 }
 
-// ---------------------------------------------------------------- sidebar: stages, references, flags
+// ---------------------------------------------------------------- sidebar: stages
 function renderStageList() {
   const list = $('#stage-list');
   $('#stages-note').textContent = state.stages.length ? `${state.stages.filter((s) => s.status === 'done').length}/${state.stages.length} done` : '';
@@ -1248,63 +1302,6 @@ function selectStage(id) {
   if (state.rightSource !== 'stage') state.rightSource = 'stage';
   renderStageList();
   renderPanels();
-}
-function renderRefList() {
-  const list = $('#ref-list');
-  if (!state.references.length) {
-    fill(list, h('li', { class: 'empty-note' }, ...codeSplit(state.referencesError ? `references.json: ${state.referencesError}` : 'No reference yet.')));
-    return;
-  }
-  fill(list, 
-    ...state.references.map((r) => {
-      const check = h('input', {
-        type: 'checkbox',
-        checked: !state.refHidden.has(r.id),
-        onchange: () => {
-          if (check.checked) state.refHidden.delete(r.id);
-          else state.refHidden.add(r.id);
-          renderPanels();
-        },
-      });
-      const isSurface = r.kind === 'stl' || r.kind === 'glb' || r.kind === 'gltf' || r.kind === 'mesh';
-      const opacityValue = h('output', { class: 'num' });
-      const showOpacity = (v) => (opacityValue.textContent = `${Math.round(v * 100)}%`);
-      const opacity = isSurface
-        ? h(
-            'label',
-            { class: 'ref-opacity', title: 'Opacity of this surface' },
-            h('span', { text: 'Opacity' }),
-            h('input', {
-              type: 'range',
-              min: 0.05,
-              max: 1,
-              step: 0.05,
-              value: state.refOpacity[r.id] ?? r.opacity ?? 1,
-              'aria-label': `Opacity of ${r.label ?? r.id}`,
-              oninput: (e) => {
-                state.refOpacity[r.id] = Number(e.target.value);
-                showOpacity(state.refOpacity[r.id]);
-                for (const vp of viewports) for (const v of vp.visuals.values()) if (v.entry?.item?.id === r.id) for (const m of v.material ?? []) setOpacity(m, state.refOpacity[r.id]);
-                for (const vp of viewports) vp.requestRender();
-              },
-            }),
-            opacityValue,
-          )
-        : null;
-      if (isSurface) showOpacity(state.refOpacity[r.id] ?? r.opacity ?? 1);
-      const meta = r.kind === 'stack' && state.stack ? `${state.stack.count} slices ${state.stack.width}×${state.stack.height} · ${state.stack.axis} step ${fmt.n(state.stack.sliceStep, 2)} µm` : r.file;
-      return h(
-        'li',
-        { class: 'ref-row' },
-        check,
-        h('span', { class: 'swatch', style: { background: r.kind === 'stack' ? 'linear-gradient(#222,#ccc)' : refColor(r) } }),
-        h('span', { text: r.label ?? r.id }),
-        h('span', { class: 'ref-meta', text: meta }),
-        r.kind === 'stack' && state.stackError ? h('span', { class: 'ref-error', text: state.stackError }) : null,
-        opacity,
-      );
-    }),
-  );
 }
 // The case name in the header: edit in place, Enter or leaving the field saves case.json.
 {
@@ -1532,7 +1529,45 @@ function refreshDisplay() {
 // ---------------------------------------------------------------- Plot panel (left, like Tecplot's)
 $('#layer-lines').addEventListener('change', (e) => ((state.display.lines = e.target.checked), refreshDisplay()));
 $('#layer-body').addEventListener('change', (e) => ((state.display.body = e.target.checked), refreshDisplay()));
-$('#show-flags').addEventListener('change', (e) => ((state.display.flags = e.target.checked), refreshDisplay()));
+$('#show-flags').addEventListener('change', (e) => showFlags(e.target.checked));
+// the human's flags and the agent's marks, together
+function showFlags(on) {
+  if (state.display.flags === on) return;
+  state.display.flags = on;
+  syncPlotPanel();
+  refreshDisplay();
+  updatePins();
+}
+// In-Vivo: the stack slice, the surface, or both
+const REF_GROUPS = { '#ref-stack': (r) => r.kind === 'stack', '#ref-mesh': (r) => r.kind !== 'stack' };
+for (const [id, inGroup] of Object.entries(REF_GROUPS))
+  $(id).addEventListener('change', (e) => {
+    for (const r of state.references.filter(inGroup)) {
+      if (e.target.checked) state.refHidden.delete(r.id);
+      else state.refHidden.add(r.id);
+    }
+    syncRefChecks();
+    renderPanels();
+  });
+function syncRefChecks() {
+  for (const [id, inGroup] of Object.entries(REF_GROUPS)) {
+    const items = state.references.filter(inGroup),
+      shown = items.filter((r) => !state.refHidden.has(r.id));
+    $(id).disabled = !items.length;
+    $(id).checked = shown.length > 0;
+  }
+  const mesh = state.references.find(REF_GROUPS['#ref-mesh']);
+  $('#ref-opacity').disabled = !$('#ref-mesh').checked;
+  $('#ref-opacity').value = String(mesh ? (state.refOpacity[mesh.id] ?? mesh.opacity ?? 1) : 1);
+}
+$('#ref-opacity').addEventListener('input', (e) => {
+  const opacity = Number(e.target.value);
+  for (const r of state.references.filter(REF_GROUPS['#ref-mesh'])) state.refOpacity[r.id] = opacity;
+  for (const vp of viewports) {
+    for (const v of vp.visuals.values()) if (v.entry?.type === 'ref') for (const m of v.material ?? []) setOpacity(m, opacity);
+    vp.requestRender();
+  }
+});
 $('#color-select').addEventListener('change', (e) => ((state.display.color = e.target.value), refreshDisplay()));
 $('#translucency').addEventListener('change', (e) => ((state.display.translucent = e.target.checked), syncPlotPanel(), refreshDisplay()));
 $('#translucency-value').addEventListener('input', (e) => {
@@ -1610,7 +1645,7 @@ $('#comment-filter').addEventListener('click', (e) => {
 });
 // ---------------------------------------------------------------- ribbon and the one side panel
 // Each big ribbon button shows its section in the side panel; pressing the open one again hides the panel.
-const PANELS = ['stages', 'refs', 'probe', 'comments', 'domain', 'build'];
+const PANELS = ['stages', 'probe', 'comments', 'domain', 'build'];
 function setPanel(name, { toggle = false } = {}) {
   if (!PANELS.includes(name)) name = 'stages';
   const closed = $('#main').classList.contains('right-closed');
@@ -1622,12 +1657,15 @@ function setPanel(name, { toggle = false } = {}) {
   if (name === 'domain' && state.page !== 'domain') setPage('domain');
   if (name !== 'domain' && state.page === 'domain') setPage('review');
   if (name === 'build') pages.refresh(app, 'build');
+  if (name === 'comments') showFlags(true);
   try {
     localStorage.setItem('mvcad-panel', name);
   } catch {}
 }
 function syncRibbon() {
   const open = !$('#main').classList.contains('right-closed');
+  document.body.classList.toggle('flagging', flagging());
+  if (!flagging() && state.draft && !note.text.value.trim()) dropDraft(); // an empty note is not worth keeping
   for (const b of $$('#ribbon .ribbon-button[data-panel]')) b.setAttribute('aria-pressed', String(open && b.dataset.panel === state.panel));
 }
 $('#ribbon').addEventListener('click', (e) => {
@@ -1735,7 +1773,7 @@ window.addEventListener('keydown', (e) => {
     moveSection(-step);
   } else if (e.key === 'PageUp') moveSection(5);
   else if (e.key === 'PageDown') moveSection(-5);
-  else if (e.key === 'Escape') setProbe(null);
+  else if (e.key === 'Escape') state.draft ? dropDraft() : setProbe(null);
   else if (e.key === 'f') fitAll();
 });
 function moveSection(steps) {
@@ -1839,7 +1877,7 @@ function onChange(paths) {
             vp.visuals.delete(key);
           }
       await reloadReferences();
-      renderRefList();
+      syncRefChecks();
       sliceView.loadImage(true);
     }
     if (jobs.has('stages')) {
@@ -1876,7 +1914,7 @@ window.addEventListener('hashchange', openLinkedView);
 // ---------------------------------------------------------------- start
 async function renderAll() {
   renderStageList();
-  renderRefList();
+  syncRefChecks();
   renderComments();
   renderProbe();
   updateSectionRange();

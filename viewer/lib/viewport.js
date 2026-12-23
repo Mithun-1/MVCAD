@@ -1,11 +1,12 @@
 // A 3D panel: renderer, orthographic camera (z up), orbit controls, render on demand, a clip slab,
-// the domain box, comment pins, probe marker and highlight markers.
+// the domain box, the human's flags, probe marker and highlight markers.
 //
 //   import { Viewport } from '/viewer/lib/viewport.js';
 //   const vp = new Viewport(document.querySelector('#host'));
 //   vp.content.add(object); vp.fit(box); vp.setClip({ axis: 'y', center: 28, thickness: 10 });
 import * as THREE from '../vendor/three.module.min.js';
 import { OrbitControls } from '../vendor/addons/controls/OrbitControls.js';
+import { drawFlag } from './flag.js';
 
 const AXIS = { x: 0, y: 1, z: 2 };
 export const VIEW_DIRECTIONS = {
@@ -37,21 +38,8 @@ function getTextures() {
       c.arc(s / 2, s / 2, s * 0.38, 0, Math.PI * 2);
       c.stroke();
     }),
-    pin: markerTexture((c, s) => {
-      // a round head with a dark rim, the point is the sprite centre
-      c.fillStyle = '#20303f';
-      c.beginPath();
-      c.arc(s / 2, s / 2, s * 0.42, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = '#fff';
-      c.beginPath();
-      c.arc(s / 2, s / 2, s * 0.32, 0, Math.PI * 2);
-      c.fill();
-      c.fillStyle = '#20303f';
-      c.beginPath();
-      c.arc(s / 2, s / 2, s * 0.1, 0, Math.PI * 2);
-      c.fill();
-    }),
+    // the sprite's centre is the arrow's tip, so the flag fills the upper half
+    flag: markerTexture((c, s) => drawFlag(c, s / 2, s / 2, s * 0.47, '#fff'), 128),
     cross: markerTexture((c, s) => {
       c.strokeStyle = '#fff';
       c.lineWidth = s * 0.09;
@@ -183,7 +171,7 @@ export class Viewport {
     this.clipPlanes = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e9), new THREE.Plane(new THREE.Vector3(0, -1, 0), 1e9)];
     this.clip = null;
     const t = getTextures();
-    this.pins = markerPoints(t.pin, 22);
+    this.pins = markerPoints(t.flag, 46);
     this.flags = markerPoints(t.ring, 20);
     this.highlights = markerPoints(t.ring, 26);
     this.probeMarker = markerPoints(t.probe, 34);
@@ -487,14 +475,14 @@ export class Viewport {
     const v = new THREE.Vector3().fromArray(Array.isArray(p) ? p : p.toArray()).project(this.camera);
     return [((v.x + 1) / 2) * this.size.width, ((1 - v.y) / 2) * this.size.height, v.z];
   }
-  // nearest marker (pins) within tolerance px
-  pickMarker(points, x, y, tolerance = 11) {
+  // nearest marker within tolerance px; offset: where the symbol sits from its point
+  pickMarker(points, x, y, tolerance = 11, offset = [0, 0]) {
     let best = null,
       bestD = tolerance;
     for (const item of points.userData.items ?? []) {
       const [px, py, pz] = this.project(item.position);
       if (pz < -1 || pz > 1) continue;
-      const d = Math.hypot(px - x, py - y);
+      const d = Math.hypot(px + offset[0] - x, py + offset[1] - y);
       if (d < bestD) (bestD = d), (best = item);
     }
     return best;

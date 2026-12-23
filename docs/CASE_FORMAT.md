@@ -168,7 +168,7 @@ A view the agent made for the human to look at, for example one per suspicious s
 
 ## review/comments.json
 
-Written by the viewer when the human probes a point and leaves a comment; read and answered by the agent.
+Written by the viewer when the human plants a flag with a note; read and answered by the agent.
 
 ```json
 { "comments": [

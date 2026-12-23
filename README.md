@@ -35,9 +35,9 @@ Apple silicon) and Linux.
    - On the **input page**, set the computational domain and L\* (and the solver grid and mesh size).
    - The **left panel** shows the in vivo reference (a surface from your stack, the slices); the **right
      panel** shows the model, stage by stage, from the centerlines to the final body.
-   - Click on the model to **probe a point and leave a comment**. Use the section views and the slice slider
+   - Press **Flags** and click on the model to plant a flag with a note for the agent. Use the section views and the slice slider
      to compare the model with the image. The agent may add extra views of places it wants you to check.
-5. Tell the agent when you have left comments. It reads them, fixes the model, replies to each comment, and
+5. Tell the agent when you have planted flags. It reads them, fixes the model, replies to each comment, and
    you mark them resolved. Repeat until you are happy.
 6. Ask for the full build (or press **Build full model** in the viewer). The results are in
    `cases/<name>/model/full/`: `<name>_Mesh` for the solver, `MyGeom.dat` (µm) and `MyGeom_nondim.dat`

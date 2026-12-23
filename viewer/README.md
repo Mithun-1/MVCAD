@@ -15,15 +15,17 @@ up live: the page listens for file changes and reloads only the piece that chang
 
 ## Layout
 
-- **Title bar**: the case name (click to edit) and six buttons: *Stages*, *Reference*, *Probe*, *Comments*,
+- **Title bar**: the case name (click to edit) and five buttons: *Stages*, *Probe*, *Flags*,
   *Domain*, *Build*. A button opens its section in the right panel; pressing it again closes the panel. Badges
-  show open comments and the build state.
+  show open flags and the build state.
 - **Plot panel** (left), after Tecplot's Plot sidebar:
   - *View*: Side by side, In vivo reference, or Model. A probe mark (magenta crosshair) is drawn in every
     panel, so a point probed in one view shows in the other. *Link cameras* (side by side only).
   - *Snap to orientation view*: X/Z, X/Y, Y/Z, isometric, Fit.
-  - *Show zone layers*: Centerlines, Body, Flags, and *Color* by label (A red, V blue, C grey, unlabelled
-    slate), by diameter (viridis) or one colour per segment (good for seeing wrong connections).
+  - *View Controls*. *In-Vivo*: the TIFF slice (at the section position), the 3D raw STL mesh (with its opacity), or both.
+    *MyModel*: Centerlines, Body, Flags (the human's flags and the orange marks on segments the agent flagged), and
+    *Color* by label (A red, V blue, C grey, unlabelled slate), by diameter (viridis) or one colour per segment
+    (good for seeing wrong connections).
   - *Show effects*: *Translucency* makes the body see-through (the slider sets how much).
   - *Section view*: clips all panels to an axis-aligned slab; along the stack axis it also moves the stack
     slice and shows the slice number.
@@ -40,9 +42,8 @@ up live: the page listens for file changes and reloads only the piece that chang
 | Section | What it shows |
 | --- | --- |
 | **Pipeline stages** | The stage checklist (`stages/stages.json`); the eye shows a stage in the model panel. |
-| **In vivo reference** | The reference items with show/hide and opacity. |
 | **Probe** | The last probed point, by a click or by X/Y/Z typed here (µm, model frame), like Tecplot's Probe At. |
-| **Comments** | All comments with status, agent replies, reply box, resolve / reopen. |
+| **Flags** | Notes for the agent (`review/comments.json`). While this panel is open the cursor is a flag: click the model, the reference or a slice to plant one, write the note beside it, Enter saves. The list shows each flag with its status, agent replies, reply box, resolve / reopen. Yellow is open, light blue is answered by the agent. |
 | **Domain** | Edit domain min/max, L* (µm), grid dx or NX, surface mesh size. The box is drawn live in both panels (orange). Shows L/dx per axis, whether it is whole, L/L*. Save writes `case.json` (PUT /api/case). |
 | **Build** | Pick the folder to save the model in (*Browse…* lists the folders on this computer; saved as `output_dir` in `case.json`), start the full build in the background (`node mvcad.mjs build <case> --background`), see its state, the outputs and the log. |
 
@@ -55,8 +56,9 @@ Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits
 centerline point within 9 px), giving the point, segment id, label, local diameter, junction, flag.
 Click the reference: the surface or the stack plane (with pixel and intensity) and the nearest model
 segment within 25 µm. Click a slice: the image pixel, intensity and nearest segment. A typed point gives the
-nearest segment at any distance and the image pixel when the point is inside the stack. *Comment here*
-saves a comment with the stage, view, panel, segment and camera, and a pin appears in every panel.
+nearest segment at any distance and the image pixel when the point is inside the stack. *Flag here*
+plants a flag at the probed point. A flag is saved with the stage, view, panel, segment and camera, and shows in
+every panel.
 
 ## The body preview (speed over exactness)
 
@@ -178,6 +180,7 @@ from the same origin, so it can use the API and the viewer's modules without any
 | --- | --- |
 | `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getComments/postComment/patchComment/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
 | `lib/centerlines.js` | `parseCenterlines(json)`, `buildLines(cl, opts)`, `buildBody(cl, opts)`, `segmentColorer`, `pickBody`, `pickNearestPoint`, `nearestOnCenterline`, `segmentsBox`, `segmentMidpoint`, `LABEL_COLORS`, `setLabelTheme(dark)` |
+| `lib/flag.js` | `drawFlag(ctx, x, y, size, color)`, `flagCursor(color)`, `flagIcon(color)` |
 | `lib/slice.js` | `sliceSections(cl, axis, value)` (cross-section circles), `SliceView` (2D slice canvas with overlay, zoom, probe), `SLICE_COLORS` |
 | `lib/viewport.js` | `Viewport` (renderer, ortho camera z-up, orbit controls, clip slab, domain box, pins, `fit`, `view`, `flyTo`, `getCamera/setCamera`, `setTheme`, `scaleBar`), `linkCameras(a, b)` |
 

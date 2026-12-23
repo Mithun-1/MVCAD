@@ -118,7 +118,9 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     assert.ok(probe?.segment !== undefined, 'a click on the model gives a segment');
     assert.equal(probe.panel, 'model');
     assert.equal(probe.position.length, 3);
+    // "Flag here" plants a flag at the probed point and opens its note
     await page.click('#probe-comment');
+    assert.ok(await page.isVisible('#flag-note'));
     await page.fill('#comment-text', 'e2e: is this junction real?');
     await page.click('#comment-save');
     await page.waitForFunction(() => window.__mvcad.state.comments.some((c) => c.text === 'e2e: is this junction real?'));
@@ -127,7 +129,27 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     assert.equal(saved.stage, stageId);
     assert.equal(saved.status, 'open');
     assert.ok(saved.camera?.position);
+    assert.equal(await page.isVisible('#flag-note'), false);
     await shot(page, '03_probe_comment.png');
+
+    // Flags panel open: the cursor is a flag and a click plants one instead of probing
+    assert.equal(await state(page, 's.panel'), 'comments');
+    assert.match(await page.locator('#right-host canvas').evaluate((c) => getComputedStyle(c).cursor), /url\(.*crosshair/);
+    const [px, py] = await page.evaluate((p) => window.__mvcad.right.project(p), probe.position);
+    await page.mouse.click(box.x + px, box.y + py + 2);
+    await page.waitForFunction(() => window.__mvcad.state.draft);
+    assert.deepEqual(await state(page, 's.probe'), probe, 'the probe stays where it was');
+    assert.deepEqual(await page.evaluate(() => [window.__mvcad.left, window.__mvcad.right].map((vp) => vp.pins.userData.items.some((i) => i.draft))), [true, true]);
+    assert.ok(await page.evaluate(() => document.activeElement.id === 'comment-text'));
+    await page.keyboard.press('Escape');
+    assert.equal(await state(page, 's.draft'), null);
+    await page.mouse.click(box.x + px, box.y + py + 2);
+    await page.keyboard.type('e2e: second flag');
+    await shot(page, '03b_flag_note.png');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.__mvcad.state.comments.some((c) => c.text === 'e2e: second flag'));
+    await page.click('#ribbon [data-panel="stages"]');
+    assert.doesNotMatch(await page.locator('#right-host canvas').evaluate((c) => getComputedStyle(c).cursor), /url/);
 
     // the probe mark shows in every panel
     const marks = await page.evaluate(() => [window.__mvcad.left, window.__mvcad.right].map((vp) => vp.probeMarker.userData.items.length));
@@ -141,6 +163,27 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await setLayers(page, 'both');
     assert.equal(await state(page, 's.display.translucent'), true);
     await page.selectOption('#color-select', 'label');
+
+    // View Controls: Flags hides the flags; In-Vivo picks the TIFF slice, the mesh or both
+    const pins = () => page.evaluate(() => window.__mvcad.right.pins.userData.items.length);
+    const planted = await pins();
+    assert.ok(planted >= 2);
+    await page.setChecked('#show-flags', false);
+    assert.equal(await pins(), 0);
+    await page.setChecked('#show-flags', true);
+    assert.equal(await pins(), planted);
+    if (demo) {
+      const refs = () => page.evaluate(() => window.__mvcad.left.shown.map((v) => v.kind).join());
+      assert.equal(await refs(), 'mesh,stack');
+      await page.setChecked('#ref-mesh', false);
+      await page.waitForFunction(() => window.__mvcad.left.shown.map((v) => v.kind).join() === 'stack');
+      await shot(page, '04b_tiff_slice.png');
+      await page.setChecked('#ref-mesh', true);
+      await page.setChecked('#ref-stack', false);
+      await page.waitForFunction(() => window.__mvcad.left.shown.map((v) => v.kind).join() === 'mesh');
+      await page.setChecked('#ref-stack', true);
+      await page.waitForFunction(() => window.__mvcad.left.shown.length === 2);
+    } else assert.ok(await page.isDisabled('#ref-stack'));
 
     // view drop-down: one panel or side by side
     await page.selectOption('#view-select', 'model');
@@ -198,6 +241,13 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
       await openView('spot_A_slice');
       await page.waitForFunction(() => window.__mvcad.state.page === 'slice');
       await shot(page, '09_view_slice_overlay.png');
+      // flags can be planted on the slice too
+      await page.click('#ribbon [data-panel="comments"]');
+      await page.locator('#slice-host canvas').click({ position: { x: 200, y: 500 } });
+      assert.equal(await state(page, 's.draft?.panel'), 'slice');
+      assert.ok(await page.isVisible('#left-panel #flag-note'));
+      await page.keyboard.press('Escape');
+      await page.click('#ribbon [data-panel="stages"]');
       // the link of a page-only view leads to its page
       const tab = await browser.newPage();
       await tab.goto(`${server.url}#/view/diameters`);
@@ -218,7 +268,7 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     assert.equal(JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8')).name, 'Renamed case');
 
     // a typed point, like Tecplot's Probe At
-    await page.click('#ribbon [data-panel="refs"]'); // pressing the open panel's button would close it
+    await page.click('#ribbon [data-panel="build"]'); // pressing the open panel's button would close it
     await page.click('#ribbon [data-panel="probe"]');
     assert.equal(await state(page, 's.panel'), 'probe');
     const target = await page.evaluate(() => { const b = window.__mvcad.state.case.domain; return b.max.map((v, k) => Math.round((v + b.min[k]) / 2)); });

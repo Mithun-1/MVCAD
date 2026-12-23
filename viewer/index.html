@@ -29,11 +29,10 @@
         <div class="ribbon" id="ribbon" role="toolbar" aria-label="Panels">
           <div class="ribbon-group" data-group="model">
             <button class="ribbon-button" type="button" data-panel="stages" aria-pressed="false" title="Pipeline stages: the build steps, pick one to show"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5 2.5-2.5"/></svg><span class="ribbon-label">Stages</span></button>
-            <button class="ribbon-button" type="button" data-panel="refs" aria-pressed="false" title="In vivo reference: Reference STL and Z stack"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5z"/><path d="m3 13 9 5 9-5"/></svg><span class="ribbon-label">Reference</span></button>
           </div>
           <div class="ribbon-group" data-group="inspect">
             <button class="ribbon-button" type="button" data-panel="probe" aria-pressed="false" title="Probe: click a view or type a point"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/></svg><span class="ribbon-label">Probe</span></button>
-            <button class="ribbon-button" type="button" data-panel="comments" aria-pressed="false" title="Review comments for the agent"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5z"/><path d="M8 9h8M8 12h5"/></svg><span class="ribbon-label">Comments</span><span class="ribbon-badge" id="comments-count"></span></button>
+            <button class="ribbon-button" type="button" data-panel="comments" aria-pressed="false" title="Flags: click the model to plant a flag with a note for the agent"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h14l-3.5 4.5L19 13H5"/></svg><span class="ribbon-label">Flags</span><span class="ribbon-badge" id="comments-count"></span></button>
           </div>
           <div class="ribbon-group" data-group="case">
             <button class="ribbon-button" type="button" data-panel="domain" aria-pressed="false" title="Computational domain, L*, grid and mesh size"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="m4 7.5 8 4.5 8-4.5M12 12v9"/></svg><span class="ribbon-label">Domain</span></button>
@@ -62,17 +61,28 @@
               <button type="button" data-view="iso" title="Isometric view"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path d="M15 16V5M15 16l-9 6M15 16l9 6" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="17" y="10" font-size="8" fill="currentColor">Z</text><text x="3" y="18" font-size="8" fill="currentColor">X</text><text x="22" y="18" font-size="8" fill="currentColor">Y</text></svg></button>
               <button type="button" data-view="fit" class="snap-fit" title="Fit the domain">Fit</button>
             </div>
-            <h3>Show zone layers</h3>
-            <label class="check"><input type="checkbox" id="layer-lines" checked /> Centerlines</label>
-            <label class="check"><input type="checkbox" id="layer-body" checked /> Body</label>
-            <label class="check"><input type="checkbox" id="show-flags" checked /> Flags</label>
-            <label class="plot-field">Color
-              <select class="plot-select" id="color-select">
-                <option value="label">Label (A red, V blue, C grey)</option>
-                <option value="diameter">Diameter</option>
-                <option value="segment">Segment (one colour each)</option>
-              </select>
-            </label>
+            <h3>View Controls</h3>
+            <fieldset class="plot-group">
+              <legend>In-Vivo</legend>
+              <label class="check" title="The stack slice at the section position"><input type="checkbox" id="ref-stack" /> TIFF slice</label>
+              <div class="plot-line">
+                <label class="check" title="The surface extracted from the stack"><input type="checkbox" id="ref-mesh" /> 3D raw STL mesh</label>
+                <input type="range" id="ref-opacity" min="0.05" max="1" step="0.05" aria-label="Opacity of the mesh" title="Opacity of the mesh" />
+              </div>
+            </fieldset>
+            <fieldset class="plot-group">
+              <legend>MyModel</legend>
+              <label class="check"><input type="checkbox" id="layer-lines" checked /> Centerlines</label>
+              <label class="check"><input type="checkbox" id="layer-body" checked /> Body</label>
+              <label class="check" title="Your flags, and the orange marks on vessels the agent is unsure of"><input type="checkbox" id="show-flags" checked /> Flags</label>
+              <label class="plot-field">Color
+                <select class="plot-select" id="color-select">
+                  <option value="label">Label (A red, V blue, C grey)</option>
+                  <option value="diameter">Diameter</option>
+                  <option value="segment">Segment (one colour each)</option>
+                </select>
+              </label>
+            </fieldset>
             <h3>Show effects</h3>
             <div class="plot-line">
               <label class="check" title="See through the model body"><input type="checkbox" id="translucency" /> Translucency</label>
@@ -145,10 +155,6 @@
             <div class="panel-heading"><h2>Pipeline stages</h2><span class="muted small" id="stages-note"></span></div>
             <ol class="stage-list" id="stage-list"></ol>
           </section>
-          <section class="side-panel hidden" data-panel="refs" id="panel-refs">
-            <div class="panel-heading"><h2>In vivo reference</h2></div>
-            <ul class="ref-list" id="ref-list"></ul>
-          </section>
           <section class="side-panel hidden" data-panel="probe" id="panel-probe">
             <div class="panel-heading"><h2>Probe</h2><span class="muted small">µm</span></div>
             <form class="probe-at" id="probe-at" title="Type a point in the model frame (µm)">
@@ -160,7 +166,7 @@
             <div class="probe-body" id="probe-body"></div>
           </section>
           <section class="side-panel hidden" data-panel="comments" id="panel-comments">
-            <div class="panel-heading"><h2>Comments</h2><div class="segmented small" id="comment-filter">
+            <div class="panel-heading"><h2>Flags</h2><div class="segmented small" id="comment-filter">
                 <button data-value="open" class="active">Open</button>
                 <button data-value="all">All</button>
               </div>

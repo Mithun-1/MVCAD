@@ -59,7 +59,7 @@ background process, because it keeps running; it opens the browser unless you pa
    faces. One view per spot, with a camera, a clip slab or a slice index, and highlighted segments. Explain
    in `notes` what you want them to judge. Custom pages go in `views/<id>/index.html`. The viewer has no list of
    views: give the human the links (`http://127.0.0.1:5180/#/view/<id>`), the few that matter most first.
-5. **Read the review.** Read `review/comments.json` and work on every comment with `status: "open"`.
+5. **Read the review.** The human plants flags with notes in the viewer. Read `review/comments.json` and work on every comment with `status: "open"`.
    Each has a model-frame `position`, the `stage`, `view` and often the `segment` it was made on.
    Fix the cause in the pipeline (an edit file, a changed parameter), never by patching an output by hand.
    Rebuild the affected stages.

@@ -470,6 +470,30 @@ code {
   font-weight: 500;
   color: var(--muted);
 }
+.plot-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.plot-group legend {
+  padding: 0 0 5px;
+  font-weight: 600;
+}
+.plot-group + .plot-group {
+  margin-top: 5px;
+}
+.plot-group :is(.plot-field, .plot-line) {
+  align-self: stretch;
+}
+.check:has(:disabled) {
+  cursor: default;
+  color: var(--muted);
+}
 .plot-select {
   width: 100%;
   height: 28px;
@@ -874,7 +898,6 @@ code {
 
 /* ---------- lists in the right panel ---------- */
 .stage-list,
-.ref-list,
 .comment-list,
 .folder-list,
 .output-list {
@@ -972,44 +995,7 @@ code {
     animation: none;
   }
 }
-/* references */
-.ref-row {
-  display: grid;
-  grid-template-columns: 13px 10px minmax(0, 1fr);
-  align-items: center;
-  gap: 5px 8px;
-  padding: 6px;
-}
-.ref-row .swatch {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-}
-.ref-row .ref-meta,
-.ref-row .ref-error,
-.ref-opacity {
-  grid-column: 3;
-  font-size: 12px;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.ref-row .ref-error {
-  color: var(--bad);
-}
-.ref-opacity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.ref-opacity input[type='range'] {
-  flex: 1;
-  min-width: 0;
-}
-.ref-opacity output {
-  width: 3.2em;
-  text-align: right;
-}
-/* ---------- probe and comments ---------- */
+/* ---------- probe and flags ---------- */
 .probe-body {
   padding: 2px 14px 12px;
 }
@@ -1088,18 +1074,12 @@ code {
   align-items: center;
   gap: 6px;
 }
-.comment-form .form-meta {
-  color: var(--muted);
-}
-:is(.comment-form, .reply-form) textarea {
+.reply-form textarea {
   display: block;
   width: 100%;
   min-height: 44px;
   margin: 6px 0;
   resize: vertical;
-}
-.comment-form textarea {
-  min-height: 70px;
 }
 .comment-item {
   padding: 8px 6px;
@@ -1161,27 +1141,51 @@ code {
 .comment-actions {
   margin-top: 7px;
 }
-.chip:not(.ribbon-badge),
-.state-chip {
+.flag-status {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   font-weight: 600;
-  color: var(--muted);
+  color: var(--ink);
+}
+/* planting: the cursor is the flag, its arrow tip is the point (js/app.js) */
+body.flagging :is(.canvas-host, .slice-host) canvas {
+  cursor: var(--flag-cursor) !important;
+}
+.flag-note {
+  position: absolute;
+  z-index: 10;
+  width: 230px;
+  max-width: calc(100% - 16px);
+  padding: 8px;
+  background: var(--pane);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.flag-note textarea {
+  display: block;
+  width: 100%;
+  margin-bottom: 7px;
+  resize: none;
+  line-height: 1.45;
+}
+.flag-note .small {
+  margin-left: auto;
 }
 .state-chip {
-  min-width: 0;
   flex: 0 1 auto;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.chip:not(.ribbon-badge).open {
-  color: var(--bad);
-}
-.chip:not(.ribbon-badge).addressed,
 .state-chip.running {
   color: var(--info);
 }
-.chip:not(.ribbon-badge).resolved,
 .state-chip.done {
   color: var(--ok);
 }

@@ -10,6 +10,9 @@
 // the circles where each span's swept sphere meets the plane, sampled along the span.
 import { loadImage } from './case.js';
 import { FLAG_COLOR, nearestOnCenterline } from './centerlines.js';
+import { drawFlag, FLAG_BOX, FLAG_CLOTH } from './flag.js';
+
+const FLAG_PX = 22;
 
 // Returns { circles: Float32Array [x,y,z,r,...] in model µm (on the plane), seg: Int32Array, dots: Int32Array point indices in the slab }
 export function sliceSections(cl, axis, value, { slab = 0, step = 0.5 } = {}) {
@@ -64,7 +67,7 @@ const colorOf = (s, highlight) =>
 
 // A 2D slice viewer: image + cross-sections + dots + pins, with wheel zoom, drag pan and click probing.
 export class SliceView {
-  constructor(host, { onProbe, onPin } = {}) {
+  constructor(host, { onProbe, onPin, onDraw } = {}) {
     this.host = host;
     this.canvas = document.createElement('canvas');
     this.canvas.className = 'slice-canvas';
@@ -87,6 +90,7 @@ export class SliceView {
     this.pan = [0, 0];
     this.onProbe = onProbe;
     this.onPin = onPin;
+    this.onDraw = onDraw; // after each drawing, so overlays can follow
     this.sections = null;
     this.drawPending = false;
     new ResizeObserver(() => this.resize()).observe(host);
@@ -169,6 +173,11 @@ export class SliceView {
     return { ox: bx + this.pan[0], oy: by + this.pan[1] };
   }
   // image pixel (col,row) -> css px on the canvas (pixel centers at integer coordinates)
+  // a model point on the canvas, px
+  project(position) {
+    const [c, r] = this.frame.toImage(position);
+    return this.toScreen(c, r);
+  }
   toScreen(c, r) {
     const s = this.fitScale() * this.zoom;
     const { ox, oy } = this.origin();
@@ -398,7 +407,7 @@ export class SliceView {
       this.frame.toImage(pin.position, tmp);
       if (Math.abs(tmp[2] - this.index) * this.frame.sliceStep > near + 4) continue;
       const [x, y] = this.toScreen(tmp[0], tmp[1]);
-      drawPin(ctx, x, y, pin.color, pin.selected);
+      drawFlag(ctx, x, y, FLAG_PX, pin.color);
     }
     if (this.probe) {
       this.frame.toImage(this.probe, tmp);
@@ -424,7 +433,7 @@ export class SliceView {
     const len = nice / umPerPx;
     ctx.fillStyle = '#ffffffcc';
     ctx.fillRect(this.cssW - 16 - len, this.cssH - 22, len, 3);
-    ctx.font = '600 10px DM Sans, system-ui, sans-serif';
+    ctx.font = "600 10px 'IBM Plex Sans', system-ui, sans-serif";
     ctx.textAlign = 'right';
     ctx.fillText(`${nice} µm`, this.cssW - 16, this.cssH - 28);
     ctx.textAlign = 'left';
@@ -432,19 +441,21 @@ export class SliceView {
       ctx.fillStyle = '#ff9f9f';
       ctx.fillText(this.image.error, 14, 20);
     }
+    this.onDraw?.();
   }
   click(e) {
     if (!this.frame) return;
     const rect = this.canvas.getBoundingClientRect();
     const x = e.clientX - rect.left,
       y = e.clientY - rect.top;
-    // pins first
-    const tmp = [0, 0, 0];
+    // flags first
+    const tmp = [0, 0, 0],
+      k = FLAG_PX / FLAG_BOX;
     for (const pin of this.pins) {
       this.frame.toImage(pin.position, tmp);
       if (Math.abs(tmp[2] - this.index) * this.frame.sliceStep > this.frame.sliceStep * 1.5 + 4) continue;
       const [px, py] = this.toScreen(tmp[0], tmp[1]);
-      if (Math.hypot(px - x, py - 6 - y) < 9) return this.onPin?.(pin);
+      if (Math.hypot(px + FLAG_CLOTH[0] * k - x, py + FLAG_CLOTH[1] * k - y) < 9) return this.onPin?.(pin);
     }
     const [c, r] = this.toImage(x, y);
     const position = this.frame.toModel(c, r, this.index);
@@ -454,28 +465,6 @@ export class SliceView {
       const near = nearestOnCenterline(this.cl, { x: position[0], y: position[1], z: position[2] }, Math.max(15, 12 / s));
       if (near) info.nearest = near;
     }
-    this.probe = position;
-    this.draw();
     this.onProbe?.(info);
   }
-}
-
-function drawPin(ctx, x, y, color, selected) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.bezierCurveTo(-2, -5, -7, -7, -7, -12);
-  ctx.arc(0, -12, 7, Math.PI, 0);
-  ctx.bezierCurveTo(7, -7, 2, -5, 0, 0);
-  ctx.fillStyle = color;
-  ctx.fill();
-  ctx.lineWidth = selected ? 2.5 : 1.2;
-  ctx.strokeStyle = selected ? '#ffe600' : '#fff';
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(0, -12, 2.4, 0, Math.PI * 2);
-  ctx.fillStyle = '#fff';
-  ctx.fill();
-  ctx.restore();
 }
