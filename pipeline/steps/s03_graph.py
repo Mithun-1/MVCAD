@@ -1,8 +1,9 @@
 """Step 2b + 3 (guide steps 2-3): skeleton -> clean vessel graph, with the review edits applied.
 
-    python -m pipeline.steps.s03_graph CASE [--upto 22_plus.json] [--no-edits]
+    python -m pipeline.steps.s03_graph CASE [--upto 22_plus.json] [--no-edits] [--no-bridge]
 
-Merges duplicate junctions and paths, drops small triangles and spurs, applies every edits/NN_*.json in name order
+Merges duplicate junctions and paths, drops small triangles and spurs. In a raw stack, joins loose ends across short
+gaps where the image shows vessel all the way (pipeline/bridge.py; the paths are kept in work/joins.npz). Then applies every edits/NN_*.json in name order
 (see pipeline/edits.py for the edit kinds), cleans again, then removes dead ends (free ends that do not leave
 through a face) until none is left and drops pieces with fewer than two openings or under 60 um.
 Writes work/net.npz and stage 03_graph; removed dead ends are shown flagged ("removed: dead end").
@@ -15,9 +16,10 @@ from collections import Counter
 import networkx as nx
 import numpy as np
 
+from .. import bridge as br
 from .. import edits as ed
 from .. import netgraph as ng
-from ..common import Case, Log, load, load_volume, mc, plen, save, step_main
+from ..common import Case, Log, load, load_volume, mc, plen, save, step_main, volume_info
 
 ID, TITLE = '03_graph', 'Vessel graph (cleaned, edits applied)'
 
@@ -25,6 +27,28 @@ ID, TITLE = '03_graph', 'Vessel graph (cleaned, edits applied)'
 def add_args(ap):
     ap.add_argument('--upto', help='apply edit files up to and including this name')
     ap.add_argument('--no-edits', action='store_true')
+    ap.add_argument('--no-bridge', action='store_true', help='raw stacks: do not join loose ends across short gaps')
+
+
+def start_graph(case, edt, image, joining, log):
+    """the simplified raw graph with its gaps joined -> (graph, number of joins). It does not depend on the edits, so
+    it is kept in work/net_start.npz for the next audit round"""
+    raw, kept = case.w('skel_raw.npz'), case.w('net_start.npz')
+    key = [br.VERSION, bool(joining)] + [case.w(f).stat().st_mtime_ns for f in ('skel_raw.npz', 'image.npy', 'mask.npy', 'edt.npy')]
+    if kept.exists():
+        d = load(kept)
+        if d.get('key') == key:
+            log('start graph from work/net_start.npz')
+            return ng.Net.from_dict(d), d['joins']
+    G = ng.simplify(ng.Net.from_dict(load(raw)), edt, log)
+    joins = []
+    if joining:
+        joins = br.bridge(G, edt, image, np.load(case.w('mask.npy'), mmap_mode='r'), log)
+        save(case.w('joins.npz'), dict(paths=[P for P, _ in joins] or [np.zeros((0, 3))], signal=np.array([s for _, s in joins])))
+        G = ng.simplify(G, edt, log)
+    d = dict(G.to_dict(), key=key, joins=len(joins))
+    save(kept, d)
+    return ng.Net.from_dict(d), len(joins)
 
 
 def run(case: Case, args=None):
@@ -33,8 +57,8 @@ def run(case: Case, args=None):
     with mc.stage(case.dir, ID, TITLE, keep=False) as st:
         edt, image = load_volume(case, 'edt', 'image')
         ng.configure(edt.shape)
-        G = ng.Net.from_dict(load(case.w('skel_raw.npz')))
-        G = ng.simplify(G, edt, log)
+        joining = volume_info(case).get('mode') == 'raw' and not getattr(args, 'no_bridge', False)
+        G, njoins = start_graph(case, edt, image, joining, log)
         files = [] if getattr(args, 'no_edits', False) else case.edit_files(getattr(args, 'upto', None))
         E = [(f.name, e) for f in files for e in ed.load_file(f, fr)]
         log('edit files', [f.name for f in files], 'edits', len(E))
@@ -60,7 +84,7 @@ def run(case: Case, args=None):
         data = mc.centerlines_from_polylines(pl, ids=list(range(len(pl))), ends=ends, flags=flags, openings=ops)
         st.centerlines(data, nodes=len(G.N), edges=len(G.E), length_mm=round(G.length_mm(), 2), openings=len(ex),
                        dead_ends_removed=len(cuts), dead_end_mm=round(sum(plen(P) for P in cuts) / 1000, 3),
-                       pieces=len(comps), edits_applied=napplied, edits_failed=len(failed),
+                       gaps_joined=njoins, pieces=len(comps), edits_applied=napplied, edits_failed=len(failed),
                        junctions_4plus=sum(v for k, v in deg.items() if k >= 4))
         if failed:
             st.notes('%d edits did not apply (see work/log.txt): %s' % (len(failed), '; '.join(f'{s}:{e.get("op")}' for s, e in failed[:8])))

@@ -178,6 +178,10 @@ The mask is upsampled twice, smoothed and thinned, so one lumen gives one path. 
 of constant cross-section; step 02 checks that every thick part of the mask lies near the skeleton and retries
 when it does not (stat `lost_mask_parts`).
 
+In a raw stack, step 03 first joins loose ends across short gaps (a dim stretch, or a break from the thinning) when the
+image shows vessel all the way: up to 20 µm ahead, signal at least 3 times the tissue noise on the whole path. Without
+it one small gap takes out the whole capillary behind it. Skip it with `--no-bridge`; the paths are in `work/joins.npz`.
+
 Step 03 merges duplicate junctions, removes dead ends, assigns open ends to faces and drops pieces with fewer than
 two openings or under 60 µm. A dead end carries no flow, so it must connect, leave through a face, or go: the
 stage shows every removed dead end flagged, so the reviewer can say which ones were real vessels that need a
