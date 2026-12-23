@@ -86,6 +86,11 @@ parse 0.1 s, graph 0.08 s, lines 0.25 s, body 0.18 s), reading a point 18 ms (bo
 model view of 475 x 800 at twice the pixels, on the CPU renderer: 0.5 s while moving, 0.7 s lines, 1.1 s lines and body.
 A real GPU is many times faster; those numbers are not measured here.
 
+**Big cases (about 1 mm³).** The reference surface of the whole box has to be coarse to stay light, and then the
+capillaries vanish from it. Step 01 therefore also writes the full surface in tiles (`reference/mask_tiles/`, kind
+`tiles`, one GLB per 124 µm cube). Turn on *Section view* with a slab of at most 150 µm: the tiles the slab cuts load
+(nearest the view centre first, at most 6 M triangles) and replace the coarse surface until the section is off.
+
 ## Case files the viewer reads
 
 The contract is in `AGENTS.md` / the kit spec: `case.json`, `reference/references.json`,

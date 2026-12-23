@@ -140,6 +140,19 @@ The left view shows these, in green unless an item sets its own `color`. Surface
 Keep them light (a few hundred thousand
 triangles); they are for looking, not for measuring.
 
+### reference/<id>/tiles.json (big stacks)
+
+At about 1 mm³ a whole-box surface within that budget loses the capillaries, so step 01 also writes the full-detail
+surface in tiles (`mc.write_mask_tiles`): item `{ "id": "mask_tiles", "kind": "tiles", "file": "mask_tiles/tiles.json" }`.
+
+```json
+{ "tile_voxels": 124, "block_voxels": 2, "overview": "mask_surface", "max_slab_um": 150, "max_triangles": 6000000,
+  "triangles": 17500000, "tiles": [ { "file": "t_0_0_0.glb", "min": [10, 10, 886], "max": [134, 134, 1010], "triangles": 31000 } ] }
+```
+
+The viewer loads tiles only while the Section view is on with a slab at most `max_slab_um` thick: the tiles the slab
+cuts, nearest the view centre first, up to `max_triangles`. Meanwhile it hides the `overview` item.
+
 ### reference/stack/stack.json
 
 ```json

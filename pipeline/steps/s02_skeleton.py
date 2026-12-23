@@ -38,7 +38,7 @@ def lost_parts(sk, mask, edt, margin=2.5, min_vox=60):
     if not len(S):
         return [int(mask.sum())]
     Rs = edt[tuple(np.clip(np.round(S).astype(int), 0, np.array(edt.shape) - 1).T)]   # vessel radius at the skeleton
-    d, i = cKDTree(S).query(V, distance_upper_bound=40)
+    d, i = cKDTree(S).query(V, distance_upper_bound=40, workers=-1)
     far = ~np.isfinite(d) | (d > Rs[np.minimum(i, len(S) - 1)] + margin)
     F = np.zeros(mask.shape, bool)
     F[tuple(V[far].T)] = True

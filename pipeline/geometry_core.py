@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+import itertools
+
 import numpy as np
 from scipy import ndimage as ndi
 from scipy.spatial import cKDTree
@@ -259,9 +261,9 @@ class Geo:
             t = cKDTree(X[sm])
             for c in range(0, len(big), 4000):
                 q = big[c:c + 4000]
-                L = t.query_ball_point(X[q], R[q] + min(hi, R[sm].max()) + gap + slack)
+                L = t.query_ball_point(X[q], R[q] + min(hi, R[sm].max()) + gap + slack, workers=-1)
                 i = np.repeat(q, [len(l) for l in L])
-                j = sm[np.concatenate([np.array(l, int) for l in L])] if len(i) else np.empty(0, int)
+                j = sm[np.fromiter(itertools.chain.from_iterable(L), np.int64, len(i))] if len(i) else np.empty(0, int)
                 d = np.linalg.norm(X[i] - X[j], axis=1)
                 k = (d < R[i] + R[j] + gap + slack) & ((R[j] < R[i]) | ((R[j] == R[i]) & (j < i)) | ((R[j] >= lo) & (R[i] > R[j]))) & (i != j)
                 out.append(np.c_[i[k], j[k]])

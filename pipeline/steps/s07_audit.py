@@ -349,7 +349,7 @@ class Audit:
         P = np.vstack(P)
         R = np.concatenate(R)
         V = np.argwhere(self.M)
-        d, i = cKDTree(P).query(V)
+        d, i = cKDTree(P).query(V, workers=-1)
         far = d > R[i] + margin
         F = np.zeros(self.M.shape, bool)
         F[tuple(V[far].T)] = 1
