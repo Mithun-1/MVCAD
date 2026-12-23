@@ -10,7 +10,15 @@
 // connections at a glance, at 15k segments / 1M points, not to be the real surface.
 import * as THREE from '../vendor/three.module.min.js';
 
-export const LABEL_COLORS = { A: '#c8453b', V: '#2f6fc0', C: '#8d99a6', null: '#55697c' };
+const LABEL_THEMES = {
+  light: { A: '#d5362c', V: '#1f62c8', C: '#8f979c', null: '#5d6a74' },
+  dark: { A: '#ff4d42', V: '#3f8cff', C: '#cfd3d6', null: '#8fa3b5' },
+};
+// arteriole, venule, capillary, unlabelled. setLabelTheme swaps the values; recolour what is already built.
+export const LABEL_COLORS = { ...LABEL_THEMES.light };
+export function setLabelTheme(dark) {
+  Object.assign(LABEL_COLORS, dark ? LABEL_THEMES.dark : LABEL_THEMES.light);
+}
 export const FLAG_COLOR = '#ff8a24';
 export const HIGHLIGHT_COLOR = '#c0129f';
 const DEFAULT_RADIUS = 1.5;

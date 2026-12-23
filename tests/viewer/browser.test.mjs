@@ -82,6 +82,23 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.waitForFunction((id) => window.__mvcad.state.perf.stage?.id === id, stageId);
     await shot(page, '02_review_centerlines.png');
 
+    // dark by default; the theme button recolours the 3D views too
+    const look = () =>
+      page.evaluate(() => {
+        const { left, right } = window.__mvcad;
+        for (const vp of [left, right]) vp.renderNow();
+        const fog = (vp) => ({ color: vp.scene.fog.color.getHexString(), on: vp.scene.fog.far < 1e8 });
+        return { dark: document.body.classList.contains('theme-dark'), left: fog(left), right: fog(right), scale: document.querySelector('#right-scale').textContent };
+      });
+    const dark = await look();
+    assert.ok(dark.dark && dark.left.on && dark.right.on, 'far vessels fade in both views');
+    assert.match(dark.scale, /^[125]0* (µm|mm)$/);
+    await page.click('.theme-toggle');
+    const light = await look();
+    assert.ok(!light.dark && light.left.color !== dark.left.color && light.right.color !== dark.right.color, 'the 3D views follow the theme');
+    await shot(page, '02b_light.png');
+    await page.click('.theme-toggle');
+
     // probe: click the model until a segment is hit
     const box = await page.locator('#right-host canvas').boundingBox();
     let probe = null;
@@ -205,6 +222,19 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.waitForFunction((t) => window.__mvcad.state.probe?.typed && window.__mvcad.state.probe.position.join() === t.join(), target);
     assert.ok((await state(page, 's.probe')).segment !== undefined, 'Probe At names the nearest segment');
     await shot(page, '10b_probe_at.png');
+
+    // views titled "<kind> at [x, y, z]" are grouped, and a long group is cut short
+    await mkdir(join(caseDir, 'views'), { recursive: true });
+    for (let k = 0; k < 12; k++) {
+      const id = `spot_${String(k).padStart(2, '0')}`;
+      await writeFile(join(caseDir, 'views', `${id}.json`), JSON.stringify({ id, title: `H bridge at [${k}, 20, 30]`, layout: 'split', right: { source: `stage:${stageId}` } }));
+    }
+    await page.click('#ribbon [data-panel="check"]');
+    await page.waitForFunction(() => [...document.querySelectorAll('.check-kind')].some((e) => e.textContent === 'H bridge12'), null, { timeout: 15000 });
+    assert.equal(await page.locator('#view-list [data-view^="spot_0"], #view-list [data-view^="spot_1"]').count(), 8);
+    await page.click('.check-more button');
+    assert.equal(await page.locator('#view-list [data-view^="spot_0"], #view-list [data-view^="spot_1"]').count(), 12);
+    await shot(page, '10c_check_groups.png');
 
     // comments panel: resolve one
     await page.click('#ribbon [data-panel="comments"]');

@@ -537,16 +537,17 @@ def set_reference(case, id, kind, file, label=None, **extra) -> dict:
     return it
 
 
-def write_reference_mesh(case, id, vertices, faces, label=None, color='#d9a441', opacity=0.6, **extra) -> Path:
+def write_reference_mesh(case, id, vertices, faces, label=None, color=None, opacity=0.6, **extra) -> Path:
     path = Path(case) / 'reference' / f'{id}.stl'
     write_stl(path, vertices, faces)
-    set_reference(case, id, 'stl', path.name, label=label, color=color, opacity=opacity,
-                  triangles=int(len(faces)), **extra)
+    if color:  # without one the viewer uses its in vivo green
+        extra['color'] = color
+    set_reference(case, id, 'stl', path.name, label=label, opacity=opacity, triangles=int(len(faces)), **extra)
     return path
 
 
 def write_mask_reference(case, volume, voxel_to_model, id='mask_surface', label='Reference STL',
-                         level=0.5, max_triangles=300_000, smooth_sigma=0.0, color='#d9a441', opacity=0.6) -> Path:
+                         level=0.5, max_triangles=300_000, smooth_sigma=0.0, color=None, opacity=0.6) -> Path:
     """Mask (or soft mask) -> decimated surface STL in the model frame -> reference item."""
     V, F = surface_from_volume(volume, level=level, voxel_to_model=voxel_to_model, max_triangles=max_triangles,
                                smooth_sigma=smooth_sigma)

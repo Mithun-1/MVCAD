@@ -113,6 +113,7 @@ export function markerPoints(texture, size, { depthTest = false } = {}) {
     alphaTest: 0.2,
     depthTest,
     depthWrite: false,
+    fog: false,
   });
   const points = new THREE.Points(geometry, material);
   points.renderOrder = 20;
@@ -164,7 +165,12 @@ export class Viewport {
     this.camera.position.set(1, -1, 1);
     this.baseHeight = 200;
     this.makeControls(new THREE.Vector3());
-    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x52647d, 2.1));
+    // far vessels fade into the background (setTheme, updateFade); off until a theme is set
+    this.scene.fog = new THREE.Fog(0xffffff, 1e8, 1e9);
+    this.depthFade = true;
+    this.fade = null;
+    this.hemisphere = new THREE.HemisphereLight(0xffffff, 0x52647d, 2.1);
+    this.scene.add(this.hemisphere);
     const light = new THREE.DirectionalLight(0xffffff, 1.8);
     this.light = light;
     this.scene.add(light, light.target);
@@ -187,6 +193,8 @@ export class Viewport {
     this.axes = new THREE.AxesHelper(1);
     this.axes.setColors(0xc96765, 0x669473, 0x5984bd);
     this.axes.raycast = () => {};
+    this.axes.material.fog = false;
+    this.boxColor = 0x326fc0;
     this.overlay.add(this.axes);
     this.size = { width: 1, height: 1 };
     new ResizeObserver(() => this.resize()).observe(host);
@@ -290,10 +298,57 @@ export class Viewport {
     const dir = new THREE.Vector3().subVectors(this.camera.position, this.controls.target).normalize();
     this.light.position.copy(this.controls.target).addScaledVector(dir, 1000).addScaledVector(this.camera.up, 300);
     this.light.target.position.copy(this.controls.target);
+    this.updateFade();
     const t0 = performance.now();
     this.renderer.render(this.scene, this.camera);
     this.lastRenderMs = performance.now() - t0;
     for (const fn of this.listeners.render) fn(this);
+  }
+  // Colours that follow the page theme. fade: [start, end] of the depth fade as fractions of the model's depth.
+  setTheme({ background, box, ground, hemisphere, light, fade }) {
+    if (this.failed) return;
+    this.scene.fog.color.set(background);
+    this.hemisphere.groundColor.set(ground);
+    this.hemisphere.intensity = hemisphere;
+    this.light.intensity = light;
+    this.fade = fade;
+    this.boxColor = box;
+    this.domainBox?.material.color.set(box);
+    this.requestRender();
+  }
+  // Depth cue for the overview. It eases off when zoomed in, so a deep vessel under inspection keeps its
+  // colour, and is off in a section slab and whenever depthFade is false (colours that carry a value).
+  updateFade() {
+    const fog = this.scene.fog;
+    fog.near = 1e8;
+    fog.far = 1e9;
+    if (!this.fade || !this.depthFade || this.clip || !this.extent) return;
+    const { min, max } = this.extent;
+    const span = this.baseHeight / this.camera.zoom / (2 * this.radius);
+    const k = THREE.MathUtils.smoothstep(span, 0.25, 0.6);
+    if (k <= 0) return;
+    this.camera.updateMatrixWorld();
+    const v = new THREE.Vector3();
+    let near = Infinity,
+      far = -Infinity;
+    for (const x of [min.x, max.x])
+      for (const y of [min.y, max.y])
+        for (const z of [min.z, max.z]) {
+          const depth = -v.set(x, y, z).applyMatrix4(this.camera.matrixWorldInverse).z;
+          near = Math.min(near, depth);
+          far = Math.max(far, depth);
+        }
+    const depth = far - near;
+    fog.near = near + this.fade[0] * depth;
+    fog.far = fog.near + ((this.fade[1] - this.fade[0]) * depth) / k;
+  }
+  // A round length for a scale bar about maxPx wide: { um, px }
+  scaleBar(maxPx = 110) {
+    const px = this.size.height / (this.baseHeight / this.camera.zoom);
+    const raw = maxPx / px;
+    const base = 10 ** Math.floor(Math.log10(raw));
+    const um = base * (raw >= 5 * base ? 5 : raw >= 2 * base ? 2 : 1);
+    return { um, px: um * px };
   }
   // camera state in model µm: { target, position, up, height } (height = visible height in µm)
   getCamera() {
@@ -331,6 +386,7 @@ export class Viewport {
     const size = box.getSize(new THREE.Vector3());
     const radius = Math.max(1, size.length() / 2);
     this.radius = radius;
+    this.extent = box.clone();
     this.axes.scale.setScalar(Math.max(size.x, size.y, size.z) * 0.08);
     const dir = new THREE.Vector3()
       .fromArray(direction ? (Array.isArray(direction) ? direction : VIEW_DIRECTIONS[direction]) : this.camera.position.clone().sub(this.controls.target).normalize().toArray())
@@ -414,10 +470,11 @@ export class Viewport {
     }
     if (domain?.min && domain?.max) {
       const box = new THREE.Box3(new THREE.Vector3().fromArray(domain.min), new THREE.Vector3().fromArray(domain.max));
-      const helper = new THREE.Box3Helper(box, draft ? 0xe08a1e : 0x326fc0);
+      const helper = new THREE.Box3Helper(box, draft ? 0xe08a1e : this.boxColor);
       helper.material.transparent = true;
       helper.material.opacity = draft ? 0.95 : 0.55;
       helper.material.depthWrite = false;
+      helper.material.fog = false;
       helper.raycast = () => {};
       this.overlay.add(helper);
       this[key] = helper;
@@ -457,6 +514,7 @@ export function linkCameras(a, b) {
     if (!on || busy || from.failed || to.failed) return;
     busy = true;
     to.baseHeight = from.baseHeight;
+    to.extent = from.extent?.clone(); // the depth fade spans the same box in both views
     to.radius = from.radius;
     to.updateFrustum();
     to.setCamera(from.getCamera(), { silent: true });

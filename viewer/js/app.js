@@ -14,6 +14,7 @@ import {
   segmentsBox,
   diameterAtPoint,
   LABEL_COLORS,
+  setLabelTheme,
   FLAG_COLOR,
   HIGHLIGHT_COLOR,
 } from '../lib/centerlines.js';
@@ -103,7 +104,40 @@ app.right = right;
 for (const vp of viewports) {
   vp.visuals = new Map();
   vp.on('render', () => updatePerfStatus());
+  const bar = $(vp === left ? '#left-scale' : '#right-scale');
+  vp.on('render', () => {
+    const { um, px } = vp.scaleBar();
+    bar.classList.toggle('hidden', !vp.shown?.some((v) => v.group && !v.pending));
+    bar.style.width = `${px}px`;
+    bar.textContent = um >= 1000 ? `${um / 1000} mm` : `${Number(um.toPrecision(1))} µm`;
+  });
 }
+
+// ---------------------------------------------------------------- theme
+// The page colours are CSS tokens (styles.css); these are the colours inside the 3D views.
+const THEMES = {
+  light: { box: 0xb4babd, ground: 0x5a6468, hemisphere: 1.9, light: 1.9, fade: [0.25, 1.35], points: '#2f4b66', slice: 0x1b2a3a },
+  dark: { box: 0x4a5156, ground: 0x101416, hemisphere: 1.3, light: 2.3, fade: [0.05, 1.12], points: '#9fb4c8', slice: 0xdfe6ea },
+};
+const isDark = () => document.body.classList.contains('theme-dark');
+const theme = () => THEMES[isDark() ? 'dark' : 'light'];
+const token = (name) => getComputedStyle(document.body).getPropertyValue(name).trim();
+// Older cases carry the former default gold in references.json; that is not a chosen colour.
+const ownColor = (item) => (item.color && item.color.toLowerCase() !== '#d9a441' ? item.color : null);
+const refColor = (item) => ownColor(item) ?? token('--in-vivo');
+function applyTheme() {
+  setLabelTheme(isDark());
+  for (const vp of viewports) {
+    vp.setTheme({ ...theme(), background: token('--view') });
+    for (const v of vp.visuals.values()) v.retheme?.();
+  }
+}
+applyTheme();
+window.addEventListener('mvcad-theme', () => {
+  applyTheme();
+  refreshDisplay();
+  renderRefList();
+});
 
 // ---------------------------------------------------------------- loading
 const version = (rel) => state.fileVersion.get(rel) ?? 0;
@@ -340,7 +374,7 @@ async function buildVisual(vp, entry) {
     visual.timing = { ...(data.timing ?? {}), lines: t1 - t0, body: t2 - t1 };
     visual.flagged = data.cl.segments.filter((s) => s.flag);
   } else if (data.kind === 'mesh') {
-    const color = item.color ?? (type === 'stage' ? '#b8323a' : '#d9a441');
+    const color = type === 'stage' ? (item.color ?? '#b8323a') : refColor(item);
     const opacity = state.refOpacity[item.id] ?? item.opacity ?? 1;
     if (data.geometry.isBufferGeometry) {
       const material = new THREE.MeshLambertMaterial({ color, side: THREE.DoubleSide, clippingPlanes: clip });
@@ -348,6 +382,7 @@ async function buildVisual(vp, entry) {
       const mesh = new THREE.Mesh(data.geometry, material);
       group.add(mesh);
       visual.material = [material];
+      if (type !== 'stage') visual.retheme = () => material.color.set(refColor(item));
       visual.box = data.geometry.boundingBox.clone();
     } else {
       const scene = data.geometry.scene.clone(true);
@@ -373,15 +408,22 @@ async function buildVisual(vp, entry) {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.BufferAttribute(data.points, 3));
     geometry.computeBoundingBox();
-    const material = new THREE.PointsMaterial({ color: item.color ?? '#2f4b66', size: 2, sizeAttenuation: false, clippingPlanes: clip });
+    const material = new THREE.PointsMaterial({ color: item.color ?? theme().points, size: 2, sizeAttenuation: false, clippingPlanes: clip });
     group.add(new THREE.Points(geometry, material));
+    if (!item.color) visual.retheme = () => material.color.set(theme().points);
     visual.box = geometry.boundingBox.clone();
   } else if (data.kind === 'stack') {
     visual.frame = data.frame;
     visual.plane = makeSlicePlane(data.frame);
     group.add(visual.plane);
     visual.box = stackBox(data.frame);
-    group.add(new THREE.Box3Helper(visual.box, 0x9a8a5c));
+    const outline = new THREE.Box3Helper(visual.box, theme().box);
+    outline.material.fog = false;
+    group.add(outline);
+    visual.retheme = () => {
+      visual.plane.material.color.set(theme().slice);
+      outline.material.color.set(theme().box);
+    };
   } else if (data.kind === 'image') {
     visual.url = data.url;
   }
@@ -403,9 +445,9 @@ function makeSlicePlane(frame) {
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2));
   geometry.setIndex([0, 1, 2, 0, 2, 3]);
-  // The slice is drawn as ink: bright (vessel) pixels dark and opaque, the black background clear,
+  // The slice is drawn as ink: bright (vessel) pixels in ink (light in dark mode) and opaque, the black background clear,
   // so the surface behind the plane stays visible. The Slice page shows the raw image.
-  const material = new THREE.MeshBasicMaterial({ color: 0x1b2a3a, side: THREE.DoubleSide, transparent: true, opacity: 1, depthWrite: false });
+  const material = new THREE.MeshBasicMaterial({ color: theme().slice, side: THREE.DoubleSide, transparent: true, opacity: 1, depthWrite: false, fog: false });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.renderOrder = 5;
   mesh.userData.frame = frame;
@@ -461,7 +503,7 @@ async function updateSlicePlane(mesh, index) {
 function colorOptions() {
   return { mode: state.display.color, highlight: state.highlight.segments, showFlags: state.display.flags };
 }
-const colorKey = () => `${state.display.color}|${state.display.flags}|${[...state.highlight.segments].join(',')}`;
+const colorKey = () => `${isDark()}|${state.display.color}|${state.display.flags}|${[...state.highlight.segments].join(',')}`;
 function applyDisplay(visual) {
   if (visual.kind !== 'centerlines') return;
   const d = state.display;
@@ -577,7 +619,7 @@ function renderPanelChrome() {
   leftEmpty.classList.add('hidden');
   leftEmpty.classList.remove('error');
   if (state.page === 'slice') {
-    $('#left-kicker').textContent = 'SLICE';
+    $('#left-kicker').textContent = 'Slice';
     const frame = sliceFrame();
     $('#left-title').textContent = frame
       ? `${frame.virtual ? 'no stack, model only' : 'stack'} · slice ${state.sliceIndex + 1}/${frame.count} · ${frame.axis} = ${fmt.n(frame.sliceCoord(state.sliceIndex), 1)} µm`
@@ -586,7 +628,7 @@ function renderPanelChrome() {
     else if (state.stackError) emptyState(leftEmpty, 'Stack could not be read', state.stackError);
   } else {
     const src = state.leftSource;
-    $('#left-kicker').textContent = src.startsWith('stage') ? 'COMPARE STAGE' : 'IN VIVO REFERENCE';
+    $('#left-kicker').textContent = src.startsWith('stage') ? 'Compare stage' : 'In vivo';
     $('#left-title').textContent = (left.shown ?? []).map((v) => v.entry?.item?.label ?? v.entry?.item?.title ?? v.entry?.item?.id).join(' + ') || '';
     if (state.referencesError) {
       emptyState(leftEmpty, 'reference/references.json has a problem', state.referencesError);
@@ -609,8 +651,8 @@ function renderPanelChrome() {
   const img = $('#stage-image');
   img.classList.add('hidden');
   const stage = state.rightSource === 'stage' ? state.stages.find((s) => s.id === state.selectedStage) : state.stages.find((s) => `stage:${s.id}` === state.rightSource);
-  $('#right-kicker').textContent = 'MODEL';
-  $('#right-title').textContent = stage ? `${stage.title ?? stage.id} · ${stage.status ?? ''}` : '';
+  $('#right-kicker').textContent = 'Model';
+  $('#right-title').textContent = stage ? `${stage.title ?? stage.id}${stage.status && stage.status !== 'done' ? ` · ${stage.status}` : ''}` : '';
   if (state.stagesError) {
     emptyState(rightEmpty, 'stages/stages.json has a problem', state.stagesError);
     rightEmpty.classList.add('error');
@@ -643,11 +685,11 @@ function renderPanelChrome() {
         {
           class: s.id === state.selectedStage && state.rightSource === 'stage' ? 'selected' : '',
           dataset: { status: s.status ?? 'pending' },
-          title: `${s.id}${s.notes ? `\n${s.notes}` : ''}`,
+          title: `${stageLabel(s)}${s.notes ? `\n${s.notes}` : ''}`,
+          'aria-label': stageLabel(s),
           onclick: () => selectStage(s.id),
         },
-        h('i'),
-        stageLabel(s),
+        s.role === 'comparison' ? 'Compare' : String(stageNumber(s)),
       ),
     ),
   );
@@ -659,7 +701,7 @@ function renderPanelChrome() {
       ? legendFor(currentModel(right), true)
       : (left.shown ?? [])
           .filter((v) => v.entry?.item)
-          .map((v) => h('span', {}, h('i', { style: { background: v.kind === 'stack' ? '#777' : (v.entry.item.color ?? '#d9a441') } }), v.entry.item.label ?? v.entry.item.id))),
+          .map((v) => h('span', {}, h('i', { style: { background: v.kind === 'stack' ? '#8a9095' : refColor(v.entry.item) } }), v.entry.item.label ?? v.entry.item.id))),
   );
   $('#workspace').classList.toggle('slice-active', state.page === 'slice');
 }
@@ -1221,9 +1263,9 @@ function renderStageList() {
 // "7. Crossing audit": step numbers count pipeline steps only; a comparison stage has no number
 function stageLabel(s) {
   if (s.role === 'comparison') return s.title ?? s.id;
-  const n = state.stages.filter((x) => x.role !== 'comparison').indexOf(s) + 1;
-  return `${n}. ${s.title ?? s.id}`;
+  return `${stageNumber(s)}. ${s.title ?? s.id}`;
 }
+const stageNumber = (s) => state.stages.filter((x) => x.role !== 'comparison').indexOf(s) + 1;
 function selectStage(id) {
   state.selectedStage = id;
   state.followLatest = id === latestStage()?.id;
@@ -1279,7 +1321,7 @@ function renderRefList() {
         'li',
         { class: 'ref-row' },
         check,
-        h('span', { class: 'swatch', style: { background: r.kind === 'stack' ? 'linear-gradient(#222,#ccc)' : (r.color ?? '#d9a441') } }),
+        h('span', { class: 'swatch', style: { background: r.kind === 'stack' ? 'linear-gradient(#222,#ccc)' : refColor(r) } }),
         h('span', { text: r.label ?? r.id }),
         h('span', { class: 'ref-meta', text: meta }),
         r.kind === 'stack' && state.stackError ? h('span', { class: 'ref-error', text: state.stackError }) : null,
@@ -1288,32 +1330,47 @@ function renderRefList() {
     }),
   );
 }
-// The agent's review views (views/<id>.json): one row each, above the flagged segments.
+// The agent's review views (views/<id>.json), above the flagged segments. Titles such as
+// "H bridge at [354, 50, 187]" are grouped by kind and listed by their point; other titles come first as they are.
+const VIEW_AT = /^(.+?)\s+at\s+\[?\s*(-?[\d.]+),\s*(-?[\d.]+),\s*(-?[\d.]+)\s*\]?$/;
+const SHOWN_PER_KIND = 8;
+const openKinds = new Set();
 function renderViewList() {
   const list = $('#view-list');
-  const views = state.views;
-  fill(
-    list,
-    ...views.map((view) =>
-      h(
-        'li',
-        {
-          class: `flag-row view-row ${state.activeView === view.id ? 'selected' : ''}`,
-          title: view.notes ?? '',
-          dataset: { view: view.id },
-          onclick: () => {
-            applyView(view);
-            renderViewList();
-          },
+  const plain = [],
+    kinds = new Map();
+  for (const view of state.views) {
+    const m = VIEW_AT.exec(view.title ?? '');
+    if (!m) plain.push(view);
+    else if (kinds.has(m[1])) kinds.get(m[1]).push({ view, at: m.slice(2) });
+    else kinds.set(m[1], [{ view, at: m.slice(2) }]);
+  }
+  const row = (view, at = null) =>
+    h(
+      'li',
+      {
+        class: `flag-row view-row ${state.activeView === view.id ? 'selected' : ''}`,
+        title: [at ? view.title : null, view.notes].filter(Boolean).join('\n\n'),
+        dataset: { view: view.id },
+        onclick: () => {
+          applyView(view);
+          renderViewList();
         },
-        h('b', { text: '◎' }),
-        h('span', { text: view.title ?? view.id }),
-        view.page ? h('i', { class: 'view-page-mark', text: '↗', title: 'opens a page' }) : null,
-      ),
-    ),
-    ...state.viewErrors.map((e) => h('li', { class: 'form-error', text: `${e.file}: ${e.error}` })),
-  );
-  list.classList.toggle('hidden', !views.length && !state.viewErrors.length);
+      },
+      at ? h('span', { class: 'at' }, ...at.map((v) => h('span', { text: v }))) : h('span', { text: view.title ?? view.id }),
+      view.page ? h('i', { class: 'view-page-mark', text: '↗', title: 'opens a page' }) : null,
+    );
+  const group = ([kind, items]) => {
+    // a long group shows its first rows; the open view is never hidden
+    const all = items.length <= SHOWN_PER_KIND + 1 || openKinds.has(kind) || items.slice(SHOWN_PER_KIND).some((x) => x.view.id === state.activeView);
+    return [
+      h('li', { class: 'check-kind' }, kind.charAt(0).toUpperCase() + kind.slice(1), h('span', { text: String(items.length) })),
+      ...(all ? items : items.slice(0, SHOWN_PER_KIND)).map((x) => row(x.view, x.at)),
+      all ? null : h('li', { class: 'check-more' }, h('button', { onclick: () => (openKinds.add(kind), renderViewList()) }, `${items.length - SHOWN_PER_KIND} more`)),
+    ];
+  };
+  fill(list, ...plain.map((view) => row(view)), ...[...kinds].map(group), ...state.viewErrors.map((e) => h('li', { class: 'form-error', text: `${e.file}: ${e.error}` })));
+  list.classList.toggle('hidden', !state.views.length && !state.viewErrors.length);
 }
 
 // The case name in the header: edit in place, Enter or leaving the field saves case.json.
@@ -1346,7 +1403,7 @@ function renderFlagList() {
   const list = $('#flag-list');
   const visual = currentModel(right);
   const flagged = visual?.flagged ?? [];
-  $('#flags-note').textContent = flagged.length ? `${flagged.length} in this stage` : '';
+  $('#flags-note').textContent = state.views.some((v) => VIEW_AT.test(v.title ?? '')) ? 'x, y, z in µm' : '';
   const total = flagged.length + state.views.length;
   $('#check-count').textContent = total ? String(total) : '';
   if (!visual) {
@@ -1358,6 +1415,7 @@ function renderFlagList() {
     return;
   }
   fill(list, 
+    h('li', { class: 'check-kind' }, 'Flagged in this stage', h('span', { text: String(flagged.length) })),
     ...flagged.slice(0, 400).map((s) =>
       h(
         'li',
@@ -1567,6 +1625,7 @@ function bindSegmented(id, get, set) {
 }
 function refreshDisplay() {
   for (const vp of viewports) {
+    vp.depthFade = state.display.color === 'label'; // diameter and segment colours must read true
     for (const v of vp.visuals.values()) if (v.group.visible) applyDisplay(v);
     vp.requestRender();
   }
@@ -1720,7 +1779,7 @@ try {
   const main = $('#main');
   const LIMITS = { left: [200, 420], right: [240, 620] };
   const HIDE_BELOW = 120;
-  const width = { left: 230, right: 320 };
+  const width = { left: 230, right: 260 };
   const apply = (side) => main.style.setProperty(`--${side}-open-w`, `${width[side]}px`);
   try {
     for (const side of ['left', 'right']) {

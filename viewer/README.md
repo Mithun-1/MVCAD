@@ -30,13 +30,18 @@ up live: the page listens for file changes and reloads only the piece that chang
 - **Workspace**: the in vivo reference (`reference/references.json`: STL/GLB surfaces, the stack as an
   image plane at the current slice) and the model (the selected stage). Centerlines are drawn exactly; the
   body is a quick tube preview. Flagged segments are orange with a ring marker; segments highlighted by a
-  view or with *Mark seg* are magenta.
+  view or with *Mark seg* are magenta. The numbers at the top of the model view switch stage. Each view has a
+  scale bar.
+- **Colours**: dark unless light is picked (the button at the right end of the status bar; kept in this browser).
+  References are green unless `references.json` gives a `color`. With *Color* set to label, far vessels fade
+  into the background so depth can be read. The fade goes away when zoomed in, in a section slab, and for the
+  diameter and segment colours, which carry a value.
 
 | Section | What it shows |
 | --- | --- |
 | **Pipeline stages** | The stage checklist (`stages/stages.json`); the eye shows a stage in the model panel. |
 | **In vivo reference** | The reference items with show/hide and opacity. |
-| **To check** | The agent's views (`views/`) and the flagged segments. A view with `layout: "slice"` opens the **slice overlay**: the stack slice with the model's cross-sections drawn on it, beside the model clipped to a slab (Section slider or arrow keys move the slice; *Close slice* goes back). |
+| **To check** | The agent's views (`views/`) and the flagged segments. Titles of the form `H bridge at [354, 50, 187]` are grouped by kind, with a count, and listed by their point. A view with `layout: "slice"` opens the **slice overlay**: the stack slice with the model's cross-sections drawn on it, beside the model clipped to a slab (Section slider or arrow keys move the slice; *Close slice* goes back). |
 | **Probe** | The last probed point. **Probe At…** takes typed X/Y/Z (µm, model frame) and probes there, like Tecplot. |
 | **Comments** | All comments with status, agent replies, reply box, resolve / reopen. |
 | **Domain** | Edit domain min/max, L* (µm), grid dx or NX, surface mesh size. The box is drawn live in both panels (orange). Shows L/dx per axis, whether it is whole, L/L*. Save writes `case.json` (PUT /api/case). |
@@ -129,7 +134,7 @@ replaced by rename), polling if watching fails, and a 2 s poll of the key files 
 
 ## Adding a view (for agents)
 
-Write `views/<id>.json`. It appears at once under *To check* in the left panel, above the flagged segments,
+Write `views/<id>.json`. It appears at once under *To check*, above the flagged segments,
 and opens with a click or the link `#/view/<id>`. A page-only view (`views/<id>/index.html`) opens in a new tab:
 
 ```json
@@ -171,13 +176,14 @@ from the same origin, so it can use the API and the viewer's modules without any
 | Module | Exports |
 | --- | --- |
 | `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getComments/postComment/patchComment/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
-| `lib/centerlines.js` | `parseCenterlines(json)`, `buildLines(cl, opts)`, `buildBody(cl, opts)`, `segmentColorer`, `pickBody`, `pickNearestPoint`, `nearestOnCenterline`, `segmentsBox`, `segmentMidpoint`, `LABEL_COLORS` |
+| `lib/centerlines.js` | `parseCenterlines(json)`, `buildLines(cl, opts)`, `buildBody(cl, opts)`, `segmentColorer`, `pickBody`, `pickNearestPoint`, `nearestOnCenterline`, `segmentsBox`, `segmentMidpoint`, `LABEL_COLORS`, `setLabelTheme(dark)` |
 | `lib/slice.js` | `sliceSections(cl, axis, value)` (cross-section circles), `SliceView` (2D slice canvas with overlay, zoom, probe), `SLICE_COLORS` |
-| `lib/viewport.js` | `Viewport` (renderer, ortho camera z-up, orbit controls, clip slab, domain box, pins, `fit`, `view`, `flyTo`, `getCamera/setCamera`), `linkCameras(a, b)` |
+| `lib/viewport.js` | `Viewport` (renderer, ortho camera z-up, orbit controls, clip slab, domain box, pins, `fit`, `view`, `flyTo`, `getCamera/setCamera`, `setTheme`, `scaleBar`), `linkCameras(a, b)` |
 
 three.js r186 is vendored in `vendor/` (`three.module.min.js` is `build/three.module.js` bundled and
 minified with esbuild; the addons are copied unchanged except their `from 'three'` import, which points
 at `../../three.module.min.js` so no import map is needed). License: `vendor/LICENSE-three.txt` (MIT).
+The typeface is IBM Plex Sans, vendored in `vendor/fonts/`. License: `vendor/LICENSE-ibm-plex.txt` (OFL 1.1).
 
 ## Tests
 

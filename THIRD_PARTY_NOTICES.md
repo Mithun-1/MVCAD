@@ -28,6 +28,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
+## IBM Plex Sans
+
+Source: https://github.com/IBM/plex, as packaged in @fontsource/ibm-plex-sans 5.2.6. Vendored, unmodified, in
+`viewer/vendor/fonts/` (Latin, four weights). Copyright © 2017 IBM Corp. with Reserved Font Name "Plex". SIL Open
+Font License 1.1, full text in `viewer/vendor/LICENSE-ibm-plex.txt`.
+
 ## Prebuilt network kernels (`engine/bin/`)
 
 The kernels are compiled from `engine/network.cpp` (MVCAD's own code) with Zig 0.14 (MIT, https://ziglang.org).
