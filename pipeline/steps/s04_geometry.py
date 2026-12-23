@@ -54,20 +54,36 @@ def _prune_dead(G, ex, log, why):
 
 def _crowded_stubs(G, ex, edt, log, room=4.1, stub=16.):
     """lab rules 6 and 11: a short vessel that only runs from a junction to a face is left out when its opening has no
-    room beside another one (2 um around each rim). The shorter of two such stubs goes, one at a time.
+    room beside another one (2 um around each rim). The shorter of two such stubs goes, one at a time. Two stubs from one
+    junction to one face are a frayed vessel end: only the longer one stays.
     ex: {exit node: face} -> number dropped"""
     if not isinstance(ex, dict):
         return 0
     top = ng.SHAPE - 1
+
+    def radius(k):
+        """of the vessel at exit k; the mask often tapers right at the face, so its first 20 um count too"""
+        a, b, Q = G.E[G.adj[k][0]]
+        Q = (Q if a == k else Q[::-1])[:40]
+        z = edt[tuple(np.clip(np.round(Q).astype(int), 0, top).T)]
+        return max(float(z[0]), float(np.median(z)))
     n = 0
     while True:
         N = [k for k in ex if k in G.N and G.deg(k) == 1]
         if not N:
             return n
         X = np.array([G.N[k] for k in N])
-        r = edt[tuple(np.clip(np.round(X).astype(int), 0, top).T)]
+        r = np.array([radius(k) for k in N])
         face = np.array([ex[k] for k in N])
         out = []
+        fork = {}
+        for i, k in enumerate(N):
+            a, b, Q = G.E[G.adj[k][0]]
+            if plen(Q) < stub:
+                fork.setdefault((b if a == k else a, ex[k]), []).append((plen(Q), int(k)))
+        for (o, _), z in fork.items():
+            if len(z) > 1 and G.deg(o) >= 3:
+                out.append(min(z))
         for f in sorted(set(face.tolist())):
             I = np.nonzero(face == f)[0]
             o = [a for a in range(3) if a != ng.FACE[f][0]]
