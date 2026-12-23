@@ -15,9 +15,9 @@ up live: the page listens for file changes and reloads only the piece that chang
 
 ## Layout
 
-- **Ribbon** (under the title): *Pipeline stages*, *In vivo reference*, *To check* (agent views and flagged
-  segments), *Probe*, *Probe At…*, *Comments*, *Domain*, *Build*. A button opens its section in the right
-  panel; pressing it again closes the panel. Badges show the to-check count, open comments and the build state.
+- **Title bar**: the case name (click to edit) and six buttons: *Stages*, *Reference*, *Probe*, *Comments*,
+  *Domain*, *Build*. A button opens its section in the right panel; pressing it again closes the panel. Badges
+  show open comments and the build state.
 - **Plot panel** (left), after Tecplot's Plot sidebar:
   - *View*: Side by side, In vivo reference, or Model. A probe mark (magenta crosshair) is drawn in every
     panel, so a point probed in one view shows in the other. *Link cameras* (side by side only).
@@ -41,8 +41,7 @@ up live: the page listens for file changes and reloads only the piece that chang
 | --- | --- |
 | **Pipeline stages** | The stage checklist (`stages/stages.json`); the eye shows a stage in the model panel. |
 | **In vivo reference** | The reference items with show/hide and opacity. |
-| **To check** | The agent's views (`views/`) and the flagged segments. Titles of the form `H bridge at [354, 50, 187]` are grouped by kind, with a count, and listed by their point. A view with `layout: "slice"` opens the **slice overlay**: the stack slice with the model's cross-sections drawn on it, beside the model clipped to a slab (Section slider or arrow keys move the slice; *Close slice* goes back). |
-| **Probe** | The last probed point. **Probe At…** takes typed X/Y/Z (µm, model frame) and probes there, like Tecplot. |
+| **Probe** | The last probed point, by a click or by X/Y/Z typed here (µm, model frame), like Tecplot's Probe At. |
 | **Comments** | All comments with status, agent replies, reply box, resolve / reopen. |
 | **Domain** | Edit domain min/max, L* (µm), grid dx or NX, surface mesh size. The box is drawn live in both panels (orange). Shows L/dx per axis, whether it is whole, L/L*. Save writes `case.json` (PUT /api/case). |
 | **Build** | Pick the folder to save the model in (*Browse…* lists the folders on this computer; saved as `output_dir` in `case.json`), start the full build in the background (`node mvcad.mjs build <case> --background`), see its state, the outputs and the log. |
@@ -55,7 +54,7 @@ Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits
 **Probe.** Click the model: the body is hit-tested analytically (or, with the body hidden, the nearest
 centerline point within 9 px), giving the point, segment id, label, local diameter, junction, flag.
 Click the reference: the surface or the stack plane (with pixel and intensity) and the nearest model
-segment within 25 µm. Click a slice: the image pixel, intensity and nearest segment. *Probe At…* gives the
+segment within 25 µm. Click a slice: the image pixel, intensity and nearest segment. A typed point gives the
 nearest segment at any distance and the image pixel when the point is inside the stack. *Comment here*
 saves a comment with the stage, view, panel, segment and camera, and a pin appears in every panel.
 
@@ -134,8 +133,10 @@ replaced by rename), polling if watching fails, and a 2 s poll of the key files 
 
 ## Adding a view (for agents)
 
-Write `views/<id>.json`. It appears at once under *To check*, above the flagged segments,
-and opens with a click or the link `#/view/<id>`. A page-only view (`views/<id>/index.html`) opens in a new tab:
+Write `views/<id>.json` and give the human its link: `http://127.0.0.1:5180/#/view/<id>`. The viewer has no list
+of views. A view with `layout: "slice"` opens the **slice overlay**: the stack slice with the model's cross-sections
+drawn on it, beside the model clipped to a slab (Section slider or arrow keys move the slice; *Close slice* goes
+back). The link of a page-only view (`views/<id>/index.html`) leads to the page:
 
 ```json
 {

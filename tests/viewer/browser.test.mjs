@@ -188,23 +188,27 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.click('#slice-close');
     await page.waitForFunction(() => window.__mvcad.state.page === 'review');
 
-    // agent views: listed under "To check" in the side panel
-    await page.click('#ribbon [data-panel="check"]');
-    await shot(page, '07_views.png');
+    // agent views open by link, also while the viewer is open
+    const openView = (id) => page.evaluate((v) => (location.hash = `#/view/${v}`), id);
     if (demo) {
-      await page.click('#view-list [data-view="spot_A"]');
+      await openView('spot_A');
       await page.waitForFunction(() => window.__mvcad.state.activeView === 'spot_A' && window.__mvcad.state.perf.stage?.id === '01_skeleton');
       assert.ok(await state(page, 's.highlight.segments.size === 1'));
       await shot(page, '08_view_spot_A.png');
-      await page.click('#view-list [data-view="spot_A_slice"]');
+      await openView('spot_A_slice');
       await page.waitForFunction(() => window.__mvcad.state.page === 'slice');
       await shot(page, '09_view_slice_overlay.png');
-      // a custom page opens in a new tab
-      const [tab] = await Promise.all([page.context().waitForEvent('page'), page.click('#view-list [data-view="diameters"]')]);
+      // the link of a page-only view leads to its page
+      const tab = await browser.newPage();
+      await tab.goto(`${server.url}#/view/diameters`);
       await tab.locator('table tr').nth(1).waitFor();
       await shot(tab, '10_custom_page.png');
       await tab.close();
       await page.click('#slice-close');
+      // the same link opens it again
+      await openView('spot_A');
+      await page.waitForFunction(() => window.__mvcad.state.activeView === 'spot_A');
+      await page.click('#view-notes-close');
     }
 
     // the case name in the header is edited in place and saved to case.json
@@ -213,28 +217,16 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.waitForFunction(() => window.__mvcad.state.case?.name === 'Renamed case');
     assert.equal(JSON.parse(await readFile(join(caseDir, 'case.json'), 'utf8')).name, 'Renamed case');
 
-    // Probe At: a typed point, like Tecplot
-    await page.click('#probe-at-button');
+    // a typed point, like Tecplot's Probe At
+    await page.click('#ribbon [data-panel="refs"]'); // pressing the open panel's button would close it
+    await page.click('#ribbon [data-panel="probe"]');
     assert.equal(await state(page, 's.panel'), 'probe');
     const target = await page.evaluate(() => { const b = window.__mvcad.state.case.domain; return b.max.map((v, k) => Math.round((v + b.min[k]) / 2)); });
     for (const [k, a] of ['x', 'y', 'z'].entries()) await page.fill(`#probe-at-${a}`, String(target[k]));
     await page.click('#probe-at-go');
     await page.waitForFunction((t) => window.__mvcad.state.probe?.typed && window.__mvcad.state.probe.position.join() === t.join(), target);
-    assert.ok((await state(page, 's.probe')).segment !== undefined, 'Probe At names the nearest segment');
+    assert.ok((await state(page, 's.probe')).segment !== undefined, 'a typed point names the nearest segment');
     await shot(page, '10b_probe_at.png');
-
-    // views titled "<kind> at [x, y, z]" are grouped, and a long group is cut short
-    await mkdir(join(caseDir, 'views'), { recursive: true });
-    for (let k = 0; k < 12; k++) {
-      const id = `spot_${String(k).padStart(2, '0')}`;
-      await writeFile(join(caseDir, 'views', `${id}.json`), JSON.stringify({ id, title: `H bridge at [${k}, 20, 30]`, layout: 'split', right: { source: `stage:${stageId}` } }));
-    }
-    await page.click('#ribbon [data-panel="check"]');
-    await page.waitForFunction(() => [...document.querySelectorAll('.check-kind')].some((e) => e.textContent === 'H bridge12'), null, { timeout: 15000 });
-    assert.equal(await page.locator('#view-list [data-view^="spot_0"], #view-list [data-view^="spot_1"]').count(), 8);
-    await page.click('.check-more button');
-    assert.equal(await page.locator('#view-list [data-view^="spot_0"], #view-list [data-view^="spot_1"]').count(), 12);
-    await shot(page, '10c_check_groups.png');
 
     // comments panel: resolve one
     await page.click('#ribbon [data-panel="comments"]');

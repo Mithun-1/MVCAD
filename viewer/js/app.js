@@ -605,7 +605,6 @@ async function renderPanels() {
     firstFit = false;
     fitAll('iso');
   }
-  renderFlagList();
   updateStatus();
 }
 
@@ -997,37 +996,13 @@ function onMotion(moving, source) {
 }
 for (const vp of viewports) vp.on('motion', onMotion);
 
-// Probe At…: type a model-frame point (µm), like Tecplot's Probe At dialog.
-function showProbeAt(show) {
-  const box = $('#probe-at');
-  box.classList.toggle('hidden', !show);
-  $('#probe-at-toggle').setAttribute('aria-pressed', String(show));
-  if (!show) return;
-  const start =
-    state.probe?.position ??
-    (() => {
-      const b = domainBox();
-      return b.isEmpty() ? [0, 0, 0] : b.getCenter(new THREE.Vector3()).toArray().map((v) => Math.round(v * 10) / 10);
-    })();
-  const inputs = AXES.map((a, k) => h('input', { type: 'number', step: 'any', value: String(start[k]), 'aria-label': a, id: `probe-at-${a}` }));
-  const go = () => {
-    const p = inputs.map((i) => Number(i.value));
-    if (!p.every(Number.isFinite)) return toast('Type three numbers (µm).', { error: true });
-    probeAt(p);
-  };
-  for (const i of inputs)
-    i.addEventListener('keydown', (e) => {
-      e.stopPropagation();
-      if (e.key === 'Enter') go();
-      if (e.key === 'Escape') showProbeAt(false);
-    });
-  fill(
-    box,
-    h('div', { class: 'probe-at-grid' }, ...AXES.flatMap((a, k) => [h('label', { for: `probe-at-${a}`, text: a.toUpperCase() }), inputs[k]]), h('span', { class: 'muted small', text: 'µm' })),
-    h('div', { class: 'button-row' }, h('button', { class: 'primary-button', id: 'probe-at-go', onclick: go }, 'Probe'), h('button', { class: 'secondary-button', onclick: () => showProbeAt(false) }, 'Close')),
-  );
-  requestAnimationFrame(() => inputs[0].select());
-}
+// A typed model-frame point (µm), like Tecplot's Probe At. The fields follow the last probe.
+const probeFields = AXES.map((a) => $(`#probe-at-${a}`));
+$('#probe-at').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (probeFields.some((f) => f.value === '')) return toast('Type three numbers (µm).', { error: true });
+  probeAt(probeFields.map((f) => Number(f.value)));
+});
 function probeAt(position) {
   const info = { panel: 'model', typed: true, position: position.map(r3), stage: state.selectedStage };
   const model = currentModel(right);
@@ -1049,14 +1024,15 @@ function probeAt(position) {
 function renderProbe() {
   const body = $('#probe-body');
   const p = state.probe;
+  probeFields.forEach((f, k) => (f.value = p ? String(p.position[k]) : ''));
   if (!p) {
     fill(body, 
-      h('p', { class: 'empty-note', style: { padding: '0' } }, 'Click a panel to read a point.'),
+      h('p', { class: 'empty-note', style: { padding: '0' } }, 'Click a view, or type a point.'),
     );
     return;
   }
   const rows = [
-    ['Panel', p.typed ? 'typed point (Probe At)' : p.panel + (p.reference ? ` · ${p.reference}` : '')],
+    ['Panel', p.typed ? 'typed point' : p.panel + (p.reference ? ` · ${p.reference}` : '')],
     ['Point (µm)', fmt.xyz(p.position, 2)],
   ];
   if (p.segment !== undefined) {
@@ -1330,49 +1306,6 @@ function renderRefList() {
     }),
   );
 }
-// The agent's review views (views/<id>.json), above the flagged segments. Titles such as
-// "H bridge at [354, 50, 187]" are grouped by kind and listed by their point; other titles come first as they are.
-const VIEW_AT = /^(.+?)\s+at\s+\[?\s*(-?[\d.]+),\s*(-?[\d.]+),\s*(-?[\d.]+)\s*\]?$/;
-const SHOWN_PER_KIND = 8;
-const openKinds = new Set();
-function renderViewList() {
-  const list = $('#view-list');
-  const plain = [],
-    kinds = new Map();
-  for (const view of state.views) {
-    const m = VIEW_AT.exec(view.title ?? '');
-    if (!m) plain.push(view);
-    else if (kinds.has(m[1])) kinds.get(m[1]).push({ view, at: m.slice(2) });
-    else kinds.set(m[1], [{ view, at: m.slice(2) }]);
-  }
-  const row = (view, at = null) =>
-    h(
-      'li',
-      {
-        class: `flag-row view-row ${state.activeView === view.id ? 'selected' : ''}`,
-        title: [at ? view.title : null, view.notes].filter(Boolean).join('\n\n'),
-        dataset: { view: view.id },
-        onclick: () => {
-          applyView(view);
-          renderViewList();
-        },
-      },
-      at ? h('span', { class: 'at' }, ...at.map((v) => h('span', { text: v }))) : h('span', { text: view.title ?? view.id }),
-      view.page ? h('i', { class: 'view-page-mark', text: '↗', title: 'opens a page' }) : null,
-    );
-  const group = ([kind, items]) => {
-    // a long group shows its first rows; the open view is never hidden
-    const all = items.length <= SHOWN_PER_KIND + 1 || openKinds.has(kind) || items.slice(SHOWN_PER_KIND).some((x) => x.view.id === state.activeView);
-    return [
-      h('li', { class: 'check-kind' }, kind.charAt(0).toUpperCase() + kind.slice(1), h('span', { text: String(items.length) })),
-      ...(all ? items : items.slice(0, SHOWN_PER_KIND)).map((x) => row(x.view, x.at)),
-      all ? null : h('li', { class: 'check-more' }, h('button', { onclick: () => (openKinds.add(kind), renderViewList()) }, `${items.length - SHOWN_PER_KIND} more`)),
-    ];
-  };
-  fill(list, ...plain.map((view) => row(view)), ...[...kinds].map(group), ...state.viewErrors.map((e) => h('li', { class: 'form-error', text: `${e.file}: ${e.error}` })));
-  list.classList.toggle('hidden', !state.views.length && !state.viewErrors.length);
-}
-
 // The case name in the header: edit in place, Enter or leaving the field saves case.json.
 {
   const title = $('#case-title');
@@ -1397,44 +1330,6 @@ function renderViewList() {
     e.stopPropagation();
   });
   title.addEventListener('blur', save);
-}
-
-function renderFlagList() {
-  const list = $('#flag-list');
-  const visual = currentModel(right);
-  const flagged = visual?.flagged ?? [];
-  $('#flags-note').textContent = state.views.some((v) => VIEW_AT.test(v.title ?? '')) ? 'x, y, z in µm' : '';
-  const total = flagged.length + state.views.length;
-  $('#check-count').textContent = total ? String(total) : '';
-  if (!visual) {
-    fill(list, state.views.length ? null : h('li', { class: 'empty-note', text: 'Nothing to check yet.' }));
-    return;
-  }
-  if (!flagged.length) {
-    fill(list, state.views.length ? null : h('li', { class: 'empty-note', text: 'Nothing flagged in this stage.' }));
-    return;
-  }
-  fill(list, 
-    h('li', { class: 'check-kind' }, 'Flagged in this stage', h('span', { text: String(flagged.length) })),
-    ...flagged.slice(0, 400).map((s) =>
-      h(
-        'li',
-        {
-          class: `flag-row ${state.highlight.segments.has(s.id) ? 'selected' : ''}`,
-          onclick: () => {
-            state.highlight.segments = new Set([s.id]);
-            refreshDisplay();
-            const box = segmentsBox(visual.data.cl, [s.id]);
-            flyTo(box.getCenter(new THREE.Vector3()).toArray(), Math.max(40, box.getSize(new THREE.Vector3()).length() * 2.5));
-            renderFlagList();
-          },
-        },
-        h('b', { text: `#${s.id}` }),
-        h('span', { text: String(s.flag) }),
-      ),
-    ),
-    flagged.length > 400 ? h('li', { class: 'empty-note', text: `… and ${flagged.length - 400} more` }) : null,
-  );
 }
 
 // ---------------------------------------------------------------- camera helpers
@@ -1510,13 +1405,13 @@ function setDomainDraft(domain) {
   for (const vp of viewports) vp.setDomain(domain, { draft: true });
 }
 
+const isPageView = (view) => Boolean(view.page) && (view.layout === 'page' || (!view.camera && !view.left && !view.right && !view.clip && !view.slice));
 // Apply a base or agent view (views/<id>.json).
 function applyView(view) {
   if (!view) return;
   state.activeView = view.id;
   if (view.layout === 'comments') return setPanel('comments');
-  if (view.layout === 'page' || (view.page && !view.camera && !view.left && !view.right && !view.clip && !view.slice))
-    return void window.open(C.caseUrl(view.page), '_blank', 'noopener');
+  if (isPageView(view)) return void window.open(C.caseUrl(view.page), '_blank', 'noopener');
   state.layout = view.layout === 'single' || view.layout === 'model' ? 'model' : view.layout === 'reference' ? 'reference' : 'split';
   syncPlotPanel();
   state.leftSource = typeof view.left?.source === 'string' ? view.left.source : 'reference';
@@ -1601,14 +1496,12 @@ $('#slice-controls').addEventListener('input', (e) => {
   sliceView.draw();
 });
 $('#slice-controls').addEventListener('pointerdown', (e) => e.stopPropagation());
-$('#slice-close').addEventListener('click', () => {
+function closeView() {
   $('#view-notes').classList.add('hidden');
   applyView(BASE_VIEWS[0]);
-});
-$('#view-notes-close').addEventListener('click', () => {
-  $('#view-notes').classList.add('hidden');
-  applyView(BASE_VIEWS[0]);
-});
+}
+$('#slice-close').addEventListener('click', closeView);
+$('#view-notes-close').addEventListener('click', closeView);
 
 // ---------------------------------------------------------------- toolbar
 function bindSegmented(id, get, set) {
@@ -1632,7 +1525,6 @@ function refreshDisplay() {
   renderPanelChrome();
   updateFlags();
   updateHighlights();
-  renderFlagList();
   sliceView.highlight = state.highlight.segments;
   sliceView.marks = state.highlight.points;
   sliceView.draw();
@@ -1718,7 +1610,7 @@ $('#comment-filter').addEventListener('click', (e) => {
 });
 // ---------------------------------------------------------------- ribbon and the one side panel
 // Each big ribbon button shows its section in the side panel; pressing the open one again hides the panel.
-const PANELS = ['stages', 'refs', 'check', 'probe', 'comments', 'domain', 'build'];
+const PANELS = ['stages', 'refs', 'probe', 'comments', 'domain', 'build'];
 function setPanel(name, { toggle = false } = {}) {
   if (!PANELS.includes(name)) name = 'stages';
   const closed = $('#main').classList.contains('right-closed');
@@ -1742,12 +1634,7 @@ $('#ribbon').addEventListener('click', (e) => {
   const b = e.target.closest('.ribbon-button[data-panel]');
   if (b) setPanel(b.dataset.panel, { toggle: true });
 });
-$('#probe-at-button').addEventListener('click', () => {
-  setPanel('probe');
-  showProbeAt(true);
-});
-$('#probe-at-toggle').addEventListener('click', () => showProbeAt($('#probe-at').classList.contains('hidden')));
-// side panel (stages, reference, flags): open or closed, remembered in this browser
+// left panel (Plot): open or closed, remembered in this browser
 function setSidebar(open) {
   $('#main').classList.toggle('sidebar-closed', !open);
   const b = $('#sidebar-toggle');
@@ -1959,10 +1846,7 @@ function onChange(paths) {
       await reloadStages();
       renderStageList();
     }
-    if (jobs.has('views')) {
-      await reloadViews();
-      renderViewList();
-    }
+    if (jobs.has('views')) await reloadViews();
     if (jobs.has('comments')) await reloadComments();
     if (jobs.has('build')) await reloadBuild();
     if (jobs.has('stages') || jobs.has('references') || jobs.has('case')) {
@@ -1972,13 +1856,29 @@ function onChange(paths) {
   })().catch((error) => console.warn('reload failed', error));
 }
 
+// Agent views (views/<id>.json) open by link: #/view/<id>
+function openLinkedView() {
+  const [, page, arg] = location.hash.split('/');
+  if (page !== 'view' || !arg) return;
+  const id = decodeURIComponent(arg);
+  const view = [...BASE_VIEWS, ...state.views].find((v) => v.id === id);
+  if (view && isPageView(view)) location.assign(C.caseUrl(view.page));
+  else if (view) {
+    if (state.panel === 'domain') setPanel('stages'); // the domain form draws its own box
+    applyView(view);
+  } else {
+    const broken = state.viewErrors.find((e) => e.file.replace(/^views\//, '') === `${id}.json`);
+    toast(broken ? `${broken.file}: ${broken.error}` : `No view "${id}" in this case.`, { error: true });
+  }
+}
+window.addEventListener('hashchange', openLinkedView);
+
 // ---------------------------------------------------------------- start
 async function renderAll() {
   renderStageList();
   renderRefList();
   renderComments();
   renderProbe();
-  renderViewList();
   updateSectionRange();
   applySection();
   await renderPanels();
@@ -2013,10 +1913,8 @@ async function start() {
   setPanel(panel);
   if (rightClosed) setRightPanel(false);
   setLayout(state.layout);
-  if (page === 'view' && arg) {
-    const view = [...BASE_VIEWS, ...state.views].find((v) => v.id === decodeURIComponent(arg));
-    if (view) applyView(view);
-  } else if (page === 'slice') setPage('slice');
+  if (page === 'view' && arg) openLinkedView();
+  else if (page === 'slice') setPage('slice');
   else if (state.page !== 'domain') setPage('review');
   // a tiny poll while a build runs, in case the file watcher misses an update
   setInterval(() => {

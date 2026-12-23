@@ -217,12 +217,13 @@ code {
   overflow: hidden;
 }
 .app-header {
-  height: 34px;
+  height: 40px;
+  border-bottom: 1px solid var(--line);
   flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 12px;
+  padding: 0 8px 0 12px;
 }
 .sidebar-toggle {
   width: 28px;
@@ -249,7 +250,7 @@ code {
   color: var(--muted);
 }
 .document-title {
-  width: 240px;
+  flex: 0 1 240px;
   height: 26px;
   padding: 0 7px;
   font-weight: 600;
@@ -264,7 +265,6 @@ code {
   background: var(--field);
 }
 .live-status {
-  margin-left: auto;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -288,27 +288,21 @@ code {
   box-shadow: 0 0 0 3px var(--selected);
 }
 
-/* ---------- ribbon: each button opens its section in the right panel ---------- */
+/* ---------- buttons in the title bar: each opens its section in the right panel ---------- */
 .ribbon {
   flex: none;
   display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 8px 5px;
-  border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  scrollbar-width: none;
+  gap: 10px;
+  margin-left: auto;
 }
 .ribbon-group {
   display: flex;
-  gap: 2px;
+  gap: 1px;
 }
-.ribbon-sep {
-  flex: none;
-  width: 1px;
-  height: 20px;
-  margin: 0 6px;
-  background: var(--edge);
+@media (max-width: 900px) {
+  .ribbon-label {
+    display: none;
+  }
 }
 .ribbon-button {
   flex: none;
@@ -343,7 +337,6 @@ code {
 .ribbon-badge:empty {
   display: none;
 }
-#check-count,
 .ribbon-badge.alert {
   background: var(--badge);
   color: var(--badge-ink);
@@ -882,7 +875,6 @@ code {
 /* ---------- lists in the right panel ---------- */
 .stage-list,
 .ref-list,
-.flag-list,
 .comment-list,
 .folder-list,
 .output-list {
@@ -1017,85 +1009,6 @@ code {
   width: 3.2em;
   text-align: right;
 }
-/* to check: agent views grouped by kind, then the flagged segments */
-.check-kind {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 6px 3px;
-  font-weight: 600;
-}
-.check-kind:first-child {
-  padding-top: 2px;
-}
-.check-kind span {
-  font-weight: 400;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-.flag-row {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  padding: 2px 6px;
-  line-height: 19px;
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-.flag-row:hover {
-  background: var(--hover);
-}
-.flag-row.selected {
-  background: var(--selected);
-  color: var(--selected-text);
-}
-.flag-row b {
-  min-width: 42px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-.flag-row > span {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.flag-row:not(.selected) > span {
-  color: var(--warn);
-}
-.view-row::before {
-  content: '';
-  flex: none;
-  align-self: center;
-  width: 7px;
-  height: 7px;
-  border: 1.5px solid var(--badge);
-  border-radius: 50%;
-}
-.view-row.selected::before {
-  background: var(--badge);
-}
-.view-row:not(.selected) > span {
-  color: var(--ink);
-}
-.view-row .at {
-  display: grid;
-  grid-template-columns: repeat(3, 40px);
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-.view-row:not(.selected) .at {
-  color: var(--muted);
-}
-.view-page-mark {
-  margin-left: auto;
-  font-style: normal;
-  color: var(--muted);
-}
-.check-more button {
-  margin-left: 16px;
-  padding: 2px 6px;
-  color: var(--accent-text);
-}
-
 /* ---------- probe and comments ---------- */
 .probe-body {
   padding: 2px 14px 12px;
@@ -1117,24 +1030,21 @@ code {
 }
 .probe-at {
   display: grid;
-  gap: 9px;
-  padding: 2px 14px 12px;
-}
-.probe-at-grid {
-  display: grid;
   grid-template-columns: repeat(3, auto minmax(0, 1fr)) auto;
   align-items: center;
   gap: 5px;
+  padding: 2px 14px 12px;
   font-weight: 600;
 }
-.probe-at-grid input {
+.probe-at input {
   width: 100%;
-  padding: 4px 5px;
+  height: 27px;
+  padding: 0 5px;
   font-weight: 400;
   -moz-appearance: textfield;
   appearance: textfield;
 }
-.probe-at-grid input::-webkit-inner-spin-button {
+.probe-at input::-webkit-inner-spin-button {
   display: none;
 }
 .primary-button,
