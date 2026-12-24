@@ -10,6 +10,13 @@ close:   places where two vessels run closer than 3 um, wall to wall (lab rule 1
          a path along the network under 3 (r1 + r2 + 3) um are the start of a fork and do not count.
 margins: pairs of openings on one face whose pressure patches (rim + 2 um) would meet (fixed by 11_spread).
 euler:   chi = 2(V - E) - b of the graph; the engine prints the mesh's own value at the end of a build.
+free:    vessel ends inside the box: a curve end that is not an opening and touches no other curve (a stub left by a
+         dropped link, for example). The Euler number cannot see one (a stub adds a node and a segment), so it is
+         counted here, and any free end fails this step: the model must not reach 12_model with a dead end.
+review:  in the raw image (pipeline/openings.py review): short branches to a face that are no opening by the face
+         rule of 03 (a bump in a wall, mask not reaching the face, lying flat in the first or last slice), two
+         openings on one vessel end, and links between depths without signal along them. Listed with a view each
+         and flagged in the stage, for the slice review; they do not stop the run.
 Reads work/model_spread.npz if it exists, else work/model.npz. Writes work/checks.json, stage 10_checks (flagged
 segments) and views/check_*.json. Ported from v2/bends.py, loops.py, loops2.py and margins.py.
 """
@@ -182,6 +189,25 @@ def margins(M):
     return pairs, rims
 
 
+def free_ends(M, tol=1e-3):
+    """curve ends that are not openings and meet no other curve (its ends or a point inside it): dead ends in the box"""
+    P, off = np.asarray(M['P'], float), np.asarray(M['off'])
+    opened = {(int(c), int(e)) for c, e in np.asarray(M['open']).reshape(-1, 2)}
+    owner = np.repeat(np.arange(len(off) - 1), np.diff(off))
+    tree = cKDTree(P)
+    out = []
+    for c in range(len(off) - 1):
+        for e, i in ((0, off[c]), (1, off[c + 1] - 1)):
+            if (c, e) in opened:
+                continue
+            near = [j for j in tree.query_ball_point(P[i], tol) if j != i]
+            # another curve there, or this curve closing on itself, makes a junction
+            if any(owner[j] != c or j in (off[c], off[c + 1] - 1) for j in near):
+                continue
+            out.append(dict(curve=c, end=e, at=P[i].round(2).tolist()))
+    return out
+
+
 def euler(M, sn):
     drop = set(np.asarray(M['drop']).tolist())
     E = [q for q in range(len(sn.S)) if q not in drop]
@@ -213,8 +239,21 @@ def run(case: Case, args=None):
             log('  gap %.2f um, segments %s at %s' % (x['gap_um'], x['segs'], x['at']))
         log('opening pairs closer than rim + 2 um:', len(Mg))
         log('Euler number of the graph chi = 2(V - E) - b = 2(%d - %d) - %d = %d' % (V, E, b, chi))
+        Fr = free_ends(M)
+        from ..common import load_volume
+        from ..openings import review
+        edt, image = load_volume(case, 'edt', 'image')
+        fr_ = case.frame()
+        Rv = review(sn, edt, image, fr_.px, fr_.dz, drop=np.asarray(M['drop']).tolist())
+        Rv_model = [dict(x, at=np.round(fr_.to_model(np.array(x['at'], float)), 1).tolist()) for x in Rv]
+        log('image review: %s' % dict(__import__('collections').Counter(x['kind'] for x in Rv)))
+        for x in Rv_model[:12]:
+            log('  %s: segs %s at %s (%s)' % (x['kind'], x['segs'], x['at'], x['why']))
+        log('vessel ends inside the box (not an opening, touching no other vessel):', len(Fr))
+        for x in Fr[:8]:
+            log('  free end of curve %d at %s' % (x['curve'], x['at']))
         mc.write_json(case.w('checks.json'), dict(bends=B[:200], loops=Lp, close=Cl, margins=Mg, euler=dict(chi=chi, V=V, E=E, b=b),
-                                                   model=model_file(case).name))
+                                                   free_ends=Fr, review=Rv_model, model=model_file(case).name))
         flags = {}
         for x in tight:
             flags[x['seg']] = 'tight bend %.2f' % x['ratio']
@@ -226,13 +265,21 @@ def run(case: Case, args=None):
                 flags.setdefault(q, 'close to another vessel, gap %.1f um' % x['gap_um'])
         mc.remove_views(case.dir, 'check_')
         k = 0
-        for lab, items in (('Tight bend', tight[:20]), ('Small loop', small[:20]), ('Vessels close', Cl[:20]), ('Openings close', Mg[:20])):
+        for x in Rv_model:
+            for q in x['segs']:
+                flags.setdefault(q, '%s: %s' % (x['kind'], x['why']))
+        for lab, items in (('Free end', Fr[:20]), ('Review', Rv_model[:30]), ('Tight bend', tight[:20]), ('Small loop', small[:20]), ('Vessels close', Cl[:20]), ('Openings close', Mg[:20])):
             for x in items:
                 mc.write_view(case.dir, mc.focus_view('check_%02d' % k, '%s at %s' % (lab, np.round(x['at']).astype(int).tolist()), x['at'], '09_centerlines',
                                                       radius=15, segments=x.get('segs', [x['seg']] if 'seg' in x else []), notes=str(x)))
                 k += 1
         st.centerlines(model_polylines(M, flags=flags), bend_ratio_min=B[0]['ratio'] if B else None, bends_under_limit=len(tight),
-                       loops=len(Lp), small_holes=len(small), close_vessels=len(Cl), close_openings=len(Mg), euler_graph=chi, V=V, E=E, openings=b)
+                       loops=len(Lp), small_holes=len(small), close_vessels=len(Cl), close_openings=len(Mg), euler_graph=chi, V=V, E=E, openings=b,
+                       free_ends=len(Fr), review=len(Rv))
+        if Fr:
+            log.close()
+            raise RuntimeError('%d vessel end(s) inside the box, first at %s: remove the stub (edits/drop_links.json or an edit '
+                               'file) or run the vessel to a face, then rerun from 09' % (len(Fr), Fr[0]['at']))
     log.close()
 
 
