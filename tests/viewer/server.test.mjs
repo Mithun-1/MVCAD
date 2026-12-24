@@ -125,6 +125,7 @@ test('flags round trip, atomic file, unknown fields kept', async () => {
   const c = created.json;
   assert.match(c.id, /^f_\d{8}T\d{6}_[0-9a-f]{4}$/);
   assert.equal(c.status, 'open');
+  assert.equal(c.n, 1, 'the first flag is #1');
   assert.equal(c.author, 'human');
   assert.equal(c.text, 'this junction looks like a crossing');
   assert.deepEqual(c.replies, []);
@@ -140,6 +141,8 @@ test('flags round trip, atomic file, unknown fields kept', async () => {
   const patched = await request(`/api/flags/${c.id}`, { method: 'PATCH', body: { status: 'resolved', reply: 'thanks' } });
   assert.equal(patched.status, 200);
   assert.equal(patched.json.status, 'resolved');
+  assert.equal(patched.json.resolved_by, 'human');
+  assert.ok(patched.json.resolved);
   assert.equal(patched.json.agent_field, 42);
   assert.ok(!patched.json.working, 'done, so nobody works on it');
   assert.equal(patched.json.extra, 'kept');
@@ -148,12 +151,18 @@ test('flags round trip, atomic file, unknown fields kept', async () => {
   assert.equal(after.top_level, 'also kept');
   assert.equal(after.flags[0].id, c.id);
   assert.ok(after.flags[0].seen);
-  assert.ok(!(await request(`/api/flags/${c.id}`, { method: 'PATCH', body: { status: 'open' } })).json.seen, 'reopened: the agent has not seen it yet');
+  const reopened = (await request(`/api/flags/${c.id}`, { method: 'PATCH', body: { status: 'open', n: 99 } })).json;
+  assert.ok(!reopened.seen, 'reopened: the agent has not seen it yet');
+  assert.ok(!reopened.resolved && !reopened.resolved_by, 'reopened: not resolved any more');
+  assert.equal(reopened.n, 1, 'the number does not change');
+  assert.equal((await request(`/api/flags/${c.id}`, { method: 'PATCH', body: { status: 'needs_you' } })).json.status, 'addressed');
   assert.equal((await request('/api/flags/f_nope', { method: 'PATCH', body: { status: 'open' } })).status, 404);
   assert.equal((await request(`/api/flags/${c.id}`, { method: 'PATCH', body: { status: 'bad' } })).status, 400);
   // concurrent posts are all kept
   await Promise.all([1, 2, 3, 4, 5].map((i) => request('/api/flags', { method: 'POST', body: { text: `n${i}` } })));
-  assert.equal((await request('/api/flags')).json.flags.length, 6);
+  const all = (await request('/api/flags')).json.flags;
+  assert.equal(all.length, 6);
+  assert.deepEqual(all.map((f) => f.n).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6], 'every flag its own number');
 });
 
 test('edits: saved for the pipeline and as a flag, replaced, undone', async () => {
