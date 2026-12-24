@@ -186,6 +186,55 @@ input[type='range']::-moz-range-thumb {
 input[type='range']:disabled {
   opacity: 0.45;
 }
+/* ‹ › one step, « » ten steps, on both sides of every slider (js/steppers.js) */
+.range-steps {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+}
+.range-steps input[type='range'],
+.plot-slider .range-steps input[type='range'] {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 24px;
+  margin: 0 2px;
+}
+.step-button {
+  flex: none;
+  width: 15px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 13px/18px system-ui, sans-serif;
+  cursor: pointer;
+  user-select: none;
+}
+.step-button.big {
+  width: 17px;
+  letter-spacing: -1px;
+}
+.step-button:hover {
+  background: var(--edge);
+  color: var(--ink);
+}
+.step-button:active {
+  color: var(--accent);
+}
+.range-steps:has(input:disabled) .step-button {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.slice-controls .range-steps input[type='range'] {
+  flex: none;
+  width: 70px;
+}
+.slice-controls .step-button {
+  color: #b9bec2;
+}
 code {
   font: 0.92em ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   padding: 1px 4px;
@@ -487,7 +536,8 @@ code {
 .plot-group + .plot-group {
   margin-top: 5px;
 }
-.plot-group .plot-field {
+.plot-group .plot-field,
+.plot-group .plot-slider {
   align-self: stretch;
 }
 /* the agent's message board */
@@ -581,6 +631,21 @@ code {
 }
 .plot-slider.off {
   opacity: 0.5;
+}
+/* with step buttons the bar gets a row of its own: name and value above it */
+.plot-slider:has(.range-steps) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'name value' 'bar bar';
+  row-gap: 1px;
+}
+.plot-slider:has(.range-steps) > label {
+  grid-area: name;
+}
+.plot-slider:has(.range-steps) > output {
+  grid-area: value;
+}
+.plot-slider > .range-steps {
+  grid-area: bar;
 }
 .section-tools {
   display: grid;

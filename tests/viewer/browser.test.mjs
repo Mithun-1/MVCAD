@@ -209,6 +209,22 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     await page.click('#section-axis button[data-value="y"]');
     await page.click('#view-buttons button[data-view="front"]');
     await shot(page, '05_section_y.png');
+    // step buttons beside every slider: › one step, » ten, clamped at the ends
+    const steps = (id, n) => page.click(`.range-steps:has(#${id}) .step-button[data-steps="${n}"]`);
+    assert.equal(await page.locator('.range-steps .step-button').count(), 4 * (await page.locator('input[type="range"]').count()));
+    await page.locator('#section-thickness').fill('10');
+    await steps('section-thickness', 1);
+    assert.equal(await page.inputValue('#section-thickness'), '11');
+    await steps('section-thickness', 10);
+    assert.equal(await state(page, 's.section.thickness'), 21, 'a step button moves the slab like the slider');
+    await steps('section-thickness', -10);
+    await steps('section-thickness', -10);
+    await steps('section-thickness', -10);
+    assert.equal(await page.inputValue('#section-thickness'), '1', 'never below the slider minimum');
+    const c0 = Number(await page.inputValue('#section-center'));
+    await steps('section-center', -1);
+    assert.equal(Number(await page.inputValue('#section-center')), Math.max(Number(await page.getAttribute('#section-center', 'min')), c0 - 1), 'the section moves 1 µm a step');
+    await page.locator('#section-thickness').fill('10');
 
     // slice page: slider + arrow keys
     // no Slice tab: agent views (layout "slice") and #/slice open the overlay

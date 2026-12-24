@@ -24,6 +24,7 @@ import { Viewport, linkCameras, mirrorCursor } from '../lib/viewport.js';
 import { SliceView, SLICE_COLORS } from '../lib/slice.js';
 import { $, $$, h, toast, fmt, emptyState, codeSplit, fill } from './dom.js';
 import * as pages from './pages.js';
+import { addSteppers } from './steppers.js';
 
 const AXES = ['x', 'y', 'z'];
 // the human's flags by status; apart from the vessel colours and the agent's orange marks
@@ -2211,6 +2212,7 @@ async function renderAll() {
   await renderPanels();
 }
 async function start() {
+  addSteppers(); // ‹ › and « » beside every slider
   try {
     state.info = await C.getInfo();
   } catch (error) {
