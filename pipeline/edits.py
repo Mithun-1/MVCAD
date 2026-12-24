@@ -15,7 +15,8 @@ Edit kinds (points are [a, b, c] in the file's frame; distances in um):
   {"op":"dissolve","at":P,"r":8,"lmax":11}        + junction or blob: take out the short links inside and pair
                                                   the vessel ends into straight through-lines
   {"op":"trace","pts":[P,...]}                    follow the bright path through the points; ends within 8 um
-                                                  (or 1.3 vessel radii) of the network join it
+                                                  (or 1.3 vessel radii) of the network join it, or within
+                                                  15 um when nothing else has met the end after all edits
   {"op":"line","pts":[P,...]}                     the same with straight lines
 Any edit may carry "why": free text. Ported from cfd_model/scripts/edits.py (InVivo1, Dec 2026).
 """
@@ -122,6 +123,12 @@ def attach(G, p, edt):
     if d > tol:
         G.N[new] = p
         return new, p
+    return _split(G, e, i)
+
+
+def _split(G, e, i):
+    """(node, place) at point i of edge e: one of its ends when that is within 4 um, else a new node"""
+    new = max(G.N) + 1
     a, b, P = G.E[e]
     s = plen(P[:i + 1])
     L = plen(P)
@@ -137,6 +144,35 @@ def attach(G, p, edt):
     G.adj[new] = [e, k]
     G.adj[b] = [k if x == e else x for x in G.adj[b]] if a != b else G.adj[b]
     return new, q
+
+
+def join_loose(G, ends, log=print, reach=15.):
+    """nodes where a traced vessel still ends in the tissue after all edits: join them to the nearest other line within reach.
+    A reviewer reads the points off the smooth model, whose lines lie up to 10 um from those of the graph"""
+    n, left = 0, []
+    for k in ends:
+        if k not in G.N or G.deg(k) != 1 or min(ng.faces(G.N[k]).values()) < 8:
+            continue
+        own = G.adj[k][0]
+        best = (reach, None, None)
+        for e, (a, b, P) in G.E.items():
+            if e != own:
+                d = np.linalg.norm(P - G.N[k], axis=1)
+                if d.min() < best[0]:
+                    best = (float(d.min()), e, int(d.argmin()))
+        if best[1] is None:
+            left.append(np.round(G.N[k], 1).tolist())
+            continue
+        m, q = _split(G, *best[1:])
+        a, b, P = G.E[own]
+        step = resample(np.array([G.N[k], q]), 1.)[1:]
+        G.E[own] = [m if a == k else a, m if b == k else b, np.vstack([step[::-1], P]) if a == k else np.vstack([P, step])]
+        del G.N[k]
+        G.reindex()
+        n += 1
+    if n or left:
+        log('ends of traced vessels joined to a line up to %.0f um away: %d; still loose (volume um):' % (reach, n), left)
+    return n
 
 
 def _move_end(G, e, n, new_id, q):
@@ -355,7 +391,7 @@ def apply(G, edits, edt, image_vol, log=print):
     if _IMAGE is not image_vol:
         _IMAGE, _S = image_vol, None
     n = 0
-    failed = []
+    failed, traced = [], []
     for src, E in edits:
         try:
             op = E['op']
@@ -447,6 +483,7 @@ def apply(G, edits, edt, image_vol, log=print):
                 G.E[max(G.E) + 1] = [a, b, P]
                 G.N = N
                 G.reindex()
+                traced += [a, b]
             else:
                 log('  unknown edit op', op, src)
                 ok = False
@@ -458,5 +495,6 @@ def apply(G, edits, edt, image_vol, log=print):
             log('  edit failed', src, E, repr(x))
             G.reindex()        # it may have stopped halfway
             failed.append((src, E))
+    join_loose(G, dict.fromkeys(traced), log)
     log('edits applied', n, 'of', len(edits))
     return G, n, failed
