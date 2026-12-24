@@ -76,6 +76,26 @@ test('flags: the agent sees what is at each open flag, answers it, and cannot re
     assert.equal(run('check', dir).status, 0);
   }));
 
+test('status asks for the slice review until every vessel of the latest stage is decided', () =>
+  withFolder(async (_, dir) => {
+    assert.equal(run('init', dir).status, 0);
+    assert.doesNotMatch(next(dir), /raw slices/, 'nothing to review yet');
+    await mkdir(join(dir, 'reference', 'stack'), { recursive: true });
+    await save(join(dir, 'reference', 'stack', 'stack.json'), { count: 1, files: [] });
+    const stage = { id: '09_centerlines', title: 'C', kind: 'centerlines', file: '09_centerlines.json', status: 'done', updated: '2026-12-24T06:00:00Z' };
+    await save(join(dir, 'stages', 'stages.json'), { stages: [stage] });
+    assert.match(next(dir), /Check every vessel on its raw slices \(not done on 09_centerlines\)/);
+    const progress = { stage: '09_centerlines', stage_updated: stage.updated, vessels: 5, decided: 3, doubtful_open: 1 };
+    await save(join(dir, 'review', 'slice_review.json'), { decisions: [], progress });
+    assert.match(next(dir), /3 of 5 vessels of 09_centerlines decided, 1 doubtful ones open/);
+    assert.match(run('status', dir).stdout, /slice review 3 of 5 vessels/);
+    await save(join(dir, 'review', 'slice_review.json'), { decisions: [], progress: { ...progress, decided: 5, doubtful_open: 0 } });
+    assert.doesNotMatch(next(dir), /raw slices/);
+    // a rebuild of the stage makes the count old
+    await save(join(dir, 'stages', 'stages.json'), { stages: [{ ...stage, updated: '2026-12-24T07:00:00Z' }] });
+    assert.match(next(dir), /not done on 09_centerlines/);
+  }));
+
 test('flags: an edit of the human names its file and the step to rebuild from', () =>
   withFolder(async (_, dir) => {
     run('init', dir);
