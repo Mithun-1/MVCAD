@@ -38,7 +38,7 @@ def cuts(V, X, at, d, contrast=0.):
             continue
         I = ndi.map_coordinates(np.asarray(V[tuple(slice(*k) for k in zip(lo, hi))], np.float32), np.moveaxis(Q - lo, -1, 0), order=1, cval=np.nan)
         ok = np.isfinite(I)
-        if ok[r < d].mean() < .98:
+        if ok[r < .6 * d].mean() < .98:
             continue
         core, bg = np.percentile(I[inner & ok], 75), np.percentile(I[ok], 15)
         if core - bg <= contrast:
