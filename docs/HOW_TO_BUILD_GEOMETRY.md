@@ -182,9 +182,13 @@ Step 03 merges duplicate junctions, removes dead ends, assigns open ends to face
 two openings or under 60 µm. A dead end carries no flow, so it must connect, leave through a face, or go: the
 stage shows every removed dead end flagged, so the reviewer can say which ones were real vessels that need a
 `trace`. The ones that look like vessels (median radius at least 1 µm, and at least 8 µm and two diameters long) are
-not left to chance: step 03 lists them in `work/pruned_dead_ends.json`, largest first, counts them in the stage
-(`dead_ends_to_review`) and writes a view for each of the first 12 (`views/prune_NN`). Look at each one on the
-slices. A real vessel whose link to the network was lost gets a `trace`; a sprout of the mask needs nothing.
+not left to chance: step 03 lists them in `work/pruned_dead_ends.json`, counts them in the stage
+(`dead_ends_to_review`) and writes a view for each of the first 12 (`views/prune_NN`). The likely real vessels come
+first: long, and bright against their surroundings (`on` is the brightness along the middle of the piece, `around`
+the brightness 2 to 5 µm outside its wall, other vessels left out; `score` = length × (on − around)). Look at each
+one on the slices, from the top. A real vessel whose link to the network was lost gets a `trace`; a sprout of the
+mask (haze at the edge of a wide vessel, a whisker at a junction) needs nothing. On retina no. 2, 3 of 83 were real,
+all 77 µm or longer.
 
 BG1-2 (raw stack) also recentred every path on the raw image and dropped paths with contrast under 2.0 times the
 noise (2.6 in the deepest slices). That evidence step is not in the kit (see [Not in the kit](#not-in-the-kit));
@@ -211,7 +215,9 @@ stage stats (`failed_edits`), not applied.
 A `delete` takes the vessel nearest its point. When a second vessel is less than 1 µm farther away (two centerlines
 drawn in one lumen, or two vessels that pass close), the delete is refused and logged ("delete: refused at"), because
 it could take the wrong one after a rebuild. Move the point onto the vessel that should go, or add `"force": true`
-once you have checked which one it takes.
+once you have checked which one it takes. A refused edit leaves the vessel in, so it is hard to miss: step 03 lists
+every edit that did not apply in `work/edits_report.json`, `status` names the refused ones, and `verify` fails until
+none is left. Edits that find nothing (old edit files written for an earlier graph) show as a LOOK.
 
 Review rules:
 

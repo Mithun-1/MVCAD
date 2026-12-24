@@ -349,8 +349,10 @@ def apply(G, edits, edt, image_vol, log=print):
                     log('  delete: nothing near', np.round(E['at'], 1).tolist(), src)
                     ok = False
                 elif rival is not None:
-                    log('  delete: refused at', np.round(E['at'], 1).tolist(), src, '- two vessels are about as near '
-                        '(%.1f and %.1f um): put the point on the one to go, or add "force": true' % (d, rival[0]))
+                    why = ('two vessels are about as near (%.1f and %.1f um): put the point on the one to go, or add '
+                           '"force": true' % (d, rival[0]))
+                    log('  delete: refused at', np.round(E['at'], 1).tolist(), src, '-', why)
+                    E = dict(E, refused=why)
                     ok = False
                 else:
                     for k in _whole(G, e) if E.get('whole') else [e]:

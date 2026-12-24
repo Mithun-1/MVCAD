@@ -31,6 +31,10 @@ class DeleteTest(unittest.TestCase):
         self.assertEqual((n, failed, len(G.E)), (1, [], 2))
         self.assertTrue(all(abs(P[:, 1] - 11.6).max() < 1e-6 or P[0, 0] == 30 for _, _, P in G.E.values()))
 
+    def test_refusal_is_marked(self):
+        _, _, failed = ed.apply(twins(), [('25.json', {'op': 'delete', 'at': [10, 10.8, 20]})], None, None, quiet)
+        self.assertIn('two vessels', failed[0][1]['refused'])
+
     def test_force(self):
         G, n, failed = ed.apply(twins(), [('25.json', {'op': 'delete', 'force': True, 'at': [10, 10.8, 20]})],
                                 None, None, quiet)
@@ -86,6 +90,22 @@ class PrunedDeadEndTest(unittest.TestCase):
         self.assertAlmostEqual(out[0]['length_um'], 39, delta=0.5)
         self.assertEqual(out[0]['d_um'], 5.0)
         np.testing.assert_allclose(out[0]['ends'][0], f.to_model(np.array([10., 12, 10])), atol=0.01)
+
+    def test_bright_long_ones_first(self):
+        from pipeline.steps import s03_graph as s03
+        f = cm.Frame(A_INVIVO, domain=DOMAIN)
+        edt = np.zeros((40, 60, 60), np.float32)
+        img = np.full(edt.shape, 0.1, np.float32)
+        line = lambda a, b: cm.resample(np.array([a, b], float), 1.)
+        edt[10, 12, 10:50] = 2.0
+        img[10, 12, 10:50] = 0.9            # bright, 40 um
+        edt[20, 30, 10:56] = 2.0
+        img[20, 30, 10:56] = 0.15           # longer but barely brighter than around: haze
+        cuts = [line([20, 30, 10], [20, 30, 55]), line([10, 12, 10], [10, 12, 49])]
+        out = s03.visible_cuts(cuts, edt, f, img)
+        self.assertEqual([round(x['length_um']) for x in out], [39, 45])
+        self.assertGreater(out[0]['on'] - out[0]['around'], 0.7)
+        self.assertLess(out[1]['on'] - out[1]['around'], 0.1)
 
 
 if __name__ == '__main__':
