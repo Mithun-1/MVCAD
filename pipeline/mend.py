@@ -15,6 +15,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 QUIET = lambda *a: None                                                                                         # noqa: E731
+ROOM = 3.4     # um between walls that is aimed at here; the .mvcad keeps every third point and loses up to 0.4 um of it
 ASTRAY = 1.5   # um (and half its radius, a wide one its radius) that a vessel may go farther from its line in the image than it was, or than 4 um
 TRIES = [dict(reach=a, wide=b, loose=c, iters=d) for a, b, c, d in ((35., 0, 1., 100), (35., 0, .2, 140), (35., 2, .2, 140), (50., 0, .1, 180), (50., 2, .1, 180))]
 HARD = [dict(reach=a, wide=b, loose=.03, iters=220) for a, b in ((35., 0), (50., 0), (50., 2))]          # as well, for bends that break the wall
@@ -155,8 +156,8 @@ def score(M):
     from .steps.s10_checks import bends, close_vessels, inside_trunk
     H = inside_trunk(M)
     b = np.array([x['ratio'] for x in bends(M, H)] or [9.])
-    c = np.array([x['gap_um'] for x in close_vessels(M, hidden=H)] or [9.])
-    return float(np.where(b < 1.3, 1 + 3 * (1.3 - b), .2 * np.clip(1.7 - b, 0, None)).sum() + np.where(c < 3, .3 + (3 - c) / 3, 0).sum()), int((b < 1.3).sum()), int((c < 3).sum())
+    c = np.array([x['gap_um'] for x in close_vessels(M, ROOM, hidden=H)] or [9.])
+    return float(np.where(b < 1.3, 1 + 3 * (1.3 - b), .2 * np.clip(1.7 - b, 0, None)).sum() + np.where(c < ROOM, .3 + (ROOM - c) / 3, 0).sum()), int((b < 1.3).sum()), int((c < ROOM).sum())
 
 
 def astray(A, B):
@@ -175,11 +176,12 @@ def astray(A, B):
 
 def one(job):
     """worker: the best new shape for one group of places -> (score before, score after, its runs, where they come from)"""
-    from .steps.s09_centerlines import smooth
+    from .steps import s09_centerlines as s09
+    s09.GAP = ROOM + .3
     A, src, opt = job
     before = score(A)
     try:
-        B, _ = smooth(dict(A), opt['iters'], 100., QUIET, loose=opt['loose'])
+        B, _ = s09.smooth(dict(A), opt['iters'], 100., QUIET, loose=opt['loose'])
     except Exception as e:                               # noqa: BLE001  one bad place must not stop the rest
         return before, (1e3, repr(e), 0), None, src
     (over, far), now = astray(A, B), score(B)
@@ -217,7 +219,7 @@ def found(M, limit=None):
     from .steps.s10_checks import BEND_LIMIT, bends, close_vessels, inside_trunk
     H = inside_trunk(M)
     b = [x['at'] for x in bends(M, H) if x['ratio'] < (limit or BEND_LIMIT)]
-    c = [x['at'] for x in close_vessels(M, hidden=H)]
+    c = [x['at'] for x in close_vessels(M, ROOM, hidden=H)]
     return b, c
 
 
