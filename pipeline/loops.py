@@ -69,6 +69,46 @@ def hole(pts, radii):
     return 2 * best
 
 
+def without_hole(S, D, limit=110., min_hole=1.):
+    """segments to leave out, because with their final diameters D the walls of a small loop close its hole: per loop the
+    link that is long and thin. S: segments of a SegNet. Links that meet in a point where nothing else is left go together,
+    so no vessel ends inside. Returns [(segments, length around, hole)]"""
+    link = {q: ([q], s['a'], s['b']) for q, s in enumerate(S)}
+    out, holes = [], {}
+    while True:
+        at = {}
+        for k, (_, a, b) in link.items():
+            at.setdefault(a, []).append(k)
+            at.setdefault(b, []).append(k)
+        joined = False
+        for n, ks in at.items():                                 # a plain vessel runs through n: one link
+            if out and len(ks) == 2 and ks[0] != ks[1] and any(n in (S[q]['a'], S[q]['b']) for q in out[-1][0]):
+                (p, a, b), (r, c, d) = link[ks[0]], link.pop(ks[1])
+                link[ks[0]] = (p + r, b if a == n else a, d if c == n else c)
+                joined = True
+                break
+        if joined:
+            continue
+        L = {k: sum(S[q]['L'] for q in v[0]) for k, v in link.items()}
+        for s, around in sorted(small_loops([(k, a, b, L[k]) for k, (_, a, b) in link.items()], limit).items(), key=lambda z: (z[1], sorted(z[0]))):
+            qs = sorted(q for k in s for q in link[k][0])
+            h = holes.get(tuple(qs))
+            if h is None:
+                h = holes[tuple(qs)] = hole([S[q]['P'] for q in qs], [np.full(len(S[q]['P']), D[q] / 2) for q in qs])
+            if h < min_hole:
+                k = max(sorted(s), key=lambda k: L[k] ** 2 / sum(S[q]['L'] * D[q] for q in link[k][0]))
+                P, r = (np.concatenate(z) for z in zip(*[(S[q]['P'], np.full(len(S[q]['P']), D[q] / 2)) for q in link[k][0]]))
+                O, R = (np.concatenate(z) for z in zip(*[(S[q]['P'], np.full(len(S[q]['P']), D[q] / 2)) for q in qs if q not in link[k][0]] or [(P, r)]))
+                room = (np.linalg.norm(P[:, None] - O[None], axis=2) - R).min(1) - r
+                if room.max() > min_hole + 1:                # a bent loop seen from its edge: the walls do part
+                    holes[tuple(qs)] = 99.
+                    continue
+                out.append((link.pop(k)[0], around, h))
+                break
+        else:
+            return out
+
+
 def drop_filled(G, edt, log=print, limit=70., min_hole=4.5, wide=400.):
     """take one link out of every small loop of the graph (netgraph.Net) that leaves no hole in the image: the longest
     one, as the straighter paths follow the vessel. Loops from `limit` to `wide` um around go only when the mask fills them

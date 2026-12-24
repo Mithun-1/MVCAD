@@ -29,6 +29,7 @@ from scipy.spatial import cKDTree
 from .. import geometry_core as gc
 from ..common import Case, Log, arc, load, mc, njit, save, step_main
 from ..geometry_core import Geo
+from ..loops import without_hole
 from ..segnet import SegNet
 from ..stageio import model_polylines
 
@@ -301,8 +302,8 @@ def geom(g0, sn, D, log):
 
 
 # ----------------------------------------------------------------------------------------------- export
-def export(g, sn, DM, fr, drop_pts, log):
-    """centerlines and diameters in the model frame"""
+def export(g, sn, DM, fr, drop_pts, log, drop=()):
+    """centerlines and diameters in the model frame; drop: segments to leave out, besides those nearest drop_pts"""
     lo = np.array(fr.domain['min'], float)
     hi = np.array(fr.domain['max'], float)
     X = fr.to_model(g.X)
@@ -310,7 +311,7 @@ def export(g, sn, DM, fr, drop_pts, log):
     nodeof = g.nodeof
     S = sn.S
     D = DM['D'].copy()
-    DROP = set()
+    DROP = set(drop)
     if drop_pts:
         mids = np.array([fr.to_model(s['P'][len(s['P']) // 2]) for s in S])
         for p in drop_pts:
@@ -732,7 +733,9 @@ def run(case: Case, args=None):
         DM = load(case.w('diam.npz'))
         g = geom(g0, sn, DM['D'], log)
         save(case.w('geom_final.npz'), g.to_dict())
-        A = export(g, sn, DM, fr, read_drop(case, fr), log)
+        shut = without_hole(sn.S, DM['D'])
+        log('loops that the final diameters close, link left out (segments, um around, hole):', [(q, round(a), round(h, 1)) for q, a, h in shut])
+        A = export(g, sn, DM, fr, read_drop(case, fr), log, [q for s in shut for q in s[0]])
         save(case.w('model_a.npz'), A)
         M, stats = smooth(A, getattr(args, 'iter', 140), getattr(args, 'anchor', 100.), log)
         save(case.w('model.npz'), M)
