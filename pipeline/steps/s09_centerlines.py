@@ -398,75 +398,6 @@ def export(g, sn, DM, fr, drop_pts, log):
 
 
 # ----------------------------------------------------------------------------------------------- smooth
-@njit
-def related_grouped(I, K, hops, ptr, idx, n):
-    """same answer as related(), with one breadth-first search per distinct I (pairs sorted by I)"""
-    dist = np.full(n, -1, np.int64)
-    out = np.zeros(len(I), np.bool_)
-    q = np.empty(n, np.int64)
-    z0 = 0
-    while z0 < len(I):
-        i = I[z0]
-        z1 = z0
-        L = 0
-        while z1 < len(I) and I[z1] == i:
-            L = max(L, hops[z1])
-            z1 += 1
-        t = 1
-        q[0] = i
-        dist[i] = 0
-        h = 0
-        while h < t:
-            v = q[h]
-            h += 1
-            if dist[v] >= L:
-                continue
-            for e in range(ptr[v], ptr[v + 1]):
-                w = idx[e]
-                if dist[w] < 0:
-                    dist[w] = dist[v] + 1
-                    q[t] = w
-                    t += 1
-        for z in range(z0, z1):
-            out[z] = dist[K[z]] >= 0 and dist[K[z]] <= hops[z]
-        for a in range(t):
-            dist[q[a]] = -1
-        z0 = z1
-    return out
-
-
-@njit
-def related(I, K, hops, ptr, idx, n):
-    mark = np.full(n, -1)
-    out = np.zeros(len(I), np.bool_)
-    q = np.empty(n, np.int64)
-    dep = np.empty(n, np.int64)
-    for z in range(len(I)):
-        i = I[z]
-        t = 1
-        q[0] = i
-        dep[0] = 0
-        mark[i] = z
-        h = 0
-        while h < t:
-            v = q[h]
-            d = dep[h]
-            h += 1
-            if v == K[z]:
-                out[z] = True
-                break
-            if d >= hops[z]:
-                continue
-            for e in range(ptr[v], ptr[v + 1]):
-                w = idx[e]
-                if mark[w] != z:
-                    mark[w] = z
-                    q[t] = w
-                    dep[t] = d + 1
-                    t += 1
-    return out
-
-
 def smooth(A, ITER, ANCHOR, log):
     P, P0, off, runs, D, J, oe = (A[k] for k in ('P', 'P0', 'off', 'runs', 'D', 'J', 'open'))
     LOm, HIm = A['box_min'], A['box_max']
@@ -526,27 +457,43 @@ def smooth(A, ITER, ANCHOR, log):
     E = np.concatenate([np.c_[i[:-1], i[1:]] for i in node])
     G = sp.coo_matrix((np.ones(2 * len(E)), (np.r_[E[:, 0], E[:, 1]], np.r_[E[:, 1], E[:, 0]])), (N, N)).tocsr()
 
-    # per point: the vessel it is an inner point of (-1 at joints) and its place along it
+    # per point: the vessel it is an inner point of (-1 at joints)
     cidN = np.full(N, -1, np.int64)
-    posN = np.zeros(N, np.int64)
     for c, i in enumerate(node):
-        own = i >= nj
-        cidN[i[own]] = c
-        posN[i[own]] = np.nonzero(own)[0]
+        cidN[i[i >= nj]] = c
+
+    # per point: its segment and the joints at the two ends of it (-1 for none)
+    segN = np.full(N, -1, np.int64)
+    ends_ = np.full((N, 2), -1, np.int64)
+    for c, a, b, q in nruns:
+        i = node[c][a:b + 1]
+        segN[i[1:-1]] = q
+        ends_[i[1:-1]] = [v if v < nj else -1 for v in (i[0], i[-1])]
+    nseg = 1 + max(q for *_, q in nruns)
+
+    def siblings(I, K):
+        a, b = ends_[I], ends_[K]
+        return ((a[:, :, None] == b[:, None, :]) & (a[:, :, None] >= 0)).any((1, 2))
+    rowN = np.repeat(np.arange(N), np.diff(G.indptr))
+    ptrN, idxN = G.indptr.astype(np.int64), G.indices.astype(np.int64)
 
     def pairs(slack=1.):
-        I, K = cKDTree(X).query_pairs(2 * r.max() + GAP + slack, output_type='ndarray').T
+        I, K = cKDTree(X).query_pairs(2 * r.max() + GAP + slack, output_type='ndarray').T.astype(np.int64)
         d = np.linalg.norm(X[I] - X[K], axis=1)
         k = d < r[I] + r[K] + GAP + slack
         I, K, d = I[k], K[k], d[k]
-        hops = np.ceil(3 * (r[I] + r[K] + GAP) / H).astype(np.int64)
-        # two points of one vessel that few enough points apart are related along the vessel itself: no search needed
-        rel = (cidN[I] >= 0) & (cidN[I] == cidN[K]) & (np.abs(posN[I] - posN[K]) <= hops)
-        z = np.nonzero(~rel)[0]
+        # joined vessels are close by nature near the junction. 10_checks looks from a path of 3 x (r + r + 3) on, so the
+        # room must be there already, a little earlier. Measured along the points as they are now: they do not stay even
+        lim = 3 * (r[I] + r[K] + 3.) - 1.5
+        along = np.zeros(N)
+        for i in node:
+            along[i] = np.r_[0, np.cumsum(np.linalg.norm(np.diff(X[i], axis=0), axis=1))]
+        # two points of one vessel that are near enough along it are related: no search needed
+        free = ~((cidN[I] >= 0) & (cidN[I] == cidN[K]) & (np.abs(along[I] - along[K]) <= lim))
+        z = np.nonzero(free)[0]
         if len(z):
-            o = z[np.argsort(I[z], kind='stable')]
-            rel[o] = related_grouped(I[o].astype(np.int64), K[o].astype(np.int64), hops[o], G.indptr.astype(np.int64), G.indices.astype(np.int64), N)
-        return I[~rel], K[~rel], d[~rel]
+            free[z] = gc.geo_filter(I[z], K[z], ptrN, idxN, np.linalg.norm(X[rowN] - X[idxN], axis=1), lim[z])
+        return I[free], K[free], d[free]
     # distance from each point to the open end of its vessel
     face = {}
     ends = {}
@@ -671,6 +618,13 @@ def smooth(A, ITER, ANCHOR, log):
         key = I.astype(np.int64) * N + K
         old = np.array([gap.get(int(k), 0.) for k in key])
         lam = np.minimum(np.where(vio > 0, np.maximum(old * 1.5, 3.) * (1 + 2 * vio), old * .8), 3000.)
+        # two branches of one junction push each other apart only as far as neither is bent too tightly: near a junction
+        # a narrow gap does less harm than a kink
+        tight = np.zeros(nseg + 1)
+        np.maximum.at(tight, segN[trip[:, 1]], f)
+        tight[-1] = 0
+        k = (np.maximum(tight[segN[I]], tight[segN[K]]) > .62) & siblings(I, K)
+        lam[k] = np.minimum(lam[k], old[k] * .7)
         gap = {int(k): l for k, l in zip(key, lam) if l > .5}
         on = lam > .5
         I, K, u, need, lam = I[on], K[on], u[on], need[on] + .03, lam[on]

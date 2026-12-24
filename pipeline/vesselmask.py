@@ -22,7 +22,7 @@ from scipy import ndimage as ndi
 
 FLOOR, SEED = 5.0, 9.0
 SIGMA = 1.5          # um, scale of the crest filter: capillaries of 3 to 7 um
-BRIGHT, GLOW = 120., .5
+BRIGHT, GLOW = 250., .5
 CLIMB = 8            # steps uphill, 1 to 1.7 um each
 MARGIN = 12          # planes a slab needs on each side
 
