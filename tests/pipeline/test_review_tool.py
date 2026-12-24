@@ -1,5 +1,6 @@
 """tools/review.py: regions, and the picture is in the model frame."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -41,6 +42,16 @@ class Tool(unittest.TestCase):
         got = []
         self.r._along(lambda kind, at, segs, weight, **more: got.append((kind, segs)))
         self.assertEqual(got, [('along', [2, 1])])
+
+    def test_spots_of_step_10_join_an_early_list_without_new_numbers(self):
+        r = self.r
+        r.dir = Path(tempfile.mkdtemp()) / 'review'
+        spot = lambda kind, x: dict(kind=kind, at=[x, 10., 10.], segs=[], weight=1.)
+        first = [dict(s) for s in r._keep([spot('split', 10.), spot('off', 40.)], 2, [])]
+        both = r._keep([spot('bend', 12.), spot('close', 30.), spot('off', 25.)], 2, r.load_spots()['spots'])
+        self.assertEqual([s['id'] for s in both], ['r1_split_001', 'r1_off_001', 'r1_close_001'])
+        self.assertEqual([s['id'] for s in first], [s['id'] for s in both[:2]])
+        self.assertEqual(both[0]['also'], ['bend'])
 
 
 if __name__ == '__main__':

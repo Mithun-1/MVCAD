@@ -1,6 +1,8 @@
 """Review a finished network (steps 03 to 12) region by region: the doubtful spots, with close-ups of image and model.
 
     python tools/review.py CASE spots [--split 2]            list the doubtful spots -> work/review/spots.json
+    python tools/review.py CASE spots --early                ... during step 09, with the lines as they go into it
+    python tools/review.py CASE spots --add                  ... after step 10: adds what an early list could not have
     python tools/review.py CASE show ID [ID ...]             close-ups of spots -> work/review/pictures/ID.png
     python tools/review.py CASE show --region 3              ... of all spots of one region
     python tools/review.py CASE at X Y Z [--half 30]         a close-up anywhere (model um)
@@ -59,6 +61,8 @@ class Review:
         self.dir = Path(self.case.dir) / 'work' / 'review'
         self.lo, self.hi = (np.array(self.case.domain[k], float) for k in ('min', 'max')) if hasattr(self.case, 'domain') else self._box()
         self._image = self._model = None
+        a, m = self.case.w('model_a.npz'), self.case.w('model.npz')
+        self.early = a.exists() and not (m.exists() and m.stat().st_mtime >= a.stat().st_mtime)    # step 09 is not through yet
 
     def _box(self):
         d = json.loads((Path(self.case.dir) / 'case.json').read_text(encoding='utf-8'))['domain']
@@ -75,7 +79,7 @@ class Review:
         """{segment: (points in model um, diameter)} of the last model"""
         if self._model is None:
             f = self.case.w('model_spread.npz')
-            M = load(f if f.exists() else self.case.w('model.npz'))
+            M = load(self.case.w('model_a.npz') if self.early else f if f.exists() else self.case.w('model.npz'))
             P, off, D = M['P'], M['off'], M['D']
             self._model = {int(q): (P[off[c] + a:off[c] + b + 1], float(D[q])) for c, a, b, q in M['runs'].tolist()}
         return self._model
@@ -85,24 +89,18 @@ class Review:
         k = np.clip(((np.asarray(p) - self.lo) / (self.hi - self.lo) * split).astype(int), 0, split - 1)
         return int(k[0] + split * k[1] + split * split * k[2]) + 1
 
-    def spots(self, split=2):
-        c = json.loads(self.case.w('checks.json').read_text(encoding='utf-8'))
+    def spots(self, split=2, only_checks=False):
+        """only_checks: leave the list as it is and add the spots of step 10 to it"""
         a = json.loads(self.case.w('audit.json').read_text(encoding='utf-8'))
         S = []
 
         def add(kind, at, segs=(), weight=0., **more):
             S.append(dict(kind=kind, at=np.round(np.asarray(at, float), 1).tolist(), segs=[int(q) for q in segs], weight=round(float(weight), 2), **more))
-        for x in c['bends']:
-            if x['ratio'] < 1.3:
-                add('bend', x['at'], [x['seg']], 1.3 - x['ratio'], ratio=x['ratio'], D=x['D'])
-        for x in c['loops']:
-            if x['hole_um'] < 3.5:
-                add('loop', x['at'], x['segs'], 1, around_um=x['around_um'], hole_um=x['hole_um'])
-        for x in c['close']:
-            add('close', x['at'], x['segs'], 3 - x['gap_um'], gap_um=x['gap_um'])
-        spread = self.case.w('model_spread.npz').exists()
-        for x in c['margins'] if not spread else []:
-            add('opening', x['at'], [], 1, gap_um=x['gap'])
+        if not self.early:
+            self._checks(add)
+        if only_checks:
+            old = self.load_spots()
+            return self._keep(S, old['split'], old['spots'])
         for e in a.get('stuck', []):
             p = e.get('at') or np.mean(e['ends'], 0)
             add('stuck', self.fr.to_model(np.array(p, float)), [], 1, op=e['op'], why=e.get('why', ''))
@@ -119,8 +117,25 @@ class Review:
         self._along(add)
         self._off(add)
         self._lost(add)
+        return self._keep(S, split, [])
+
+    def _checks(self, add):
+        c = json.loads(self.case.w('checks.json').read_text(encoding='utf-8'))
+        for x in c['bends']:
+            if x['ratio'] < 1.3:
+                add('bend', x['at'], [x['seg']], 1.3 - x['ratio'], ratio=x['ratio'], D=x['D'])
+        for x in c['loops']:
+            if x['hole_um'] < 3.5:
+                add('loop', x['at'], x['segs'], 1, around_um=x['around_um'], hole_um=x['hole_um'])
+        for x in c['close']:
+            add('close', x['at'], x['segs'], 3 - x['gap_um'], gap_um=x['gap_um'])
+        spread = self.case.w('model_spread.npz').exists()
+        for x in c['margins'] if not spread else []:
+            add('opening', x['at'], [], 1, gap_um=x['gap'])
+
+    def _keep(self, S, split, kept):
         S.sort(key=lambda s: (ORDER.index(s['kind']), -s['weight']))
-        kept, count = [], Counter()
+        count = Counter((s['region'], s['kind']) for s in kept)
         for s in S:                       # one spot per place: the first kind in ORDER stands for it
             p = np.array(s['at'])
             twin = next((k for k in kept if np.linalg.norm(p - k['at']) < 10 and s['kind'] not in ('lost', 'missed')), None)
@@ -373,12 +388,16 @@ def main(argv=None):
     ap.add_argument('do', choices=('spots', 'show', 'at', 'sweep', 'status'))
     ap.add_argument('what', nargs='*')
     ap.add_argument('--split', type=int, default=2)
+    ap.add_argument('--early', action='store_true', help='step 09 is still running: review the lines that went into it')
+    ap.add_argument('--add', action='store_true', help='add the spots of step 10 to an early list')
     ap.add_argument('--region', type=int)
     ap.add_argument('--half', type=float, default=30.)
     args = ap.parse_args(argv)
     R = Review(args.case)
     if args.do == 'spots':
-        S = R.spots(args.split)
+        if R.early != args.early:
+            raise SystemExit('step 09 is not through: use --early' if R.early else 'step 09 is through: leave --early out')
+        S = R.spots(args.split, args.add)
         n = Counter((s['region'], s['kind']) for s in S)
         print('region ' + ' '.join('%8s' % k for k in ORDER))
         for r in range(1, args.split ** 3 + 1):

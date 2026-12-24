@@ -11,6 +11,10 @@ python tools/review.py cases/MyNet show --region 1  # close-ups; one command per
 python tools/review.py cases/MyNet sweep 1          # the region in 50 um slabs
 ```
 
+Step 09 can take an hour on a large network and hardly moves a line, so the review can start during it: `spots --early` lists
+everything but the kinds bend, loop, close and opening, and draws the lines as they go into step 09 (small kinks in them are not
+a fault). After step 10, `spots --add` puts those four kinds behind the list; the numbers of the other spots stay.
+
 ## The surface first
 
 The pial vessels are the widest ones and carry the inflow and the outflow of the whole block, so start there, vein by vein, before
