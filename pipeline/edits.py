@@ -6,7 +6,9 @@ A file in <case>/edits/ named NN_something.json is either
   [ ... ]                                  a bare list: volume frame (the format of the BG1-2 / InVivo1 edits)
 
 Edit kinds (points are [a, b, c] in the file's frame; distances in um):
-  {"op":"delete","at":P}                          remove the vessel segment nearest P (within 10 um)
+  {"op":"delete","at":P}                          remove the vessel segment nearest P (within 10 um). Refused when another
+                                                  vessel is about as near (within AMBIGUOUS_UM more): two centerlines in
+                                                  one lumen. Put P on the one to go, or add "force": true
   {"op":"cut","ends":[P,Q]}                       remove the vessel whose two ends are nearest P and Q
   {"op":"cutbranch","at":P,"toward":Q}            remove the vessel that leaves the junction at P toward Q
   {"op":"uncross","at":P,"keep":[A,B],"shift":v}  part the two vessels through A and B from the junction at P,
@@ -100,6 +102,33 @@ def trace(a, b):
     P = np.array(path, float) + lo
     P = np.vstack([a, ndi.gaussian_filter1d(P, 2, axis=0, mode='nearest')[1:-1], b])
     return resample(P, 1.)
+
+
+AMBIGUOUS_UM = 1.0   # a delete point this much nearer one vessel than any other says which one it means
+
+
+def nearest_two(G, p, skip=()):
+    """(d, e) of the nearest vessel and of the next one that is a different vessel there. A vessel that only touches
+    the nearest one at a shared node, and is nearest p at that node, is the same place, not a rival."""
+    p = np.asarray(p, float)
+    hits = []
+    for e, (a, b, P) in G.E.items():
+        d = np.linalg.norm(P - p, axis=1)
+        i = int(d.argmin())
+        hits.append((float(d[i]), e, i))
+    hits.sort(key=lambda h: h[0])
+    if not hits:
+        return None, None
+    first = hits[0]
+    a0, b0 = G.E[first[1]][:2]
+    for d, e, i in hits[1:]:
+        if e in skip:
+            continue
+        a, b, P = G.E[e]
+        at_node = (i == 0 and a in (a0, b0)) or (i == len(P) - 1 and b in (a0, b0))
+        if not at_node:
+            return first, (d, e, i)
+    return first, None
 
 
 def nearest(G, p):
@@ -312,8 +341,16 @@ def apply(G, edits, edt, image_vol, log=print):
             ok = True
             if op == 'delete':
                 d, e, _ = nearest(G, np.array(E['at'], float))
+                rival = None
+                if d <= 10 and not E.get('force'):
+                    first, rival = nearest_two(G, np.array(E['at'], float), skip=_whole(G, e) if E.get('whole') else ())
+                    rival = rival if rival is not None and rival[0] - d < AMBIGUOUS_UM else None
                 if d > 10:
                     log('  delete: nothing near', np.round(E['at'], 1).tolist(), src)
+                    ok = False
+                elif rival is not None:
+                    log('  delete: refused at', np.round(E['at'], 1).tolist(), src, '- two vessels are about as near '
+                        '(%.1f and %.1f um): put the point on the one to go, or add "force": true' % (d, rival[0]))
                     ok = False
                 else:
                     for k in _whole(G, e) if E.get('whole') else [e]:

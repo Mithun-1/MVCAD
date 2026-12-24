@@ -181,7 +181,10 @@ when it does not (stat `lost_mask_parts`).
 Step 03 merges duplicate junctions, removes dead ends, assigns open ends to faces and drops pieces with fewer than
 two openings or under 60 µm. A dead end carries no flow, so it must connect, leave through a face, or go: the
 stage shows every removed dead end flagged, so the reviewer can say which ones were real vessels that need a
-`trace`.
+`trace`. The ones that look like vessels (median radius at least 1 µm, and at least 8 µm and two diameters long) are
+not left to chance: step 03 lists them in `work/pruned_dead_ends.json`, largest first, counts them in the stage
+(`dead_ends_to_review`) and writes a view for each of the first 12 (`views/prune_NN`). Look at each one on the
+slices. A real vessel whose link to the network was lost gets a `trace`; a sprout of the mask needs nothing.
 
 BG1-2 (raw stack) also recentred every path on the raw image and dropped paths with contrast under 2.0 times the
 noise (2.6 in the deepest slices). That evidence step is not in the kit (see [Not in the kit](#not-in-the-kit));
@@ -204,6 +207,11 @@ toward a point, `uncross` to part two vessels that meet at one junction, `dissol
 vessels that pass through, `trace` along the bright path between points, and `line` straight between points. The
 full syntax is at the top of `pipeline/edits.py`. An edit that finds nothing to act on is logged and listed in the
 stage stats (`failed_edits`), not applied.
+
+A `delete` takes the vessel nearest its point. When a second vessel is less than 1 µm farther away (two centerlines
+drawn in one lumen, or two vessels that pass close), the delete is refused and logged ("delete: refused at"), because
+it could take the wrong one after a rebuild. Move the point onto the vessel that should go, or add `"force": true`
+once you have checked which one it takes.
 
 Review rules:
 
@@ -298,8 +306,12 @@ Step 10 then checks:
 
 - **Bends.** Fix every bend whose radius is under 1.3 times the vessel radius.
 - **Loops.** Decide on every loop with a hole under 3.5 µm: either drop the link, if the image shows two walls
-  touching (`edits/drop_links.json`: `{"frame": "model", "links": [{"at": [x, y, z]}]}`, then rerun 09), or keep it
-  and lower the rounding there (`edits/roundings.json`, read by step 12).
+  touching (`edits/drop_links.json`, then rerun 09), or keep it and lower the rounding there
+  (`edits/roundings.json`, read by step 12). Name each link by both ends and its length, so that the entry cannot hit
+  another vessel after a rebuild: `{"frame": "model", "links": [{"ends": [[x, y, z], [x, y, z]], "length_um": 9.5}]}`.
+  Step 09 cuts the link whose ends both lie within 4 µm and whose length is within 20 % (or 3 µm). An old entry with
+  only `"at"` (the middle of the link) still works, but only on a link under 25 µm. Entries that match nothing are
+  logged and counted in the stage (`drop_links_unused`): fix or remove them.
 - **Clearance.** Every place where two vessels are closer than 3 µm, wall to wall (rule 12), closest first, in
   `checks.json` (`close`) and `views/check_*`. The start of a fork does not count. Step 09 has already pushed the
   vessels apart, so what is left is usually a false connection, one vessel drawn twice, or two branches that leave a
@@ -387,7 +399,9 @@ the human when you start on one, with `node mvcad.mjs flags CASE --working ID`: 
 as an EDIT, and the change is already saved: a diameter in `edits/diameters.json` (step 08 uses it instead of the fitted
 one), a removal as a `delete` in `edits/NN_human.json` (step 03). Keep what the human decided, and do the rest of the work:
 
-- Rebuild from the step that the flag names, and check that the edit hit the right vessel (it goes by position).
+- Rebuild from the step that the flag names, and check that the edit hit the right vessel (it goes by position). A
+  removal next to a second centerline is refused (see the `delete` rule above) and shows in `failed_edits`: check
+  which one the human meant on the slices, then move the point or add `"force": true`.
 - After a removal, look at both ends. The flag names the segments that met the vessel there. Two of them are now one
   vessel, which gets one diameter; a vessel that lost its supply or its drain has to be joined, or removed too. Check the
   labels and the flow order (rule 2) around it.
