@@ -69,7 +69,7 @@ def hole(pts, radii):
     return 2 * best
 
 
-def drop_filled(G, edt, log=print, limit=70., min_hole=4.5, wide=150.):
+def drop_filled(G, edt, log=print, limit=70., min_hole=4.5, wide=400.):
     """take one link out of every small loop of the graph (netgraph.Net) that leaves no hole in the image: the longest
     one, as the straighter paths follow the vessel. Loops from `limit` to `wide` um around go only when the mask fills them
     (two lines in one flat vein). Repeated, as loops share links. Returns the number of links."""
