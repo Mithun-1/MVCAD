@@ -15,7 +15,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 QUIET = lambda *a: None                                                                                         # noqa: E731
-ASTRAY = 8.     # um that a vessel may go farther from its line in the image than it was (or than 4 um)
+ASTRAY = 1.5   # um (and half its radius, a wide one its radius) that a vessel may go farther from its line in the image than it was, or than 4 um
 TRIES = [dict(reach=a, wide=b, loose=c, iters=d) for a, b, c, d in ((35., 0, 1., 100), (35., 0, .2, 140), (35., 2, .2, 140), (50., 0, .1, 180), (50., 2, .1, 180))]
 ROUNDS = 4
 
@@ -159,15 +159,17 @@ def score(M):
 
 
 def astray(A, B):
-    """how much farther from the image the vessels of B are than those of A (the same piece before; its P0 is the image axis), less
-    their radius: a line may shift within a wide flat vein"""
+    """how the vessels of B lie farther from the image than those of A (the same piece before; its P0 is the image axis): the largest
+    step beyond what is allowed (under 0: all right), and the sum over the vessels of what is more than before and more than 2 um"""
     now, ref = ({q: p for R in unpack(M)[0] for q, p in R} for M in (B, dict(A, P=A['P0'])))
     was = {q: p for R in unpack(A)[0] for q, p in R}
-    worst = 0.
+    over, total = -9., 0.
     for q, p in now.items():
         t = cKDTree(np.concatenate([a + (b - a) * np.linspace(0, 1, 5)[:, None] for a, b in zip(ref[q][:-1], ref[q][1:])]))
-        worst = max(worst, t.query(p)[0].max() - max(4., t.query(was[q])[0].max()) - A['D'][q] / 2)
-    return worst
+        d, d0, r = t.query(p)[0].max(), t.query(was[q])[0].max(), A['D'][q] / 2
+        over = max(over, d - max(4., d0) - ASTRAY - (r if r > 6 else r / 2))
+        total += max(0., d - max(2., d0, r if r > 6 else 0))
+    return over, total
 
 
 def one(job):
@@ -179,8 +181,8 @@ def one(job):
         B, _ = smooth(dict(A), opt['iters'], 100., QUIET, loose=opt['loose'])
     except Exception as e:                               # noqa: BLE001  one bad place must not stop the rest
         return before, (1e3, repr(e), 0), None, src
-    far, now = astray(A, B), score(B)
-    return before, (now[0] + .1 * max(far, 0) if far < ASTRAY else 1e3, *now[1:]), unpack(B)[0], src
+    (over, far), now = astray(A, B), score(B)
+    return before, (now[0] + .1 * far if over < 0 else 1e3, *now[1:]), unpack(B)[0], src
 
 
 def groups(places, M):

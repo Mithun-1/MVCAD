@@ -80,11 +80,13 @@ def cuts(V, X, at, d, contrast=0.):
         if far[i] > near_:
             continue
         M = lab == lab[i]
-        if M.sum() * PIX ** 2 > 28:                           # wider than 6 um
-            M = alone(I - bg, M, i)
         edge = ~ok | ndi.binary_dilation(~ok)
         if M[0].any() or M[-1].any() or M[:, 0].any() or M[:, -1].any() or (M & edge).any() or M.sum() < 8:
-            continue
+            continue                                         # also when it is the shoulder of a big vessel beside it
+        if M.sum() * PIX ** 2 > 28:                           # wider than 6 um
+            M = alone(I - bg, M, i)
+            if M.sum() < 8:
+                continue
         C = 16 * np.cov(np.c_[a[M], b[M]].T)              # an ellipse with axes A, B has moments A^2/16, B^2/16
         w = np.array([u[n, 0], v[n, 0]])
         out.append((M.sum() * PIX ** 2, C[0, 0], C[0, 1], C[1, 1], *w, np.hypot(*w), core - bg))
