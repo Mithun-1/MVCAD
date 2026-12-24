@@ -24,6 +24,7 @@ What is in this folder:
 | `pipeline/` | Python steps from image stack to `.mvcad`. Each step's usage is in its docstring. |
 | `tools/mvcad_case.py` | Python helpers to write case files (stages, references, views, flags). |
 | `tools/stack_setup.py` | Reads the TIFFs and sets up the frame, the box and step 01. |
+| `tools/slice_review.py` | Draws every vessel over its raw slices; you decide keep, correct or remove for each. |
 | `tools/mvcad_file.py` | Read and write compact `.mvcad` projects as numpy columns. |
 | `tools/spots.py` | Meshes single places of a finished project at the final size, to see in seconds whether the wall is good there. |
 | `docs/HOW_TO_BUILD_GEOMETRY.md` | **The build guide.** Read it before building a geometry. |
@@ -54,6 +55,7 @@ background process; it opens the browser unless you pass `--no-open`.
 | New case | `node mvcad.mjs init cases/MyNet` | step 1 below |
 | TIFF reference | `python tools/stack_setup.py TIFFS --case cases/MyNet`, then step 01 | step 2; guide, [Set up the TIFF reference](docs/HOW_TO_BUILD_GEOMETRY.md#set-up-the-tiff-reference) |
 | Build the network | `python pipeline/run.py cases/MyNet --from 02 --audit-rounds 3` | guide, [Build steps](docs/HOW_TO_BUILD_GEOMETRY.md#build-steps) |
+| Check every vessel on its raw slices | `python tools/slice_review.py cases/MyNet` | step 3; guide, [Check every vessel on its raw slices](docs/HOW_TO_BUILD_GEOMETRY.md#check-every-vessel-on-its-raw-slices) |
 | Read and answer flags | `node mvcad.mjs flags cases/MyNet` | steps 4-5; guide, [Resolving flags](docs/HOW_TO_BUILD_GEOMETRY.md#resolving-flags) |
 | Final model | `check`, `build --background`, `verify` | step 6; guide, [Checks and limits](docs/HOW_TO_BUILD_GEOMETRY.md#checks-and-limits) |
 
@@ -88,26 +90,44 @@ true.
    faces): a camera, a clip slab or a slice index, highlighted segments, and `notes` that say what to look for. The
    viewer has no list of views, so give the human the links (`http://127.0.0.1:5180/#/view/<id>`), the few that matter
    most first. Then ask them to press **Flags** and click on anything that looks wrong.
+
+   **Before you show a stage to the human, check every vessel on its raw slices yourself.** The mask and the audits
+   cannot see a vessel that the mask made up. `python tools/slice_review.py cases/<name>` draws each vessel over the
+   source slices at its own depth, with side views, the doubtful ones first. Look at every picture and decide each
+   vessel: `--decide ID keep|correct|remove "what the slices show"`. Remove what has no lumen of its own (wall bumps,
+   specks, stubs to a face), correct what is real but wrong, rebuild, and look again until every vessel is decided.
+   The human should find what you could not tell from the image, not what one look at a slice would have shown.
 4. **Read the flags.** The human's flags are in `review/flags.json`, and nowhere else. `node mvcad.mjs flags
-   cases/<name>` prints the open ones with the point, the segment and its diameter, the nearest junction, the slice and
-   the note, and shows the human that you have seen them. A flag without a note means "check this place". `--wait` returns as soon as there is an open flag, `--json`
+   cases/<name>` prints the open ones with their number, the point, the segment and its diameter, the nearest junction,
+   the slice and the note, and shows the human that you have seen them. A flag without a note means "check this place".
+   Every flag has a number; `#12` in a note or a reply refers to flag 12 (the listing shows what #12 says, and the viewer
+   links it). Use the numbers yourself: "Same cause as #3." Commands take the number (`12`) or the id. `--wait` returns as soon as there is an open flag, `--json`
    gives everything. Look again before every rebuild and before the full build.
-5. **Resolve each flag.** Say that you start on it (`flags cases/<name> --working ID`): the human sees Seen, Working and
-   Answered on every flag. Compare the place with the image. Fix the cause in the pipeline (an edit file in `edits/`, a
-   label, a parameter), never by patching an output by hand; a flag's position is in the model frame and can go straight
-   into an edit file. Rebuild from the step it affects, look at the result there, then answer:
+5. **Resolve each flag.** Say that you start on it (`flags cases/<name> --working ID`): the human sees Seen, Working,
+   Needs you and Resolved on every flag. Compare the place with the image. Fix the cause in the pipeline (an edit file in
+   `edits/`, a label, a parameter), never by patching an output by hand; a flag's position is in the model frame and can
+   go straight into an edit file. Rebuild from the step it affects, look at the result there, then close it one of two
+   ways:
+
+   - **Resolve it yourself** when the fix was simple and straightforward, the image leaves no doubt, and you looked at
+     the result: say what you changed and where. The human can reopen it.
+   - **Send it to the human** ("Needs you") only when you need them: a question, a choice between two readings of the
+     image, or a change they should judge before you go on. Say exactly what you need. It stays open in their
+     *Needs you* list until they reply (it comes back to you) or resolve it.
 
    ```bash
-   node mvcad.mjs flags cases/<name> --reply f_2026... "Cut the bridge in edits/25_review.json; the trunk now passes over."
-   node mvcad.mjs flags cases/<name> --reply f_2026... "Kept: the slices 12 to 15 show the lumens joining." --status wontfix
+   node mvcad.mjs flags cases/<name> --resolve 7 "Cut the bridge in edits/25_review.json; the trunk now passes over."
+   node mvcad.mjs flags cases/<name> --reply 8 "Slices 12 to 15 show the lumens joining, so I kept the junction. Cut it like #7?"
    ```
 
    A flag marked EDIT is a change the human made in the viewer's **Edits** section: a new diameter, or a vessel removed. It
    is already saved in `edits/`; keep it, rebuild from the step the flag names, and change the vessels around it when they
    need it (guide, [Resolving flags](docs/HOW_TO_BUILD_GEOMETRY.md#resolving-flags)). Answer it like any other flag.
 
-   Answer every flag, one by one. The answer shows in the viewer; **only the human resolves a flag** there. Repeat 3 to 5
-   until they have no open flags and say the geometry is right.
+   Answer every flag, one by one; the answer shows in the viewer. When in doubt, it needs the human: never resolve a flag
+   whose fix you have not looked at, or one where you kept the model as it was against what the human asked. Resolve an
+   EDIT flag only when the vessels around it needed nothing, or only a clear change. Repeat 3 to 5 until no flag is open
+   or waits for the human, and they say the geometry is right.
 6. **Final model.** Step 12 writes `model/<name>.mvcad` and sets `model` in `case.json`. Then:
 
    ```bash
@@ -131,8 +151,9 @@ cases/<name>/
   stages/stages.json         ordered stages: id, title, kind, file, status, updated, notes, stats
   stages/<id>.json           centerlines: flat points + segments {id, p, d|dp, label, flag}
   views/<id>.json            your review views; views/<id>/index.html for custom pages
-  review/flags.json          the human's flags and edits; you reply and set status
+  review/flags.json          the human's flags and edits, numbered; you reply, resolve or ask
   review/board.json          your message board in the viewer (node mvcad.mjs say)
+  review/slice_review.json   your keep / correct / remove for each vessel, from tools/slice_review.py
   edits/                     your corrections and the human's edits, applied by the pipeline on every rebuild
   work/                      the pipeline's own files
   model/<name>.mvcad         the project the full build uses
@@ -156,8 +177,9 @@ node mvcad.mjs init <case> [--name N] [--model FILE.mvcad]
 node mvcad.mjs serve <case> [--port 5180] [--no-open]
 node mvcad.mjs status <case> [--json]
 node mvcad.mjs flags <case> [--all] [--json] [--wait [--timeout SEC]]
-node mvcad.mjs flags <case> --working ID
-node mvcad.mjs flags <case> --reply ID "text" [--status addressed|wontfix|open]
+node mvcad.mjs flags <case> --working ID              ID: the flag number (12) or its id
+node mvcad.mjs flags <case> --resolve ID "text"        simple fix, done: resolved
+node mvcad.mjs flags <case> --reply ID "text" [--status needs_you|open|resolved]   needs the human (default)
 node mvcad.mjs say <case> "what you are doing now"
 node mvcad.mjs check <case> [--json]
 node mvcad.mjs build <case> [--background] [--size UM] [--threads N] [--out DIR]
