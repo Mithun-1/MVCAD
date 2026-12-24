@@ -162,8 +162,10 @@
           </section>
           <section class="side-panel hidden" data-panel="flags" id="panel-flags">
             <div class="panel-heading"><h2>Flags</h2><div class="segmented small" id="comment-filter">
-                <button data-value="open" class="active">Open</button>
-                <button data-value="all">All</button>
+                <button data-value="all" class="active" title="Every flag">All<span class="filter-count"></span></button>
+                <button data-value="seen" title="Open flags the agent has seen or is working on">Seen<span class="filter-count"></span></button>
+                <button data-value="needs" title="The agent answered and needs you: reply, or resolve">Needs you<span class="filter-count"></span></button>
+                <button data-value="resolved" title="Resolved by you or by the agent">Resolved<span class="filter-count"></span></button>
               </div>
             </div>
             <form class="probe-at" id="probe-at" title="The point in the model frame, µm. Type one to flag it.">

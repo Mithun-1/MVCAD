@@ -12,7 +12,7 @@ import { dirname, join, resolve, sep, extname, relative, basename, isAbsolute } 
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BOARD_FILE, readBoard } from '../lib/board.mjs';
 import { addEdit, checkEdit, undoEdit } from '../lib/edits.mjs';
-import { FLAG_STATUS, FLAGS_FILE, readFlags } from '../lib/flags.mjs';
+import { FLAG_STATUS, FLAGS_FILE, isClosed, nextNumber, readFlags, statusOf } from '../lib/flags.mjs';
 
 const VIEWER_DIR = dirname(fileURLToPath(import.meta.url));
 const KIT_ROOT = resolve(VIEWER_DIR, '..');
@@ -184,6 +184,7 @@ function newFlagId() {
 }
 function validateFlagFields(body, creating) {
   if (!isPlainObject(body)) throw new HttpError(400, 'A flag must be a JSON object.');
+  if (body.status !== undefined) body.status = statusOf(body.status);
   if (creating || body.text !== undefined)
     // a flag on a point may come without a note
     if (typeof body.text !== 'string' || (!body.text.trim() && !(creating && Array.isArray(body.position))) || body.text.length > 20000)
@@ -569,6 +570,7 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
           const flag = {
             ...body,
             id: newFlagId(),
+            n: nextNumber(data),
             created: new Date().toISOString(),
             author: typeof body.author === 'string' && body.author ? body.author : 'human',
             status: body.status ?? 'open',
@@ -595,7 +597,7 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
         const data = await loadFlags();
         const index = data.flags.findIndex((c) => c?.id === id);
         if (index < 0) throw new HttpError(404, `No flag ${id}.`);
-        const { reply, id: _id, created: _created, ...changes } = body;
+        const { reply, id: _id, created: _created, n: _n, ...changes } = body;
         const next = { ...data.flags[index], ...changes, updated: new Date().toISOString() };
         if (reply !== undefined) {
           const text = typeof reply === 'string' ? reply : reply?.text;
@@ -609,6 +611,12 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
         const moved = next.status !== data.flags[index].status;
         if (moved) delete next.working;
         if (next.status === 'open' && (moved || reply !== undefined)) delete next.seen;
+        // who closed it, and when; a reopened flag drops both
+        if (moved && isClosed(next)) Object.assign(next, { resolved: next.updated, resolved_by: typeof body.resolved_by === 'string' ? body.resolved_by : 'human' });
+        else if (moved) {
+          delete next.resolved;
+          delete next.resolved_by;
+        }
         data.flags[index] = next;
         await writeJsonAtomic(casePath('review', 'flags.json'), data);
         sendJson(res, 200, next);

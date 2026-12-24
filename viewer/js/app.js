@@ -70,7 +70,7 @@ const state = {
   draft: null, // the same, while its flag is not saved yet
   selectedComment: null,
   vessel: null, // id of the segment picked in Edits
-  commentFilter: 'open',
+  commentFilter: 'all', // all | seen | needs | resolved (the Flags list; see flagFilter)
   refHidden: new Set(),
   refOpacity: {},
   fileVersion: new Map(), // case-relative path -> change counter, to bust caches
@@ -819,9 +819,12 @@ function updateHighlights() {
   }
   sliceView.draw();
 }
+// The flags in the model follow the list filter, except that "All" leaves the resolved ones out of the views
+// (the selected one always shows).
 function updatePins() {
+  const shown = (c) => c.id === state.selectedComment || (state.commentFilter === 'all' ? !isClosed(c) : flagFilter(c));
   const pins = state.comments
-    .filter((c) => state.display.flags && !c.edit && Array.isArray(c.position) && (state.commentFilter === 'all' || !['resolved', 'wontfix'].includes(c.status)))
+    .filter((c) => state.display.flags && !c.edit && Array.isArray(c.position) && shown(c))
     .map((c) => ({ position: c.position, color: STATUS_COLORS[c.status] ?? STATUS_COLORS.open, id: c.id, selected: c.id === state.selectedComment }));
   if (state.draft) pins.push({ position: state.draft.position, color: STATUS_COLORS.open, draft: true });
   for (const vp of viewports) {
@@ -1145,7 +1148,7 @@ function renderProbe() {
 const flagging = () => state.panel === 'flags' && !$('#main').classList.contains('right-closed');
 document.body.style.setProperty('--flag-cursor', flagCursor(STATUS_COLORS.open));
 const note = {
-  text: h('textarea', { id: 'comment-text', rows: 3, placeholder: 'Note for the agent (optional)', 'aria-label': 'Note for the agent' }),
+  text: h('textarea', { id: 'comment-text', rows: 3, placeholder: 'Note for the agent (optional). #3 refers to flag 3.', 'aria-label': 'Note for the agent' }),
 };
 note.box = h(
   'div',
@@ -1212,6 +1215,7 @@ async function saveFlag() {
   savingFlag = true;
   try {
     const created = await C.postFlag(body);
+    if (state.commentFilter !== 'all') state.commentFilter = 'all'; // a new flag is not seen yet: only All lists it
     dropDraft();
     await reloadComments();
     selectComment(created.id, { fly: false });
@@ -1315,7 +1319,7 @@ async function undoEdit(c) {
 }
 function renderEdits() {
   const edits = state.comments.filter((c) => c.edit);
-  const open = edits.filter((c) => !['resolved', 'wontfix'].includes(c.status));
+  const open = edits.filter((c) => !isClosed(c));
   const count = $('#edits-count');
   count.textContent = open.length ? String(open.length) : '';
   count.classList.toggle('alert', open.some((c) => c.status === 'addressed'));
@@ -1324,19 +1328,35 @@ function renderEdits() {
 }
 
 // ---------------------------------------------------------------- flags (sidebar list; saved in review/flags.json)
+// The Flags list filter. Seen: open flags the agent has read or works on. Needs you: the agent answered and waits for
+// the human (status addressed). Resolved: by the human or by the agent (also "kept as is").
+const isClosed = (c) => c?.status === 'resolved' || c?.status === 'wontfix';
+const FILTERS = {
+  all: () => true,
+  seen: (c) => c.status === 'open' && !!(c.seen || c.working),
+  needs: (c) => c.status === 'addressed',
+  resolved: isClosed,
+};
+const flagFilter = (c) => (FILTERS[state.commentFilter] ?? FILTERS.all)(c);
+const EMPTY = { seen: 'No open flag that the agent has seen.', needs: 'Nothing needs you.', resolved: 'No resolved flags yet.' };
 function renderComments() {
   renderEdits();
   const flags = state.comments.filter((c) => !c.edit);
-  const open = flags.filter((c) => !['resolved', 'wontfix'].includes(c.status));
+  const open = flags.filter((c) => !isClosed(c));
+  const needs = flags.filter(FILTERS.needs);
   const count = $('#comments-count');
   count.textContent = open.length ? String(open.length) : '';
-  count.classList.toggle('alert', flags.some((c) => c.status === 'addressed'));
-  count.title = 'Flags that are not resolved';
-  $$('#comment-filter button').forEach((b) => b.classList.toggle('active', b.dataset.value === state.commentFilter));
+  count.classList.toggle('alert', needs.length > 0);
+  count.title = needs.length ? `Flags that are not resolved; ${needs.length} need${needs.length === 1 ? 's' : ''} you` : 'Flags that are not resolved';
+  $$('#comment-filter button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.value === state.commentFilter);
+    const k = flags.filter(FILTERS[b.dataset.value] ?? FILTERS.all).length;
+    b.querySelector('.filter-count')?.replaceChildren(k ? String(k) : '');
+  });
   fillList(
     $('#comment-list'),
-    state.commentFilter === 'all' ? flags : open,
-    flags.length ? 'No open flags. Click a vessel to plant one.' : 'Click a vessel to read it and plant a flag for the agent. The note is optional.',
+    flags.filter(flagFilter),
+    !flags.length ? 'Click a vessel to read it and plant a flag for the agent. The note is optional.' : (EMPTY[state.commentFilter] ?? 'No flags.'),
   );
 }
 // newest first; the box somebody types in keeps the focus
@@ -1348,17 +1368,61 @@ function fillList(list, items, empty) {
   const box = at && list.querySelector(`[data-id="${CSS.escape(at[0])}"] .reply-form textarea`);
   if (box) box.focus({ preventScroll: true }), box.setSelectionRange(at[1], at[2]);
 }
-// where a flag stands: the agent sets `seen` and `working` (lib/flags.mjs), the human resolves
-const flagLabel = (c) => ({ addressed: 'Answered', wontfix: 'Kept as is', resolved: 'Resolved' })[c.status] ?? (c.working ? 'Agent is working on it' : c.seen ? 'Seen by the agent' : 'Not seen yet');
+// where a flag stands: the agent sets `seen` and `working` (lib/flags.mjs); the agent resolves a simple fix itself, and
+// sends the rest to the human as "Needs you" (status addressed); the human resolves those, or replies
+const byAgent = (c) => c.resolved_by && c.resolved_by !== 'human';
+const flagLabel = (c) =>
+  ({ addressed: 'Needs you', wontfix: byAgent(c) ? 'Kept as is by the agent' : 'Kept as is', resolved: byAgent(c) ? 'Resolved by the agent' : 'Resolved' })[c.status] ??
+  (c.working ? 'Agent is working on it' : c.seen ? 'Seen by the agent' : 'Not seen yet');
 function flagTrack(c) {
   const answer = (c.replies ?? []).filter((r) => r.author === 'agent').at(-1)?.created;
   const at = c.status === 'addressed' ? 3 : c.working ? 2 : c.seen ? 1 : 0;
-  const steps = [['Seen', c.seen], ['Working', c.working], ['Answered', answer], ['Resolved']];
+  const steps = [['Seen', c.seen], ['Working', c.working], ['Needs you', answer], ['Resolved']];
   return h(
     'ol',
-    { class: 'flag-track', 'aria-label': flagLabel(c) },
-    ...steps.map(([name, when], k) => h('li', { class: `${k < at ? 'done' : ''} ${k === 1 && at === 2 ? 'now' : ''}`, title: k < at && when ? fmt.when(when) : '', text: name })),
+    { class: `flag-track ${c.status === 'addressed' ? 'needs' : ''}`, 'aria-label': flagLabel(c) },
+    ...steps.map(([name, when], k) => h('li', { class: `${k < at ? 'done' : ''} ${(k === 1 && at === 2) || (k === 2 && at === 3) ? 'now' : ''}`, title: k < at && when ? fmt.when(when) : '', text: name })),
   );
+}
+// "#12" in a note or a reply links to flag 12
+function withRefs(text) {
+  const parts = [];
+  let last = 0;
+  for (const m of String(text).matchAll(/(?<![\w&])#(\d+)\b/g)) {
+    const target = state.comments.find((c) => c.n === Number(m[1]));
+    if (!target) continue;
+    parts.push(text.slice(last, m.index));
+    parts.push(
+      h(
+        'button',
+        {
+          class: 'flag-ref',
+          type: 'button',
+          title: `#${target.n}: ${target.text || 'No note'}`,
+          onclick: () => {
+            if (!target.edit && !flagFilter(target)) state.commentFilter = 'all';
+            selectComment(target.id);
+          },
+        },
+        m[0],
+      ),
+    );
+    last = m.index + m[0].length;
+  }
+  parts.push(text.slice(last));
+  return parts;
+}
+// the check mark in the corner: resolve without opening the flag; on a resolved one it reopens it
+const CHECK = 'M4 10.5l4 4 8-9';
+function checkButton(c) {
+  const closed = isClosed(c);
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  for (const [k, v] of Object.entries({ width: 14, height: 14, viewBox: '0 0 20 20', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  for (const [k, v] of Object.entries({ d: CHECK, fill: 'none', stroke: 'currentColor', 'stroke-width': 2.4, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) path.setAttribute(k, v);
+  svg.append(path);
+  const label = closed ? `#${c.n} is resolved. Click to reopen it` : `Resolve #${c.n}`;
+  return h('button', { class: `flag-check ${closed ? 'on' : ''}`, type: 'button', title: label, 'aria-label': label, 'aria-pressed': String(closed), onclick: () => patchStatus(c, closed ? 'open' : 'resolved') }, svg);
 }
 const replyDrafts = new Map(); // typed replies survive a redraw of the list
 function commentItem(c, { compact = false } = {}) {
@@ -1366,18 +1430,26 @@ function commentItem(c, { compact = false } = {}) {
   const li = h(
     'li',
     { class: `comment-item ${selected ? 'selected' : ''}`, dataset: { id: c.id }, onclick: (e) => (e.target.closest('button,textarea,a') ? null : selectComment(c.id)) },
-    h('div', { class: 'comment-head' }, h('span', { class: 'flag-status' }, flagIcon(STATUS_COLORS[c.status] ?? STATUS_COLORS.open), flagLabel(c)), h('span', { text: [c.stage, c.segment !== null && c.segment !== undefined ? `seg ${c.segment}` : null, c.panel].filter(Boolean).join(' · ') }), h('span', { class: 'when', text: fmt.when(c.created) })),
-    h('div', { class: `comment-text ${c.text ? '' : 'muted'}`, text: c.text || 'No note' }),
-    ['resolved', 'wontfix'].includes(c.status) ? null : flagTrack(c),
+    h(
+      'div',
+      { class: 'comment-head' },
+      c.n ? h('span', { class: 'flag-number', text: `#${c.n}` }) : null,
+      h('span', { class: `flag-status ${c.status === 'addressed' ? 'needs' : ''}` }, flagIcon(STATUS_COLORS[c.status] ?? STATUS_COLORS.open), flagLabel(c)),
+      h('span', { class: 'flag-where', text: [c.stage, c.segment !== null && c.segment !== undefined ? `seg ${c.segment}` : null, c.panel].filter(Boolean).join(' · ') }),
+      h('span', { class: 'when', text: fmt.when(c.created) }),
+      checkButton(c),
+    ),
+    h('div', { class: `comment-text ${c.text ? '' : 'muted'}` }, c.text ? withRefs(c.text) : 'No note'),
+    isClosed(c) ? null : flagTrack(c),
   );
   if (c.edit?.undone) li.classList.add('undone');
   const replies = Array.isArray(c.replies) ? c.replies : [];
   if (replies.length && (selected || !compact))
-    li.append(h('div', { class: 'replies' }, ...replies.map((r) => h('div', { class: `reply ${r.author === 'agent' ? 'agent' : ''}` }, h('span', { class: 'who', text: r.author ?? 'agent' }), r.text ?? ''))));
+    li.append(h('div', { class: 'replies' }, ...replies.map((r) => h('div', { class: `reply ${r.author === 'agent' ? 'agent' : ''}` }, h('span', { class: 'who', text: r.author ?? 'agent' }), withRefs(r.text ?? '')))));
   else if (replies.length) li.append(h('div', { class: 'muted small', style: { marginTop: '4px' } }, `${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}${replies.some((r) => r.author === 'agent') ? ' from the agent' : ''}`));
   if (selected || !compact) {
-    const resolved = ['resolved', 'wontfix'].includes(c.status);
-    const replyBox = h('textarea', { placeholder: 'Reply…', rows: 2, oninput: (e) => replyDrafts.set(c.id, e.target.value) });
+    const resolved = isClosed(c);
+    const replyBox = h('textarea', { placeholder: 'Reply… (#3 refers to flag 3)', rows: 2, oninput: (e) => replyDrafts.set(c.id, e.target.value) });
     replyBox.value = replyDrafts.get(c.id) ?? '';
     li.append(
       h(
