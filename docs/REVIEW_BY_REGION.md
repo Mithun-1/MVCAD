@@ -32,6 +32,7 @@ python tools/review.py cases/MyNet sweep 1          # the region in 50 um slabs
 | off | A joined gap that the image does not support: `delete` it, when no vessel loses its only way on. A wide vessel led out through a thin branch: `cut` the wrong link |
 | stuck, past, junction | Which vessels run straight on, at which depth? `uncross` or `dissolve`; a real branching stays |
 | bend, close | A wrong path nearby in most cases: `cut` and `trace` the real one. Otherwise `ok` with the number |
+| along | Two lines in one vessel: `delete` or `cut` the thin one. A real neighbour in the image: `trace` it on its own path |
 | loop | `delete` the link that is not in the image |
 
 Do not: change files of another region, edit outputs in `work/` or `model/`, run pipeline steps, or correct a place more

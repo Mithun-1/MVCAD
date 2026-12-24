@@ -21,7 +21,8 @@ Kinds of spots:
     bend        bend radius under 1.3 x the vessel radius           loop      a small loop without a hole
     close       two vessels under 3 um apart, not at a junction     opening   two openings without room
     stuck       a proposed crossing edit that did not apply         past      two small vessels in line past a wide one
-    junction    five or more vessels in one point                   off       a vessel that runs outside the image vessel
+    along       a vessel that runs inside or against a wider one    junction   five or more vessels in one point
+    off         a vessel that runs outside the image vessel
     lost        a vessel of the image that was dropped, because one of its ends stops in the tissue
     missed      a piece of the mask without any centerline
 """
@@ -43,7 +44,7 @@ from pipeline.common import Case, load, plen, resample  # noqa: E402
 LOST = 40.           # um, a shorter dropped piece is not worth a look
 OFF = 6              # um in a row outside the mask
 CONTRAST = 1.5
-ORDER = ('stuck', 'past', 'bend', 'loop', 'close', 'opening', 'off', 'junction', 'missed', 'lost')
+ORDER = ('stuck', 'past', 'bend', 'loop', 'close', 'along', 'opening', 'off', 'junction', 'missed', 'lost')
 
 
 class Review:
@@ -109,6 +110,7 @@ class Review:
                 add('junction', x['at_model'], [], x['deg'], vessels=x['deg'])
         for x in a['missed']:
             add('missed', x['at_model'], [], x['vol_um3'] / 1000, vol_um3=x['vol_um3'], widest_um=round(2 * x['max_edt'], 1))
+        self._along(add)
         self._off(add)
         self._lost(add)
         S.sort(key=lambda s: (ORDER.index(s['kind']), -s['weight']))
@@ -126,6 +128,34 @@ class Review:
         self.dir.mkdir(parents=True, exist_ok=True)
         (self.dir / 'spots.json').write_text(json.dumps(dict(split=split, spots=kept), indent=1), encoding='utf-8')
         return kept
+
+    def _along(self, add):
+        """vessels whose wall stays within 1 um of a wider vessel, or inside it, for longer than the fork at its start takes:
+        the clearance check passes them, because the path between the two along the network is short"""
+        step, P, R, S = 2., [], [], []
+        for q, (p, D) in self.model.items():
+            P.append(resample(p, step))
+            R.append(np.full(len(P[-1]), D / 2))
+            S.append(np.full(len(P[-1]), q))
+        P, R, S = np.vstack(P), np.concatenate(R), np.concatenate(S)
+        T, on = cKDTree(P), {}
+        edges = [0, 3, 5, 8, 12, 20, np.inf]
+        for lo, hi in zip(edges[:-1], edges[1:]):        # by radius of the wider vessel, so the search stays short
+            for part in np.array_split(np.nonzero((R > lo) & (R <= hi))[0], 1 + len(P) // 100000):
+                if not len(part):
+                    continue
+                near = T.query_ball_point(P[part], 2 * R[part] + 1, return_sorted=False)
+                J = np.repeat(part, [len(x) for x in near])
+                I = np.concatenate([np.asarray(x, int) for x in near]) if len(J) else J
+                k = (S[I] != S[J]) & ((R[I] < R[J]) | ((R[I] == R[J]) & (S[I] < S[J])))
+                I, J = I[k], J[k]
+                k = np.linalg.norm(P[I] - P[J], axis=1) < R[I] + R[J] + 1
+                for i, j in np.unique(np.c_[I[k], S[J[k]]], axis=0).tolist():
+                    on.setdefault((int(S[i]), j), []).append(i)
+        for (a, b), i in on.items():
+            long, free = step * len(i), 1.2 * (self.model[a][1] + self.model[b][1]) / 2 + 8
+            if long > free:
+                add('along', P[i[len(i) // 2]], [a, b], long - free, along_um=int(long))
 
     def _off(self, add):
         """segments that leave the mask for more than OFF um in a row (outside the margin around the image) where the image

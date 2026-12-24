@@ -35,6 +35,13 @@ class Tool(unittest.TestCase):
         v, u = np.nonzero(np.abs(a - b).max(2))
         self.assertTrue(136 <= v.min() and v.max() <= 144 and 58 <= u.min() and u.max() <= 102)
 
+    def test_a_second_line_in_a_vessel_is_found_but_a_fork_is_not(self):
+        x = np.arange(0., 81, 1)
+        self.r._model = {1: (np.c_[x, 0 * x, 0 * x], 12.), 2: (np.c_[x, 0 * x + 4, 0 * x], 4.), 3: (np.array([[40., 0, 0], [40, 0, 50]]), 4.)}
+        got = []
+        self.r._along(lambda kind, at, segs, weight, **more: got.append((kind, segs)))
+        self.assertEqual(got, [('along', [2, 1])])
+
 
 if __name__ == '__main__':
     unittest.main()
