@@ -26,6 +26,7 @@ What is in this folder:
 | `tools/stack_setup.py` | Reads the TIFFs and sets up the frame, the box and step 01. |
 | `tools/mvcad_file.py` | Read and write compact `.mvcad` projects as numpy columns. |
 | `tools/review.py` | Doubtful spots of a large network per region, with close-ups; see `docs/REVIEW_BY_REGION.md`. |
+| `tools/spots.py` | Meshes single places of a finished project at the final size, to see in seconds whether the wall is good there. |
 | `docs/HOW_TO_BUILD_GEOMETRY.md` | **The build guide.** Read it before building a geometry. |
 | `docs/CASE_FORMAT.md` | The case folder contract: every file, every field. |
 | `examples/` | A small synthetic case and the recipe for Armaan's in vivo network. |
