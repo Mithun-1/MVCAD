@@ -32,6 +32,8 @@ up live: the page listens for file changes and reloads only the piece that chang
     (good for seeing wrong connections).
   - *Section view*: clips all panels to an axis-aligned slab; sliders set its position and width, and
     along the stack axis it also moves the TIFF slice.
+  - Every slider has step buttons on both sides: ‹ › move it one step (one slice, 1 µm of section position, 1 µm
+    of width, 5 % opacity), « » ten steps. Holding a button repeats (`js/steppers.js`).
   - *Agent*: the agent's message board, what it is doing now and how long ago it said so
     (`review/board.json`, written with `node mvcad.mjs say <case> "text"`).
 - **Workspace**: the in vivo reference (`reference/references.json`: STL/GLB surfaces, the stack as an
