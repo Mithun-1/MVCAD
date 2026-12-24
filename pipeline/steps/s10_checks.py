@@ -13,6 +13,10 @@ euler:   chi = 2(V - E) - b of the graph; the engine prints the mesh's own value
 free:    vessel ends inside the box: a curve end that is not an opening and touches no other curve (a stub left by a
          dropped link, for example). The Euler number cannot see one (a stub adds a node and a segment), so it is
          counted here, and any free end fails this step: the model must not reach 12_model with a dead end.
+doubled: one lumen drawn twice (pipeline/lumens.py): a segment off the middle of its lumen in the mask (over a
+         quarter of its diameter, at half its stations or more) with a second centerline on the other side of the
+         middle, or in a small loop. Step 09 has pushed such copies apart, so the clearance check misses them. Listed
+         with a view each, for the slice review; they do not stop the run.
 review:  in the raw image (pipeline/openings.py review): short branches to a face that are no opening by the face
          rule of 03 (a bump in a wall, mask not reaching the face, lying flat in the first or last slice), two
          openings on one vessel end, and links between depths without signal along them. Listed with a view each
@@ -242,8 +246,14 @@ def run(case: Case, args=None):
         Fr = free_ends(M)
         from ..common import load_volume
         from ..openings import review
-        edt, image = load_volume(case, 'edt', 'image')
+        edt, image, mask = load_volume(case, 'edt', 'image', 'mask')
         fr_ = case.frame()
+        from ..lumens import doubled_lumens
+        Dl = doubled_lumens(M, mask, fr_, Lp, HOLE_LIMIT)
+        log('one lumen drawn twice (off the middle of a shared lumen):', len(Dl))
+        for x in Dl[:8]:
+            log('  segments %s at %s: %s, %.1f um off the middle of a %.1f um lumen (d %.1f)' % (
+                x['segs'], x['at'], x['why'], x['off_um'], x['lumen_um'], x['d_um']))
         Rv = review(sn, edt, image, fr_.px, fr_.dz, drop=np.asarray(M['drop']).tolist())
         Rv_model = [dict(x, at=np.round(fr_.to_model(np.array(x['at'], float)), 1).tolist()) for x in Rv]
         log('image review: %s' % dict(__import__('collections').Counter(x['kind'] for x in Rv)))
@@ -253,7 +263,7 @@ def run(case: Case, args=None):
         for x in Fr[:8]:
             log('  free end of curve %d at %s' % (x['curve'], x['at']))
         mc.write_json(case.w('checks.json'), dict(bends=B[:200], loops=Lp, close=Cl, margins=Mg, euler=dict(chi=chi, V=V, E=E, b=b),
-                                                   free_ends=Fr, review=Rv_model, model=model_file(case).name))
+                                                   free_ends=Fr, review=Rv_model, doubled=Dl, model=model_file(case).name))
         flags = {}
         for x in tight:
             flags[x['seg']] = 'tight bend %.2f' % x['ratio']
@@ -265,17 +275,23 @@ def run(case: Case, args=None):
                 flags.setdefault(q, 'close to another vessel, gap %.1f um' % x['gap_um'])
         mc.remove_views(case.dir, 'check_')
         k = 0
+        for x in Dl:
+            for q in x['segs']:
+                flags.setdefault(q, 'one lumen drawn twice? %.1f um off the middle' % x['off_um'])
         for x in Rv_model:
             for q in x['segs']:
                 flags.setdefault(q, '%s: %s' % (x['kind'], x['why']))
-        for lab, items in (('Free end', Fr[:20]), ('Review', Rv_model[:30]), ('Tight bend', tight[:20]), ('Small loop', small[:20]), ('Vessels close', Cl[:20]), ('Openings close', Mg[:20])):
+        for lab, items in (('Free end', Fr[:20]), ('Doubled lumen', Dl[:20]), ('Review', Rv_model[:30]), ('Tight bend', tight[:20]), ('Small loop', small[:20]), ('Vessels close', Cl[:20]), ('Openings close', Mg[:20])):
             for x in items:
                 mc.write_view(case.dir, mc.focus_view('check_%02d' % k, '%s at %s' % (lab, np.round(x['at']).astype(int).tolist()), x['at'], '09_centerlines',
                                                       radius=15, segments=x.get('segs', [x['seg']] if 'seg' in x else []), notes=str(x)))
                 k += 1
         st.centerlines(model_polylines(M, flags=flags), bend_ratio_min=B[0]['ratio'] if B else None, bends_under_limit=len(tight),
                        loops=len(Lp), small_holes=len(small), close_vessels=len(Cl), close_openings=len(Mg), euler_graph=chi, V=V, E=E, openings=b,
-                       free_ends=len(Fr), review=len(Rv))
+                       free_ends=len(Fr), review=len(Rv), doubled_lumens=len(Dl))
+        if Dl:
+            st.notes('%d places where one lumen may be drawn twice (checks.json "doubled", views check_*): look at each on '
+                     'the slices; if it is one vessel, delete one copy (edits/) and rerun from 03' % len(Dl))
         if Fr:
             log.close()
             raise RuntimeError('%d vessel end(s) inside the box, first at %s: remove the stub (edits/drop_links.json or an edit '
