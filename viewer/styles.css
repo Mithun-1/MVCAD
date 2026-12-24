@@ -17,11 +17,11 @@ body {
   --ink: #1b1e20;
   --muted: #565e62;
   --icon: #40474b;
-  --accent: #0b8a4b;
+  --accent: #9b1c22; /* dark red */
   --accent-ink: #ffffff; /* text on the accent */
-  --accent-text: #07703c; /* accent-coloured text */
-  --selected: #cfe9db;
-  --selected-text: #07592f;
+  --accent-text: #8a1a1f; /* accent-coloured text */
+  --selected: #f1d5d6;
+  --selected-text: #6d1015;
   --in-vivo: #2aa866;
   --badge: #b85a06;
   --badge-ink: #ffffff;
@@ -54,11 +54,11 @@ body.theme-dark {
   --ink: #e6e8e9;
   --muted: #a0a6ab;
   --icon: #b9bec2;
-  --accent: #3ddc84;
-  --accent-ink: #06210f;
-  --accent-text: #5fe49a;
-  --selected: #173b2a;
-  --selected-text: #8df0b8;
+  --accent: #b3262e; /* dark red */
+  --accent-ink: #ffffff;
+  --accent-text: #e8737a;
+  --selected: #3e1a1d;
+  --selected-text: #f4aab0;
   --in-vivo: #3ddc84;
   --badge: #ffa24a;
   --badge-ink: #1a1205;
