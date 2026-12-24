@@ -5,8 +5,8 @@ one lumen, and each would become a tube of its own. Here every lumen with a wall
 (the TEASAR way): from the end that is farthest away, the most central path back to what is already traced, then the next
 end that is still uncovered, until the whole lumen is covered. Surface veins are often pressed flat (12 x 60 um), so a
 path is moved to the middle of its cross-section, and it covers every place that sees it through open lumen from not too
-far. The rest of the graph is cut where it comes into such a lumen, or into sight of the line, and joined to the line
-the straight way.
+far. The rest of the graph is cut where it comes into such a lumen, or into sight of the line, and joined to the line:
+the straight way when that stays inside the lumen, else the short way through it.
 """
 from __future__ import annotations
 
@@ -19,9 +19,9 @@ from scipy.spatial import cKDTree
 from . import netgraph as ng
 from .common import plen, resample
 
-VERSION = 4         # of the lines this makes; step 03 keeps its start graph until it changes
+VERSION = 6         # of the lines this makes; step 03 keeps its start graph until it changes
 CORE = 3.5          # um, wall distance: vessels over about 7 um across. At 5 the ladders of thinner ones all ran into one point
-LOW = 2.2           # um, down to this wall distance the lumen of such a vessel is followed, so its line does not stop short
+LOW = 2.5           # um, down to this wall distance the lumen of such a vessel is followed, so its line does not stop short
 MIN_CORE = 200      # voxels; a smaller core is a junction blob, not a vessel
 WALL = 1.5          # um outside the lumen that still count as inside
 OFF = [(a, b, c) for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1) if (a, b, c) > (0, 0, 0)]
@@ -66,7 +66,8 @@ def sees(P, Q, edt, room=1.0):
 
 def trace_core(V, r, I, J, L, edt):
     """tree of central paths through one piece of core voxels V (wall distance r) -> list of voxel index paths; every
-    path after the first starts on an earlier one. Second value: the voxel positions, moved to the middle of the lumen"""
+    path after the first starts on an earlier one. Second value: the voxel positions, moved to the middle of the lumen.
+    Third: for every voxel the next one on the short way through the lumen to a path, -1 on a path"""
     n = len(V)
     way = csr_matrix((L, (I, J)), shape=(n, n))
     far = lambda s: dijkstra(way, directed=False, indices=s)
@@ -95,19 +96,26 @@ def trace_core(V, r, I, J, L, edt):
 
     def beside(p):
         """voxels in the cross-sections of path p and the path index each belongs to: close to it, or (flat vessel) farther
-        off to the side but not farther along; a branch leads away from the root and stays uncovered"""
+        off to the side but not farther along, in sight through the lumen (another vessel can run beside this one); a
+        branch leads away from the root and stays uncovered"""
         d, k = cKDTree(V[p]).query(V, distance_upper_bound=4 * r[p].max() + 5)
         i = np.nonzero(np.isfinite(d))[0]
         d, k = d[i], k[i]
         ahead = np.abs(D[i] - D[p[k]])
         # the voxel path length grows by 0.41 um per um to the side, and by 1 along a branch
         ok = (d <= 1.2 * r[p[k]] + 3) | ((d <= 4 * r[p[k]] + 5) & (ahead < .5 * d))
+        q = np.nonzero(ok & (d > 1.5))[0]
+        ok[q] = sees(V[i[q]].astype(float), V[p[k[q]]].astype(float), edt)
         side = ok & (ahead < np.maximum(.5 * d, 1.5))
         return i[ok], i[side], k[side]
     for i in np.argsort(-D, kind='stable'):
         if covered[i]:
             continue
-        p = [centre(i, D)]
+        tip = centre(i, D)
+        if covered[tip]:                  # a corner of a lumen that has its line
+            covered[T.query_ball_point(V[i], 3.)] = True
+            continue
+        p = [tip]
         while not on[p[-1]] and pred[p[-1]] >= 0:
             p.append(int(pred[p[-1]]))
         p = np.array(p[::-1])
@@ -137,10 +145,15 @@ def trace_core(V, r, I, J, L, edt):
         todo = np.nonzero(~covered)[0]
         d, k = cKDTree(X[p]).query(V[todo], distance_upper_bound=36 + 1.5 * r[p].max())
         ok = np.isfinite(d)
-        ok[ok] = d[ok] <= reach(r[p[k[ok]]])
+        full = ndi.maximum_filter1d(r[p], 31)      # the lumen tapers at its ends: a corner there is no vessel of its own
+        ok[ok] = d[ok] <= reach(full[k[ok]])
         todo, k = todo[ok], k[ok]
         covered[todo[sees(V[todo].astype(float), X[p[k]], edt)]] = True
-    return paths, X
+    if not paths:
+        return paths, X, None
+    _, back, _ = dijkstra(way, directed=False, indices=np.nonzero(on)[0], min_only=True, return_predecessors=True)
+    back[on] = -1
+    return paths, X, back
 
 
 def retrace(G, edt, log=print):
@@ -164,13 +177,16 @@ def retrace(G, edt, log=print):
     new = np.empty(len(V), np.int64)
     new[order] = np.arange(len(V)) - np.repeat(start[:-1], size)
     N, E = {}, []
-    kept = []
+    kept, nxt, moved, n_kept = [], [], [], 0
     for c in np.nonzero((size >= MIN_CORE) & (top_r > CORE))[0]:
         v, e = order[start[c]:start[c + 1]], eo[es[c]:es[c + 1]]
-        paths, X = trace_core(V[v], r[v], new[I[e]], new[J[e]], L[e], edt)
+        paths, X, back = trace_core(V[v], r[v], new[I[e]], new[J[e]], L[e], edt)
         if not paths:
             continue
         kept.append(v)
+        nxt.append(np.where(back >= 0, back + n_kept, -1))
+        moved.append(X)
+        n_kept += len(v)
         cut = {int(q) for p in paths for q in (p[0], p[-1])}
         node = {}
         for p in paths:                    # split at the voxels where later paths begin
@@ -187,6 +203,7 @@ def retrace(G, edt, log=print):
     n_tree = len(E)
     wide_mm = sum(plen(P) for *_, P in E) / 1000
     T = cKDTree(V[np.concatenate(kept)])
+    nxt, moved = np.concatenate(nxt), np.concatenate(moved)
     line = np.vstack([P for *_, P in E])
     Tl = cKDTree(line)
     top = np.array(edt.shape) - 1
@@ -243,9 +260,17 @@ def retrace(G, edt, log=print):
     for e, side in loose:
         p = H.E[e][2][side]
         k = int(C.query(p)[1])
+        turn = np.zeros((0, 3))
+        if not sees(p[None], C.data[k][None], edt)[0]:     # the nearest line is another vessel's: go through the lumen
+            v = [int(T.query(p)[1])]
+            while nxt[v[-1]] >= 0:
+                v.append(int(nxt[v[-1]]))
+            k = int(C.query(moved[v[-1]])[1])
+            turn = ndi.gaussian_filter1d(T.data[v], 2, axis=0, mode='nearest')[1:-1]
         m, qm = _attach(H, pieces.setdefault(int(own[k]), [int(own[k])]), C.data[k])
         a, b, P = H.E[e]
-        way = resample(np.array([p, qm]), 1.0) if np.linalg.norm(qm - p) > 1e-6 else np.array([p, qm])
+        way = np.vstack([p, turn, qm])
+        way = resample(way, 1.0) if plen(way) > 1e-6 else way
         old = a if side == 0 else b
         H.E[e] = [m, b, np.vstack([way[::-1], P[1:]])] if side == 0 else [a, m, np.vstack([P, way[1:]])]
         H.adj[old] = [x for x in H.adj[old] if x != e]

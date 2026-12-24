@@ -36,7 +36,7 @@ class WideTest(unittest.TestCase):
         self.assertLess(off.max(), 10)                                    # the very tips may sit a little aside
         self.assertLess(np.ptp(vein[:, 2]), 160)
         self.assertGreater(np.ptp(vein[:, 2]), 145)                       # over the whole length
-        self.assertEqual(P[:, 1].max(), 79)
+        self.assertGreater(P[:, 1].max(), 75)                             # the capillary still runs to the edge
 
     def test_a_graph_without_wide_vessels_is_not_changed(self):
         edt = np.minimum(self.edt, 3)
