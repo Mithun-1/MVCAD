@@ -100,14 +100,25 @@ def _round(S, D, qs):
 def without_hole(S, D, limit=110., min_hole=3.):
     """segments to leave out, because with their final diameters D the walls of a small loop close its hole: per loop the
     link that is long and thin. S: segments of a SegNet. Links that meet in a point where nothing else is left go together,
-    so no vessel ends inside. Returns [(segments, length around, hole)]"""
+    so no vessel ends inside. A vessel that comes back to the junction it left carries no flow, whatever its size: it goes,
+    and so does what only led to it. Returns [(segments, length around, hole)]"""
     link = {q: ([q], s['a'], s['b']) for q, s in enumerate(S)}
     out, holes = [], {}
+    ends = {}
+    for s in S:
+        for n in (s['a'], s['b']):
+            ends[n] = ends.get(n, 0) + 1
     while True:
         at = {}
         for k, (_, a, b) in link.items():
             at.setdefault(a, []).append(k)
             at.setdefault(b, []).append(k)
+        idle = [k for k, (_, a, b) in link.items() if a == b and len(at[a]) > 2 or any(len(at[n]) == 1 and ends[n] > 1 for n in (a, b))]
+        if idle:
+            out += [(link[k][0], sum(S[q]['L'] for q in link[k][0]), 0.) for k in idle]
+            for k in idle:
+                link.pop(k)
+            continue
         joined = False
         for n, ks in at.items():                                 # a plain vessel runs through n: one link
             if out and len(ks) == 2 and ks[0] != ks[1] and any(n in (S[q]['a'], S[q]['b']) for q in out[-1][0]):
@@ -124,7 +135,7 @@ def without_hole(S, D, limit=110., min_hole=3.):
             if h is None:
                 h = holes[tuple(qs)] = hole([S[q]['P'] for q in qs], [np.full(len(S[q]['P']), D[q] / 2) for q in qs])
             if h < min_hole:
-                k = max(sorted(s), key=lambda k: L[k] ** 2 / sum(S[q]['L'] * D[q] for q in link[k][0]))
+                k = max(sorted(s), key=lambda k: L[k] ** 3 / sum(S[q]['L'] * D[q] for q in link[k][0]) ** 2)       # length / width^2
                 if parted(*_round(S, D, qs), min_hole):      # a bent loop seen from its edge: the walls do part
                     holes[tuple(qs)] = 99.
                     continue

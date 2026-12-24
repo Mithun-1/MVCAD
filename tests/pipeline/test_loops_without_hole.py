@@ -54,6 +54,13 @@ class WithoutHole(unittest.TestCase):
         self.assertTrue(parted(ring, np.full(80, 3.), 3.))
         self.assertFalse(parted(ring * [1, .3, .3], np.full(80, 3.), 3.))
 
+    def test_a_vessel_back_to_its_own_junction_goes_with_what_led_to_it(self):
+        ring = [(6 + 60 * np.sin(t), 100 - 60 * np.cos(t), 0) for t in np.linspace(0, 2 * np.pi, 40)]
+        S = triangle(20)
+        S[5] = seg(3, 5, (10, 16, 0), ring[0])
+        S += [seg(5, 5, *ring)]
+        self.assertEqual(sorted(q for s in without_hole(S, np.full(7, 4.)) for q in s[0]), [5, 6])
+
 
 if __name__ == '__main__':
     unittest.main()

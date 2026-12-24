@@ -27,7 +27,7 @@ from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
 from .. import geometry_core as gc
-from ..common import Case, Log, arc, load, mc, njit, save, step_main
+from ..common import Case, Log, arc, load, mc, njit, plen, save, step_main
 from ..geometry_core import Geo, in_trunk, near_pairs, wall_radius
 from ..loops import without_hole
 from ..segnet import SegNet
@@ -802,7 +802,14 @@ def run(case: Case, args=None):
         DM = load(case.w('diam.npz'))
         g = geom(g0, sn, DM['D'], log)
         save(case.w('geom_final.npz'), g.to_dict())
+        way = {}                                         # the vessels as they run now. Step 04 makes room in a loop that is shut
+        for c, sec in zip(g.C, g.ename):                 # in the image by a wide detour, so both paths have to leave a hole
+            for q, a, b in sec:
+                way[q] = g.X[c[a:b + 1]]
         shut = without_hole(sn.S, DM['D'])
+        left = [q for q in range(len(sn.S)) if q not in {k for s in shut for k in s[0]}]
+        now = [dict(a=sn.S[q]['a'], b=sn.S[q]['b'], P=way.get(q, sn.S[q]['P'])) for q in left]
+        shut += [([left[k] for k in s], a, h) for s, a, h in without_hole([dict(s, L=plen(s['P'])) for s in now], DM['D'][left])]
         log('loops that the final diameters close, link left out (segments, um around, hole):', [(q, round(a), round(h, 1)) for q, a, h in shut])
         A = export(g, sn, DM, fr, read_drop(case, fr), log, [q for s in shut for q in s[0]])
         save(case.w('model_a.npz'), A)
