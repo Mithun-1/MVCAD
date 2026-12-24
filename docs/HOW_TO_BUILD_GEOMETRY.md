@@ -186,7 +186,16 @@ when it does not (stat `lost_mask_parts`).
 Step 03 merges duplicate junctions, removes dead ends, assigns open ends to faces and drops pieces with fewer than
 two openings or under 60 µm. A dead end carries no flow, so it must connect, leave through a face, or go: the
 stage shows every removed dead end flagged, so the reviewer can say which ones were real vessels that need a
-`trace`.
+`trace`. The ones that look like vessels (median radius at least 1 µm, and at least 8 µm and two diameters long) are
+not left to chance: step 03 lists them in `work/pruned_dead_ends.json`, counts them in the stage
+(`dead_ends_to_review`) and writes a view for each of the first 12 (`views/prune_NN`). The likely real vessels come
+first: long, and bright against their surroundings (`on` is the brightness along the middle of the piece, `around`
+the brightness 2 to 5 µm outside its wall, other vessels left out; `score` = length × (on − around)). Look at each
+one on the slices, from the top. A real vessel whose link to the network was lost gets a `trace`; a sprout of the
+mask (haze at the edge of a wide vessel, a whisker at a junction) needs nothing. An entry that names `edits` lies
+within 5 µm of an edit's point: often a doubled lumen or a leftover that the edit removed on purpose, so check that
+edit first. On retina no. 2, 3 of 77 were real, and all 3 were in the top 7 by score; brightness alone (on / around)
+put spurs of 12 to 15 µm first.
 
 A short branch from a junction to a box face (under 4 parent radii + 10 image steps) becomes an opening only when it
 is longer than a bump in the parent's wall, its mask reaches the face, and it is the only branch on that vessel end:
@@ -216,6 +225,13 @@ toward a point, `uncross` to part two vessels that meet at one junction, `dissol
 vessels that pass through, `trace` along the bright path between points, and `line` straight between points. The
 full syntax is at the top of `pipeline/edits.py`. An edit that finds nothing to act on is logged and listed in the
 stage stats (`failed_edits`), not applied.
+
+A `delete` takes the vessel nearest its point. When a second vessel is less than 1 µm farther away (two centerlines
+drawn in one lumen, or two vessels that pass close), the delete is refused and logged ("delete: refused at"), because
+it could take the wrong one after a rebuild. Move the point onto the vessel that should go, or add `"force": true`
+once you have checked which one it takes. A refused edit leaves the vessel in, so it is hard to miss: step 03 lists
+every edit that did not apply in `work/edits_report.json`, `status` names the refused ones, and `verify` fails until
+none is left. Edits that find nothing (old edit files written for an earlier graph) show as a LOOK.
 
 Review rules:
 
@@ -303,6 +319,11 @@ The diameter fit needs flow directions, so it needs a first 1D flow, which needs
   long and how steady it is, arteries never widening at a split and veins never narrowing at a merge, parent³ ≈ sum
   of children³. The smallest diameter allowed is 3.2 µm for capillaries and 4 µm for arteries and veins. The stage
   flags segments where the fit and the image differ by more than 30%: look at each (rule 3).
+- **Check the diameters against the raw stack.** `python tools/diameters.py CASE --stack TIFFS [--stage 12_model]`
+  cuts the raw slices square to every segment, reads the lumen at half brightness, takes off the smear along depth
+  (read from the capillaries that run within a slice) and prints model / image ratios by kind (diving, level, depth)
+  and size. It writes `work/review/diameters.json`, the segments that are off the most first. Run it on a raw stack
+  before you trust a diameter method on new data; on the 1 mm³ Kim lab box, vessels over 5 µm read 0.96 to 1.02.
 
 ### 6. Final centerlines and their checks (`09_centerlines`, `10_checks`)
 
@@ -319,8 +340,12 @@ Step 10 then checks:
 
 - **Bends.** Fix every bend whose radius is under 1.3 times the vessel radius.
 - **Loops.** Decide on every loop with a hole under 3.5 µm: either drop the link, if the image shows two walls
-  touching (`edits/drop_links.json`: `{"frame": "model", "links": [{"at": [x, y, z]}]}`, then rerun 09), or keep it
-  and lower the rounding there (`edits/roundings.json`, read by step 12).
+  touching (`edits/drop_links.json`, then rerun 09), or keep it and lower the rounding there
+  (`edits/roundings.json`, read by step 12). Name each link by both ends and its length, so that the entry cannot hit
+  another vessel after a rebuild: `{"frame": "model", "links": [{"ends": [[x, y, z], [x, y, z]], "length_um": 9.5}]}`.
+  Step 09 cuts the link whose ends both lie within 4 µm and whose length is within 20 % (or 3 µm). An old entry with
+  only `"at"` (the middle of the link) still works, but only on a link under 25 µm. Entries that match nothing are
+  logged and counted in the stage (`drop_links_unused`): fix or remove them.
 - **Clearance.** Every place where two vessels are closer than 3 µm, wall to wall (rule 12), closest first, in
   `checks.json` (`close`) and `views/check_*`. The start of a fork does not count. Step 09 has already pushed the
   vessels apart, so what is left is usually a false connection, one vessel drawn twice, or two branches that leave a
@@ -366,6 +391,42 @@ Rules the engine follows:
 - The box is `[0, domain.max]`. The case.json domain wins over the project's own box.
 - The result is a mesh. There is no STEP file for a whole network.
 
+## Check every vessel on its raw slices
+
+The mask, the skeleton and the audits all work on the mask. A vessel that the mask made up (a wall bump, a speck, a
+blurred crossing) looks fine to all of them, and the human then finds it in the viewer. So before you show a stage to
+the human, and again before the full build, look at every vessel on the source slices yourself:
+
+```bash
+python tools/slice_review.py CASE                  # pictures of every vessel not decided yet, doubtful ones first
+python tools/slice_review.py CASE --decide 220 remove "slices 30-34: no lumen between the vessel and the top face"
+python tools/slice_review.py CASE --decide 221 correct "a crossing: cut in edits/31_review.json"
+python tools/slice_review.py CASE --decide 156 keep "lumen clear down to the face" --decide 157 keep "clear"
+```
+
+`--decide` can be given many times in one call; that is much quicker than one call per vessel.
+
+Each picture shows the vessel (yellow) over the raw image at its own depth, with two side views to scale, and its ends:
+green a junction, blue an opening, red a free end. The pictures are in `work/slice_review/<stage>/`: `sheet_NN.png`
+holds several at a time, `seg_<id>.png` one vessel. Look at every one. What to look for:
+
+- **Keep** only when a lumen runs under the whole yellow line, at about its width, in the top view and in both side
+  views.
+- **Remove** a vessel with no lumen of its own: a short branch to a face that is only a bump on its parent's wall, a
+  line over dark tissue, a stub. The tool writes the delete into `edits/NN_slice_review.json`; rebuild from step 03
+  after the last decision.
+- **Correct** a vessel that is real but wrong: it jumps to a neighbor, two vessels that cross are joined, it stops short
+  of where the lumen goes, the wrong width. Make the edit (table in [Resolving flags](#resolving-flags)), name it in the
+  note, rebuild.
+- An opening must show its vessel's lumen reaching the face. Where the image ends before the face, the lumen must reach
+  the image's edge.
+
+The numbers in `index.json` (share of the line on pixels that are bright for their depth, contrast against the tissue around it, short face
+branches, free ends) only choose the order. A vessel with good numbers can still be wrong, so look at all of them.
+A decision follows its vessel through rebuilds while the vessel stays where it is (middle within 3 µm, length within
+20 %); a vessel that changed is shown again. `status` lists the review until every vessel of the latest stage is
+decided, and `verify` reports it (LOOK until then).
+
 ## The review loop with the viewer
 
 `node mvcad.mjs serve cases/MyNet` starts the viewer on the human's computer. The left panel shows the in vivo
@@ -380,8 +441,10 @@ reference (the mask surface and the slice slider from step 01); the right panel 
 
 ### Resolving flags
 
-`node mvcad.mjs flags CASE` prints every open flag of `review/flags.json` and marks them as seen. Tell
-the human when you start on one, with `node mvcad.mjs flags CASE --working ID`: the viewer shows it on the flag. For each one:
+`node mvcad.mjs flags CASE` prints every open flag of `review/flags.json` with its number and marks them as seen. `#12`
+in a note or a reply refers to flag 12, and the listing prints what that flag says; read it, as the human often writes
+"same as #3". Tell the human when you start on one, with `node mvcad.mjs flags CASE --working 12`: the viewer shows it
+on the flag. For each one:
 
 1. **Go to the place.** Read the note, the segment, the nearest junction and the slice. Look at the image there: a few
    slices of `reference/stack/` on both sides, and `work/image.npy` or `mask.npy` along depth. If the flag was made on
@@ -407,14 +470,19 @@ the human when you start on one, with `node mvcad.mjs flags CASE --working ID`: 
    `python pipeline/run.py CASE --from 03`. Read the log: an edit that found nothing to act on is listed in
    `failed_edits`. Check that no dead end or new piece appeared.
 4. **Look** at the place again in the new stage, and make a view of it when the change is not obvious.
-5. **Answer**, one flag at a time: `node mvcad.mjs flags CASE --reply ID "cut the bridge in edits/25_review.json"`. When
-   you leave it as it is, add `--status wontfix` and the evidence. Only the human resolves a flag.
+5. **Answer**, one flag at a time. When the fix was simple and straightforward and you looked at the result, resolve it
+   yourself: `node mvcad.mjs flags CASE --resolve 12 "cut the bridge in edits/25_review.json"`. When you need the human
+   (a question, two readings of the image, a change they should judge, or you left the model as it was), ask with
+   `--reply 12 "..."`: the flag waits in their *Needs you* list until they reply or resolve it. Refer to other flags by
+   number (`same cause as #3`).
 
 **Edits by the human.** In the viewer's Edits section the human changes a diameter or removes a vessel. `flags` lists it
 as an EDIT, and the change is already saved: a diameter in `edits/diameters.json` (step 08 uses it instead of the fitted
 one), a removal as a `delete` in `edits/NN_human.json` (step 03). Keep what the human decided, and do the rest of the work:
 
-- Rebuild from the step that the flag names, and check that the edit hit the right vessel (it goes by position).
+- Rebuild from the step that the flag names, and check that the edit hit the right vessel (it goes by position). A
+  removal next to a second centerline is refused (see the `delete` rule above) and shows in `failed_edits`: check
+  which one the human meant on the slices, then move the point or add `"force": true`.
 - After a removal, look at both ends. The flag names the segments that met the vessel there. Two of them are now one
   vessel, which gets one diameter; a vessel that lost its supply or its drain has to be joined, or removed too. Check the
   labels and the flow order (rule 2) around it.
