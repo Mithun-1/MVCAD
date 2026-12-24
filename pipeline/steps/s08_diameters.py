@@ -100,7 +100,7 @@ def measure(V, trunks, g, sn, log):
         zz = np.nanstd(V[tuple(np.clip(Q[m] + d[m][:, 0] * R[-1], 0, SH - 1).astype(int).T)])
         flat = s['D'] / 2 if hidden else max(wide, np.nan_to_num(r_all)) if wide else None
         if not hidden:
-            sites.append((q, Q, np.nonzero(m)[0][::5], 2 * wide if wide else max(2 * np.nan_to_num(r_all, nan=RG), s['D'])))
+            sites.append((q, Q, np.nonzero(m)[0][::max(1, min(5, m.sum() // 5))], 2 * wide if wide else max(2 * np.nan_to_num(r_all, nan=RG), s['D'])))
         out.append(dict(r=flat or r_all, flat=bool(flat), n=int(m.sum()), core=core, bg=bg, st=np.nanpercentile(st, [10, 25, 50, 75, 90]) if ok.sum() > 1 else np.full(5, r_all),
                         inside=float(ina.mean()), snr=(core - bg) / max(zz, 1e-3)))
     with ThreadPoolExecutor(4) as ex:

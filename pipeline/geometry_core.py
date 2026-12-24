@@ -171,6 +171,9 @@ def sections(edt, P, reach=55, every=3., plane=False):
     return r + ((thin[near, 0], thin[near, 1:]) if plane else ())
 
 
+OWN_LINE = 12         # um along the line of a wide vessel, from which on it is the vessel's own
+
+
 class Trunks:
     """the lines that step 03 traced down the middle of wide vessels (`axis` in net.npz: x, y, z, radius of the circle with the area
     of the cross-section, distance to its far side, number of the line). They tell a wide vessel from a branch, whose line starts in the
@@ -188,7 +191,11 @@ class Trunks:
         on = d < 2.5
         if on.mean() > .6:
             return float(np.median(self.A[k[on], 3])), int(np.bincount(self.A[k[on], 5].astype(int)).argmax()), None
-        return None, -1, d > self.A[k, 4] + 1
+        own = np.zeros(len(P), bool)              # a vessel that is wide along a part of it; a branch only starts on its trunk's line
+        e = np.nonzero(np.diff(np.r_[False, on, False].astype(int)))[0]
+        for a, b in zip(e[::2], e[1::2]):
+            own[a:b] = b - a >= max(OWN_LINE, 1.5 * self.A[k[a:b], 3].max())
+        return None, -1, own | (d > self.A[k, 4] + 1)
 
 
 def flat_r(edt, P, free, r0):
