@@ -54,28 +54,42 @@ def tang(P, k=3):
     return T
 
 
+CONE = np.deg2rad(np.linspace(-15, 15, 5))
+
+
+def across(T):
+    """directions across the vessel within 15 deg of the slice plane, 5 to each side: (n, 10, 3). The microscope
+    blurs along depth, so a ray tilted towards depth reads a vessel wider than it is in the slices."""
+    u, v = frame(T)      # u is horizontal (perpendicular to depth) unless the vessel runs along depth
+    a = np.r_[CONE, CONE + np.pi]
+    return np.cos(a)[None, :, None] * u[:, None] + np.sin(a)[None, :, None] * v[:, None]
+
+
 def fwhm(V, P, rguess, rmax=30.):
-    """half-maximum radius (median of the lateral rays) at every point"""
+    """half-maximum radius at every point: the full width at half the peak of the profile across the vessel in the
+    slice plane, from the unsmoothed image. Each side's 5 rays and 3 neighbouring points are averaged into one profile;
+    half level = midway between the peak (the brightest place of the two profiles, which need not be on the
+    centerline) and the mean of the two sides' darkest values; radius = mean of the two sides' crossings.
+    Checked against synthetic tubes of known width (tests/pipeline/test_width_reader.py)."""
     out = np.full(len(P), np.nan)
     T = tang(P)
-    u, v = frame(T)
+    d = across(T)
     R = np.arange(0, min(rmax, 2.6 * rguess + 5), .25)
-    d = np.cos(A)[None, :, None] * u[:, None] + np.sin(A)[None, :, None] * v[:, None]
-    pr = ndi.map_coordinates(V, (P[:, None, None] + d[:, :, None] * R[None, None, :, None]).reshape(-1, 3).T, order=1, mode='nearest').reshape(len(P), 16, len(R))
-    core = np.median(pr[:, :, :max(2, int(.5 * rguess / .25))], axis=(1, 2))
-    bg = np.percentile(pr.min(2), 30, axis=1)
-    half = bg + .5 * (core - bg)
+    pr = ndi.map_coordinates(V, (P[:, None, None] + d[:, :, None] * R[None, None, :, None]).reshape(-1, 3).T, order=1, mode='nearest').reshape(len(P), d.shape[1], len(R))
+    k2 = d.shape[1] // 2
+    pr = np.stack([pr[:, :k2].mean(1), pr[:, k2:].mean(1)], 1)
+    pr = ndi.uniform_filter1d(pr, 3, axis=0, mode='nearest')
+    peak = pr.max(2).max(1)
+    bg = pr.min(2).mean(1)
+    half = bg + .5 * (peak - bg)
     below = pr < half[:, None, None]
     has = below.any(2)
     k = np.clip(below.argmax(2), 1, len(R) - 1)
     p1 = np.take_along_axis(pr, (k - 1)[..., None], 2)[..., 0]
     p2 = np.take_along_axis(pr, k[..., None], 2)[..., 0]
     r = R[k - 1] + (p1 - half[:, None]) / np.maximum(p1 - p2, 1e-6) * .25
-    ok = has & (np.abs(d[:, :, 0]) < .6) & (core > bg)[:, None]   # lateral rays only: depth is blurred
-    r = np.where(ok, r, np.nan)
-    for i in range(len(P)):
-        if ok[i].sum() >= 4:
-            out[i] = np.nanmedian(r[i])
+    ok = has.all(1) & (peak > bg)
+    out[ok] = r[ok].mean(1)
     return out
 
 
@@ -296,16 +310,30 @@ class Geo:
         return g
 
 
-def radii(G, V, edt, log=print):
-    """one radius per edge (half-maximum reading, dim vessels from the averaged profile) and the radius profile"""
+def inplane_wall(mask):
+    """distance from each mask voxel to the vessel wall within its own slice (depth is axis 0). Flat trunks are
+    thinner in depth than across in the mask, so the 3D wall distance gives their depth, not their width."""
+    out = np.zeros(mask.shape, np.float32)
+    for z in range(mask.shape[0]):
+        if mask[z].any():
+            out[z] = ndi.distance_transform_edt(np.pad(mask[z], 1, mode='edge'))[1:-1, 1:-1]
+    return out
+
+
+def radii(G, V, edt, log=print, raw=None, wall=None):
+    """one radius per edge (half-maximum reading on the unsmoothed image `raw`, dim vessels from the averaged profile
+    of the smoothed V) and the radius profile. wall: the in-plane wall distance (inplane_wall), which bounds the reading
+    and stands in where there is none; the 3D wall distance edt when not given."""
+    raw = V if raw is None else raw
+    wall = edt if wall is None else wall
     rg = {}
     prof = {}
     for e, (a, b, P) in G.E.items():
         Q = resample(P, 1.)
         i = tuple(np.clip(np.round(Q).astype(int), 0, SHAPE - 1).T)
-        t = float(np.percentile(edt[i], 60))
+        t = float(np.percentile(wall[i], 60))
         rg[e] = np.clip(t, 2., 20.)
-        f = fwhm(V, Q, rg[e])
+        f = fwhm(raw, Q, rg[e])
         s = np.arange(len(Q)) * plen(Q) / max(1, len(Q) - 1)
         L = s[-1]
         ra = edt[tuple(np.clip(np.round(Q[0]).astype(int), 0, SHAPE - 1))] if G.deg(a) > 1 else 0
@@ -338,9 +366,10 @@ def radii(G, V, edt, log=print):
     return rad, prof
 
 
-def build(G, ex, V, edt, log=print):
-    """graph + exits -> Geo with radius profiles; open ends run on to their domain face"""
-    rad, prof = radii(G, V, edt, log)
+def build(G, ex, V, edt, log=print, raw=None, wall=None):
+    """graph + exits -> Geo with radius profiles; open ends run on to their domain face. raw: the unsmoothed image,
+    read for the half-maximum radius; wall: the in-plane wall distance (inplane_wall)"""
+    rad, prof = radii(G, V, edt, log, raw, wall)
     chains = pair_trunks(G, rad)
     g = Geo()
     X = []

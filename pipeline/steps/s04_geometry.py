@@ -269,7 +269,7 @@ def run(case: Case, args=None):
         G = ng.Net.from_dict(d)
         ex = {int(n): f for n, f in zip(d['exit_node'], d['exit_face'])}
         G = _prepare(G, edt, log)
-        g = gc.build(G, ex, V, edt, log)
+        g = gc.build(G, ex, V, edt, log, raw=image, wall=gc.inplane_wall(edt > 0))
         log('points', len(g.X), 'curves', len(g.C), 'exits', len(g.exits))
         D = 2 * np.array(list(g.rad.values()))
         log('diameter percentiles 1/5/25/50/75/95/99/100', np.percentile(D, [1, 5, 25, 50, 75, 95, 99, 100]).round(2).tolist())

@@ -23,16 +23,54 @@ from scipy.optimize import minimize
 from scipy.spatial import cKDTree
 
 from ..common import Case, Log, load, load_volume, mc, save, step_main
-from ..geometry_core import Geo, frame, tang
+from ..geometry_core import Geo, across, tang
 from ..segnet import SegNet
 from ..stageio import seg_polylines
 
 ID, TITLE = '08_diameters', 'Diameters (measured and fitted)'
-A24 = np.linspace(0, 2 * np.pi, 24, endpoint=False)
 
 
 def add_args(ap):
     ap.add_argument('--cap', type=float, default=6., help='weight cap of the flow-tree rule on capillaries (default 6)')
+
+
+def _fw(p, r, core, lo):
+    """radius where one radial profile first falls to half way between `core` (the peak) and `lo` (the background)"""
+    h = lo + .5 * (core - lo)
+    b = np.where(p < h)[0]
+    b = b[b > 0]
+    if core <= lo or not len(b):
+        return np.nan
+    k = b[0]
+    return r[k - 1] + (p[k - 1] - h) / max(p[k - 1] - p[k], 1e-6) * (r[1] - r[0])
+
+
+def _fw2(p2, r, RG):
+    """full width at half the peak of a vessel's two side profiles p2 (2, len(r)), as a radius: the mean of the two
+    sides' crossings, so a centerline a little off the middle does not change it. Peak = brightest place within RG
+    of the centerline on either side, background = lower quarter of each side's far part, averaged."""
+    near = r <= max(1.5, RG)
+    far = (r > 1.5 * RG) | (r > r[-1] * .7)
+    core = float(p2[:, near].max())
+    lo = float(np.mean([np.percentile(q[far], 25) for q in p2]))
+    return np.mean([_fw(q, r, core, lo) for q in p2]), core, lo
+
+
+def read_width(V, Q, m, RG):
+    """half-maximum radius of a vessel on the unsmoothed image V: rays across it within 15 deg of the slice plane
+    (the microscope blurs along depth), on each side the lower side of its 5 rays (35th percentile: neighbours
+    brighten some), over the whole vessel (r_all) and station by station (st). Q: points 1 um apart, m: the stations."""
+    T = tang(Q) if len(Q) > 3 else np.repeat((Q[-1:] - Q[:1]) / max(np.linalg.norm(Q[-1] - Q[0]), 1e-6), len(Q), 0)
+    d = across(T)[m]
+    R = np.arange(0, 2.4 * RG + 6, .25)
+    pr = ndi.map_coordinates(V, (Q[m][:, None, None] + d[:, :, None] * R[None, None, :, None]).reshape(-1, 3).T, order=1, mode='nearest').reshape(m.sum(), d.shape[1], len(R))
+    k2 = d.shape[1] // 2
+    ray = np.stack([np.percentile(pr[:, :k2], 35, axis=1), np.percentile(pr[:, k2:], 35, axis=1)], 1)   # (stations, 2, R)
+    with np.errstate(all='ignore'):
+        r_all, core, bg = _fw2(np.median(ray, 0), R, RG)
+        sm = ndi.uniform_filter1d(ray, min(5, len(ray)), axis=0)
+        st = np.array([_fw2(sm[k], R, RG)[0] for k in range(len(ray))])
+    return r_all, st, core, bg, R, d
 
 
 def measure(V, g, sn, log):
@@ -49,36 +87,15 @@ def measure(V, g, sn, log):
         rb = max([S[j]['D'] / 2 for j in sn.at[s['b']] if j != q] or [0])
         RG = max(s['D'] / 2, 1.8)
 
-        def fw(p, r):
-            """half-maximum radius of one radial profile"""
-            core = np.median(p[r < max(1., .35 * RG)])
-            lo = np.percentile(p[(r > 1.5 * RG) | (r > r[-1] * .7)], 25)
-            h = lo + .5 * (core - lo)
-            b = np.where(p < h)[0]
-            b = b[b > 0]
-            if core <= lo or not len(b):
-                return np.nan, core, lo
-            k = b[0]
-            return r[k - 1] + (p[k - 1] - h) / max(p[k - 1] - p[k], 1e-6) * (r[1] - r[0]), core, lo
         u = np.arange(0, L[-1] + .01, 1.)
         Q = np.c_[tuple(np.interp(u, L, P[:, k]) for k in range(3))]
         ina = ((Q > 0) & (Q < SH - 1)).all(1)
         m = (u > min(ra + 2, .4 * L[-1])) & (u < L[-1] - min(rb + 2, .4 * L[-1])) & ina
         if m.sum() < 2:
             m = ina if ina.sum() >= 2 else np.ones(len(u), bool)
-        T = tang(Q) if len(Q) > 3 else np.repeat((Q[-1:] - Q[:1]) / max(np.linalg.norm(Q[-1] - Q[0]), 1e-6), len(Q), 0)
-        e1, e2 = frame(T)
-        d = np.cos(A24)[None, :, None] * e1[:, None] + np.sin(A24)[None, :, None] * e2[:, None]
-        R = np.arange(0, 2.4 * RG + 6, .25)
-        pr = ndi.map_coordinates(V, (Q[m][:, None, None] + d[m][:, :, None] * R[None, None, :, None]).reshape(-1, 3).T, order=1, mode='nearest').reshape(m.sum(), 24, len(R))
-        lat = np.abs(d[m][:, :, 0]) < .5
-        W = np.where(lat[..., None], pr, np.nan)
-        with np.errstate(all='ignore'):
-            ray = np.nanpercentile(W, 35, axis=1)     # neighbours brighten some rays: lower side of the rays
-            r_all, core, bg = fw(np.nanmedian(ray, 0), R)
-            st = np.array([fw(ndi.uniform_filter1d(ray, min(5, len(ray)), axis=0)[k], R)[0] for k in range(len(ray))])
+        r_all, st, core, bg, R, d = read_width(V, Q, m, RG)
         ok = np.isfinite(st)
-        zz = np.nanstd(V[tuple(np.clip(Q[m] + d[m][:, 0] * R[-1], 0, SH - 1).astype(int).T)])
+        zz = np.nanstd(V[tuple(np.clip(Q[m] + d[:, 0] * R[-1], 0, SH - 1).astype(int).T)])
         out.append(dict(r=r_all, n=int(m.sum()), core=core, bg=bg, st=np.nanpercentile(st, [10, 25, 50, 75, 90]) if ok.sum() > 1 else np.full(5, r_all),
                         inside=float(ina.mean()), snr=(core - bg) / max(zz, 1e-3)))
     Dm = 2 * np.array([o['r'] for o in out])
@@ -111,7 +128,7 @@ def fit(sn, M, F, cap, log):
     Dm_ = np.where(meas, Dm, D1)
     # image reading: geometric mean of the two estimates; trust falls with disagreement, spread, short length and poor signal
     x0 = .5 * (np.log(D1) + np.log(np.clip(Dm_, 2.5, 40)))
-    dis = abs(np.log(D1) - np.log(np.clip(Dm_, 2.5, 40)) - .1)
+    dis = abs(np.log(D1) - np.log(np.clip(Dm_, 2.5, 40)))     # both readings unbiased: agreement means no offset
     sp_ = np.array([(m['st'][3] - m['st'][1]) / max(m['st'][2], 1) if np.isfinite(m['st']).all() else 1. for m in M])
     ln = np.array([m['n'] for m in M])
     w = np.minimum(ln, 60) / 20. / (1 + (dis / .15) ** 2 + (sp_ / .3) ** 2)
@@ -262,10 +279,9 @@ def run(case: Case, args=None):
     fr = case.frame()
     with mc.stage(case.dir, ID, TITLE, keep=False) as st:
         image = load_volume(case, 'image')
-        V = ndi.gaussian_filter(image, .6)
         g = Geo.from_dict(load(case.w('geom.npz')))
         sn = SegNet.load(case.w('seg.npz'))
-        M = measure(V, g, sn, log)
+        M = measure(image, g, sn, log)     # the unsmoothed image: smoothing widens a vessel's half-maximum
         save(case.w('meas.npz'), dict(r=np.array([m['r'] for m in M]), n=np.array([m['n'] for m in M]), st=np.array([m['st'] for m in M]),
                                       inside=np.array([m['inside'] for m in M]), snr=np.array([m['snr'] for m in M])))
         F = load(case.w('flow.npz')) if case.w('flow.npz').exists() else None
