@@ -334,7 +334,9 @@ Step 10 then checks:
   and the clearance check no longer sees them. Step 10 cuts the mask square to every segment (junction ends left
   out) and measures how far the centerline sits from the middle of its lumen. A segment more than a quarter of its
   diameter off the middle, at half its stations or more, is listed (`checks.json`, `doubled`, with a view each) when a
-  second centerline runs through the same lumen on the other side, or when it is part of a small loop. Look at each
+  second centerline runs through the same lumen on the other side, or when it is part of a small loop. Where the cut
+  runs into a neighbouring vessel at most stations, a segment that is off the middle at the stations left and has a
+  second centerline alongside is listed as `unclear`, last. Look at each
   on the slices. If it is one vessel, delete one copy and rerun from 03. If it is two real vessels, keep them and say
   so. The shares were set on retina no. 2. The list does not stop the run, and `verify` shows it as a LOOK.
 - **Image review list.** Short face branches that the face rule of step 03 would not take as openings, two openings

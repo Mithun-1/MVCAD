@@ -63,5 +63,18 @@ class DoubledLumenTest(unittest.TestCase):
         self.assertIn('small loop', out[0]['why'])
 
 
+    def test_unclear_where_a_neighbour_fills_the_cut(self):
+        # two lines on one side of a 12 um vessel: no pair "on either side of the middle". Where a wide neighbour fills
+        # most cuts (no clear lumen), they are listed as unclear rather than left out
+        mask = tube_mask((40, 80, 80), [(20, 40)], 6)
+        M = model(self.f, [(20, 37), (20, 34.5)], [4, 4])
+        self.assertEqual(lu.doubled_lumens(M, mask, self.f), [])
+        mask[:, 45:, 5:56] = True
+        out = lu.doubled_lumens(M, mask, self.f)
+        self.assertEqual([x['segs'] for x in out], [[0, 1]])
+        self.assertTrue(out[0]['unclear'])
+        self.assertIn('unclear', out[0]['why'])
+        self.assertEqual(lu.doubled_lumens(model(self.f, [(20, 40)], [12]), mask, self.f), [])   # one centred line
+
 if __name__ == '__main__':
     unittest.main()

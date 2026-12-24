@@ -10,6 +10,9 @@ A segment is a doubled lumen when it is off centre at OFF_STATIONS of its statio
   - another segment runs through the same lumen on the other side of its middle (a pair), or
   - it is part of a small loop (10_checks loops) whose other side is off centre too, or whose hole is under the
     hole limit.
+Where the cut runs into a neighbouring vessel at most stations (no clear lumen), a segment that is off centre at
+OFF_STATIONS of the few stations left and has a second centerline alongside (within d + 4 um at half its stations)
+is listed as unclear, not left out: a lower threshold would hide the problem, a listing cannot.
 Found on retina no. 2, where both copies of several vessels were moved apart by step 09. The shares were set on that
 one scan: the list is for review and does not stop the run.
 """
@@ -23,6 +26,7 @@ OFF_SHARE = 0.25      # off centre: more than this share of the segment's diamet
 OFF_STATIONS = 0.5    # share of a segment's stations that must be off centre
 STEP_UM = 2.0         # station spacing
 GRID_UM = 0.5         # cut resolution
+UNCLEAR_SHARE = 0.5   # under this share of stations with a clear lumen, an off-centre twin is listed as unclear
 
 
 def _perp(t):
@@ -92,7 +96,7 @@ def doubled_lumens(M, mask, fr, loops=(), hole_limit=3.5):
         if not len(X):
             continue
         Xv, Tv = fr.to_vol(X), np.array([fr.vec_to_vol(t) for t in T])
-        rows = []
+        rows, n_st = [], len(X)
         for x, xv, tv in zip(X, Xv, Tv):
             got = cut(mask, xv, tv / np.linalg.norm(tv), d / 2)
             if got is None:
@@ -103,7 +107,7 @@ def doubled_lumens(M, mask, fr, loops=(), hole_limit=3.5):
             continue
         offc = np.array([np.linalg.norm(x - m) for x, m, _ in rows])
         bad = offc > OFF_SHARE * d
-        info[q] = dict(share=float(bad.mean()), rows=rows, bad=bad, d=d, off=offc)
+        info[q] = dict(share=float(bad.mean()), rows=rows, bad=bad, d=d, off=offc, X=X, n=n_st)
     off_segs = {q for q, v in info.items() if v['share'] >= OFF_STATIONS}
     out, seen = [], set()
 
@@ -140,5 +144,21 @@ def doubled_lumens(M, mask, fr, loops=(), hole_limit=3.5):
         s = [q for q in L['segs'] if q in off_segs]
         if len(s) >= 2 or (s and L.get('hole_um', 1e9) < hole_limit):
             add(L['segs'], 'small loop (hole %.1f um) with sides off the middle of one lumen' % L.get('hole_um', np.nan), s[0])
-    out.sort(key=lambda x: -x['share'])
+    # no clear lumen at most stations, off centre at the rest, and a second centerline alongside
+    for q, v in sorted(info.items()):
+        if any(q in x['segs'] for x in out) or len(v['rows']) >= UNCLEAR_SHARE * v['n'] or v['share'] < OFF_STATIONS:
+            continue
+        side = {}
+        for x in v['X']:
+            for j in tree.query_ball_point(x, v['d'] + 4):
+                o = int(owner[j])
+                if o != q:
+                    side.setdefault(o, set()).add(tuple(np.round(x, 2)))
+        for o, xs in side.items():
+            if len(xs) >= .5 * len(v['X']) and not any(set(x['segs']) == {q, o} for x in out):
+                add([q, o], 'unclear: the cut runs into another vessel at %d of %d stations; off the middle at %d of the '
+                    '%d left, with a second centerline alongside' % (v['n'] - len(v['rows']), v['n'], int(v['bad'].sum()),
+                                                                     len(v['rows'])), q)
+                out[-1]['unclear'] = True
+    out.sort(key=lambda x: (x.get('unclear', False), -x['share']))
     return out
