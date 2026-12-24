@@ -179,15 +179,16 @@ def pairings(xs):
                 yield p, [a]
 
 
-def dissolve(G, E, log):
+def dissolve(G, E, log, auto=False):
     """a blob or + junction: the vessels that meet there pass over or under each other. Take out the short links inside,
-    pair the outer vessels into straight through-lines, and leave at most one real junction (odd count)"""
+    pair the outer vessels into straight through-lines, and leave at most one real junction (odd count). auto: an edit of the
+    audit, which must not part the two halves of a wide vessel"""
     SHAPE = ng.SHAPE
     at = np.array(E['at'], float)
     r = E.get('r', 8.)
     lmax = E.get('lmax', 11.)
     for grown in (1., 1.4, 1.9):   # the audit saw the graph after step 04, where the links are shorter than here
-        J = [k for k in G.N if G.deg(k) >= 3 and np.linalg.norm(G.N[k] - at) < r * grown]
+        J = _junctions(G, at, r * grown)
         if not J:
             continue
         c = {min(J, key=lambda k: np.linalg.norm(G.N[k] - at))}
@@ -201,7 +202,7 @@ def dissolve(G, E, log):
                     if o not in c and o in J and plen(P) < lmax * grown:
                         c.add(o)
                         grow = True
-        inner = [e for e in G.E if G.E[e][0] in c and G.E[e][1] in c and plen(G.E[e][2]) < lmax * grown]
+        inner = sorted({e for n in c for e in G.adj[n] if G.E[e][0] in c and G.E[e][1] in c and plen(G.E[e][2]) < lmax * grown})
         arms = [(e, n) for n in c for e in G.adj[n] if e not in inner]
         if len(arms) >= 4:
             break
@@ -238,6 +239,11 @@ def dissolve(G, E, log):
         o = tuple(x for x in qs if x not in m)
         p = [m, o]
         l = []
+    if auto:
+        big = {e for e, n in arms if _width(G, e, n) >= WIDE}
+        if len(big) == 2 and not any({a, b} == big for a, b in p):
+            log('  dissolve: would part a wide vessel, left alone', np.round(E['at'], 1).tolist())
+            return False
     for e in inner:
         G.E.pop(e)
     nodes = []
@@ -259,16 +265,16 @@ def dissolve(G, E, log):
     return True
 
 
-WIDE = 8.             # um; the audit takes apart no junction of three vessels as wide as this
+WIDE = 7.             # um; the audit takes apart no junction of three vessels as wide as this, and never parts two
 
 
 def _width(G, e, n=None):
-    """diameter by wall distance of edge e, from its end n on (4 to 20 um) or along all of it"""
+    """diameter by wall distance of edge e: along all of it, or 20 to 40 um from its end n (the start of a branch lies in its trunk)"""
     a, _, P = G.E[e]
     if n is not None:
         P = P if a == n else P[::-1]
         s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
-        k = (s >= 4) & (s <= 20)
+        k = (s >= min(20, .5 * s[-1])) & (s <= 40)
         P = P[k] if k.any() else P
     return 2 * float(np.median(_EDT[tuple(np.clip(np.round(P), 0, ng.SHAPE - 1).astype(int).T)]))
 
@@ -281,19 +287,31 @@ def _wide_junction(G, E):
     if E['op'] not in ('dissolve', 'uncross'):
         return False
     at = np.mean(E['ends'], 0) if 'ends' in E else np.array(E['at'], float)
-    c = [n for n in G.N if G.deg(n) >= 3 and np.linalg.norm(G.N[n] - at) < E.get('r', 8.)]
+    c = _junctions(G, at, E.get('r', 8.))
     arms = [(e, n) for n in c for e in set(G.adj[n]) if not (G.E[e][0] in c and G.E[e][1] in c)]
     return sum(_width(G, e, n) >= WIDE for e, n in arms) >= 3
 
 
+def _nodes(G, p):
+    """(ids of all nodes, their distances to p)"""
+    ids = list(G.N)
+    return ids, np.linalg.norm(np.array(list(G.N.values())) - p, axis=1)
+
+
+def _junctions(G, p, r):
+    ids, d = _nodes(G, p)
+    return [ids[k] for k in np.nonzero(d < r)[0] if G.deg(ids[k]) >= 3]
+
+
 def _nearest_link(G, ends):
     pa, pb = np.array(ends, float)
-    best = (1e9, None)
-    for e, (a, b, P) in G.E.items():
-        d = min(np.linalg.norm(G.N[a] - pa) + np.linalg.norm(G.N[b] - pb), np.linalg.norm(G.N[a] - pb) + np.linalg.norm(G.N[b] - pa))
-        if d < best[0]:
-            best = (d, e)
-    return best
+    ids, da = _nodes(G, pa)
+    db = _nodes(G, pb)[1]
+    row = dict(zip(ids, range(len(ids))))
+    a, b = np.array([(row[a], row[b]) for a, b, _ in G.E.values()]).T
+    d = np.minimum(da[a] + db[b], da[b] + db[a])
+    k = int(d.argmin())
+    return float(d[k]), list(G.E)[k]
 
 
 def _whole(G, e):
@@ -377,7 +395,7 @@ def apply(G, edits, edt, image_vol, log=print):
                         G.E.pop(e)
                         G.reindex()
             elif op == 'dissolve':
-                ok = dissolve(G, E, log)
+                ok = dissolve(G, E, log, '_audit' in src)
             elif op == 'uncross' and 'ends' in E:     # an X stretched over a short link: join its two ends, then part the two vessels
                 d, e = _nearest_link(G, E['ends'])
                 if d > 12:
@@ -394,7 +412,8 @@ def apply(G, edits, edt, image_vol, log=print):
                             log('  uncross: same vessel', src)
                             ok = False
             elif op == 'uncross':
-                nn = min(G.N, key=lambda k: np.linalg.norm(G.N[k] - E['at']))
+                ids, d = _nodes(G, np.array(E['at'], float))
+                nn = ids[int(d.argmin())]
                 if np.linalg.norm(G.N[nn] - E['at']) > 6:
                     log('  uncross: no junction near', np.round(E['at'], 1).tolist(), src)
                     ok = False

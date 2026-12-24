@@ -25,6 +25,18 @@ class WideJunction(unittest.TestCase):
             self.assertEqual((n, len(failed)), (parted, 1 - parted), (r, src))
             self.assertEqual(max(G.deg(k) for k in G.N), 2 if parted else 4)
 
+    def test_the_two_halves_of_a_wide_vessel_stay_together(self):
+        """a wide vessel that turns a corner where two capillaries leave in line with its halves"""
+        z, y, x = np.mgrid[:60, :120, :120]
+        wide = ((z - 30) ** 2 + (y - 60) ** 2 <= 17) & (x <= 64) | ((z - 30) ** 2 + (x - 60) ** 2 <= 17) & (y <= 64)
+        thin = ((z - 30) ** 2 + (y - 60) ** 2 <= 7) | ((z - 30) ** 2 + (x - 60) ** 2 <= 7)
+        G, _, _ = self.cross(3)
+        edt = ndi.distance_transform_edt(np.pad(wide | thin, 1, mode='edge'))[1:-1, 1:-1, 1:-1]
+        E = dict(op='dissolve', at=[30, 60, 60], r=6., lmax=11.)
+        G, n, _ = ed.apply(G, [('20_audit_r1.json', E)], edt, wide.astype(np.float32), lambda *a: None)
+        together = [k for k in G.N if {1, 3} <= {b for e in G.adj[k] for b in G.E[e][:2]}]
+        self.assertEqual(len(together), 1)
+
 
 if __name__ == '__main__':
     unittest.main()
