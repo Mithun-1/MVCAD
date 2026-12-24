@@ -282,6 +282,11 @@ The diameter fit needs flow directions, so it needs a first 1D flow, which needs
   long and how steady it is, arteries never widening at a split and veins never narrowing at a merge, parent³ ≈ sum
   of children³. The smallest diameter allowed is 3.2 µm for capillaries and 4 µm for arteries and veins. The stage
   flags segments where the fit and the image differ by more than 30%: look at each (rule 3).
+- **Check the diameters against the raw stack.** `python tools/diameters.py CASE --stack TIFFS [--stage 12_model]`
+  cuts the raw slices square to every segment, reads the lumen at half brightness, takes off the smear along depth
+  (read from the capillaries that run within a slice) and prints model / image ratios by kind (diving, level, depth)
+  and size. It writes `work/review/diameters.json`, the segments that are off the most first. Run it on a raw stack
+  before you trust a diameter method on new data; on the 1 mm³ Kim lab box, vessels over 5 µm read 0.96 to 1.02.
 
 ### 6. Final centerlines and their checks (`09_centerlines`, `10_checks`)
 
