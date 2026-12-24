@@ -353,8 +353,10 @@ reference (the mask surface and the slice slider from step 01); the right panel 
 
 ### Resolving flags
 
-`node mvcad.mjs flags CASE` prints every open flag of `review/flags.json` and marks them as seen. Tell
-the human when you start on one, with `node mvcad.mjs flags CASE --working ID`: the viewer shows it on the flag. For each one:
+`node mvcad.mjs flags CASE` prints every open flag of `review/flags.json` with its number and marks them as seen. `#12`
+in a note or a reply refers to flag 12, and the listing prints what that flag says; read it, as the human often writes
+"same as #3". Tell the human when you start on one, with `node mvcad.mjs flags CASE --working 12`: the viewer shows it
+on the flag. For each one:
 
 1. **Go to the place.** Read the note, the segment, the nearest junction and the slice. Look at the image there: a few
    slices of `reference/stack/` on both sides, and `work/image.npy` or `mask.npy` along depth. If the flag was made on
@@ -380,8 +382,11 @@ the human when you start on one, with `node mvcad.mjs flags CASE --working ID`: 
    `python pipeline/run.py CASE --from 03`. Read the log: an edit that found nothing to act on is listed in
    `failed_edits`. Check that no dead end or new piece appeared.
 4. **Look** at the place again in the new stage, and make a view of it when the change is not obvious.
-5. **Answer**, one flag at a time: `node mvcad.mjs flags CASE --reply ID "cut the bridge in edits/25_review.json"`. When
-   you leave it as it is, add `--status wontfix` and the evidence. Only the human resolves a flag.
+5. **Answer**, one flag at a time. When the fix was simple and straightforward and you looked at the result, resolve it
+   yourself: `node mvcad.mjs flags CASE --resolve 12 "cut the bridge in edits/25_review.json"`. When you need the human
+   (a question, two readings of the image, a change they should judge, or you left the model as it was), ask with
+   `--reply 12 "..."`: the flag waits in their *Needs you* list until they reply or resolve it. Refer to other flags by
+   number (`same cause as #3`).
 
 **Edits by the human.** In the viewer's Edits section the human changes a diameter or removes a vessel. `flags` lists it
 as an EDIT, and the change is already saved: a diameter in `edits/diameters.json` (step 08 uses it instead of the fitted

@@ -1129,7 +1129,7 @@ code {
   font-size: 12px;
   color: var(--muted);
 }
-.comment-head > span:nth-child(2) {
+.comment-head > .flag-where {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1138,6 +1138,56 @@ code {
 .comment-head .when {
   margin-left: auto;
   white-space: nowrap;
+}
+.flag-number {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.flag-status.needs {
+  color: var(--accent-text);
+}
+/* resolve without opening the flag (js/app.js checkButton) */
+.flag-check {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: -2px -2px -2px 0;
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  color: var(--muted);
+  background: transparent;
+}
+.flag-check:hover {
+  border-color: #6fcf97;
+  color: #6fcf97;
+}
+.flag-check.on {
+  border-color: #6fcf97;
+  background: #6fcf97;
+  color: #101416;
+}
+.flag-check.on:hover {
+  filter: brightness(0.9);
+}
+.flag-ref {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent-text);
+  background: none;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.segmented .filter-count:not(:empty) {
+  margin-left: 3px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
 }
 .comment-text,
 .reply {
@@ -1538,4 +1588,21 @@ body.theme-dark .theme-toggle .icon-sun {
 }
 .toast.error {
   background: var(--bad);
+}
+/* the Flags heading carries four filters: they go below the title when the panel is narrow */
+#panel-flags .panel-heading {
+  height: auto;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+#comment-filter {
+  flex: 1 1 100%;
+  display: flex;
+}
+#comment-filter button {
+  flex: 1 1 auto;
+  padding: 0 3px;
+  white-space: nowrap;
 }

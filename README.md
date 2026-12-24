@@ -69,8 +69,9 @@ Apple silicon) and Linux.
      panel** shows the model, stage by stage, from the centerlines to the final body.
    - Press **Flags** and click on the model to plant a flag with a note for the agent. Use the section views and the slice slider
      to compare the model with the image. The agent may add extra views of places it wants you to check.
-6. Tell the agent when you have planted flags. It reads them, fixes the model, answers each flag, and
-   you mark them resolved. Repeat until you are happy.
+6. Tell the agent when you have planted flags. It reads them and fixes the model. It resolves a flag itself when the
+   fix is simple and clear, and puts the rest in your *Needs you* list with a question or something to judge. Flags are
+   numbered, so a note can say "same as #3". Repeat until you are happy.
 7. Ask for the full build (or press **Build full model** in the viewer). The results are in
    `cases/<name>/model/full/`: `<name>_Mesh` for the solver, `MyGeom.dat` (µm) and `MyGeom_nondim.dat`
    (divided by L\*) for Tecplot. The agent then checks the mesh (`verify.json` in the same folder) and reports.
@@ -103,7 +104,7 @@ node mvcad.mjs serve cases/<name>
 - `node mvcad.mjs network compile --all` rebuilds the kernels in `engine/bin/` (needs Zig 0.14).
 - `node scripts/package.mjs OUT.zip` writes a clean copy of the kit as a zip.
 - **To publish a new download:** set `version` in `package.json`, merge, then push the matching tag, for example
-  `git tag v0.4.0 && git push origin v0.4.0`. The workflow (`.github/workflows/kit.yml`) builds the kernels, runs the
+  `git tag v0.5.0 && git push origin v0.5.0`. The workflow (`.github/workflows/kit.yml`) builds the kernels, runs the
   tests on Windows, macOS and Linux, and attaches `MVCAD-agent-kit.zip` to a release marked latest, so the download
   link above always gets the newest kit. The release zip is built from the repository alone, so files that are
   gitignored (lab data such as `examples/armaan_invivo/InVivo1.mvcad`) are not in it.
