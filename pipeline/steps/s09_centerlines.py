@@ -5,7 +5,9 @@
 geom:   which vessels run straight through each junction (best aligned, widest), one curve each; one radius per
         segment (junction points take the wider); faired (bend limit), relaxed (walls 3.3 um apart, points held within
         4 + 0.3 r of the image axis, more near faces) and respaced in rounds; last close pairs pushed apart.
-export: to the model frame; links listed in edits/drop_links.json are cut out (loops too small for the image).
+export: to the model frame; links listed in edits/drop_links.json are cut out (loops too small for the image). An
+        entry names its link by "ends" (both) and "length_um"; an old entry with only "at" (the middle) cuts only a
+        link under 25 um. Entries that match nothing are logged and counted in the stage (drop_links_unused).
 smooth: all vessels together, one sparse least-squares problem solved again and again: stay on the image axis
         (across the vessel only), little bending and much stiffer where the bend radius < 2 x vessel radius (1.55 near
         faces for wide vessels), walls 3.3 um apart, walls inside the box, open ends meeting their face squarely.
@@ -270,8 +272,8 @@ def geom(g0, sn, D, log):
 
 
 # ----------------------------------------------------------------------------------------------- export
-def export(g, sn, DM, fr, drop_pts, log):
-    """centerlines and diameters in the model frame"""
+def export(g, sn, DM, fr, DROP, log):
+    """centerlines and diameters in the model frame; DROP: indices of segments to cut out (match_drops)"""
     lo = np.array(fr.domain['min'], float)
     hi = np.array(fr.domain['max'], float)
     X = fr.to_model(g.X)
@@ -279,15 +281,7 @@ def export(g, sn, DM, fr, drop_pts, log):
     nodeof = g.nodeof
     S = sn.S
     D = DM['D'].copy()
-    DROP = set()
-    if drop_pts:
-        mids = np.array([fr.to_model(s['P'][len(s['P']) // 2]) for s in S])
-        for p in drop_pts:
-            q = int(np.argmin(np.linalg.norm(mids - np.asarray(p, float), axis=1)))
-            if np.linalg.norm(mids[q] - p) < 6:
-                DROP.add(q)
-            else:
-                log('drop_links: no segment midpoint within 6 um of', p)
+    DROP = set(DROP)
     C2, E2, ren = [], [], {}
     for k, (c, sec) in enumerate(zip(g.C, g.ename)):   # a dropped link may sit inside a longer curve: cut it out, splitting the curve
         parts = [[]]
@@ -656,13 +650,69 @@ def smooth(A, ITER, ANCHOR, log):
     return out, stats
 
 
+DROP_END_UM = 4.0        # a link's two ends must each be this close to the entry's ends (step 09 moves them a little)
+DROP_LENGTH = 0.2        # and its length within this share (or 3 um)
+DROP_LEGACY_MAX_UM = 25.0   # an entry with only "at" may only drop a link shorter than this
+
+
 def read_drop(case, fr):
+    """edits/drop_links.json entries in the model frame: {at, ends?, length_um?}"""
     p = case.edits / 'drop_links.json'
     if not p.exists():
         return []
     d = json.loads(p.read_text(encoding='utf-8'))
-    pts = [x['at'] for x in d.get('links', [])]
-    return pts if d.get('frame', 'model') == 'model' else [fr.to_model(np.array(x)).tolist() for x in pts]
+    model = d.get('frame', 'model') == 'model'
+    out = []
+    for x in d.get('links', []):
+        e = dict(x)
+        for k in ('at',):
+            if k in e and not model:
+                e[k] = fr.to_model(np.array(e[k], float)).tolist()
+        if 'ends' in e and not model:
+            e['ends'] = fr.to_model(np.array(e['ends'], float)).tolist()
+        out.append(e)
+    return out
+
+
+def match_drops(entries, S, fr, log):
+    """Which segments the drop_links entries mean. An entry with "ends" and "length_um" must match both ends (4 um)
+    and the length (20 %); one with only "at" takes the segment whose middle is within 6 um, but only if that segment
+    is short (a small loop's link), so that an old entry cannot cut a long vessel after a rebuild.
+    Returns (segment indices, entries that matched nothing or were refused)."""
+    if not entries:
+        return set(), []
+    mids = np.array([fr.to_model(s['P'][len(s['P']) // 2]) for s in S])
+    ends = np.array([fr.to_model(np.array([s['P'][0], s['P'][-1]])) for s in S])
+    L = np.array([float(s['L']) for s in S])
+    drop, bad = set(), []
+    for x in entries:
+        if x.get('ends') is not None and x.get('length_um') is not None:
+            pa, pb = np.array(x['ends'], float)
+            err = np.minimum(np.maximum(np.linalg.norm(ends[:, 0] - pa, axis=1), np.linalg.norm(ends[:, 1] - pb, axis=1)),
+                             np.maximum(np.linalg.norm(ends[:, 0] - pb, axis=1), np.linalg.norm(ends[:, 1] - pa, axis=1)))
+            Lx = float(x['length_um'])
+            ok = (err <= DROP_END_UM) & (np.abs(L - Lx) <= max(3.0, DROP_LENGTH * Lx))
+            if ok.any():
+                drop.add(int(np.argmin(np.where(ok, err, np.inf))))
+            else:
+                log('drop_links: no link with these ends and length (%.1f um):' % Lx, np.round(x['ends'], 1).tolist())
+                bad.append(dict(x, why='no link with these ends and length'))
+            continue
+        if 'at' not in x:
+            bad.append(dict(x, why='no "at" and no "ends"'))
+            continue
+        p = np.asarray(x['at'], float)
+        q = int(np.argmin(np.linalg.norm(mids - p, axis=1)))
+        if np.linalg.norm(mids[q] - p) >= 6:
+            log('drop_links: no segment midpoint within 6 um of', np.round(p, 1).tolist())
+            bad.append(dict(x, why='no segment middle within 6 um'))
+        elif L[q] > DROP_LEGACY_MAX_UM:
+            log('drop_links: refused at', np.round(p, 1).tolist(), '- the segment there is %.0f um long, not a small '
+                'link; give the entry "ends" and "length_um"' % L[q])
+            bad.append(dict(x, why='segment there is %.0f um long' % L[q]))
+        else:
+            drop.add(q)
+    return drop, bad
 
 
 def run(case: Case, args=None):
@@ -676,14 +726,18 @@ def run(case: Case, args=None):
         DM = load(case.w('diam.npz'))
         g = geom(g0, sn, DM['D'], log)
         save(case.w('geom_final.npz'), g.to_dict())
-        A = export(g, sn, DM, fr, read_drop(case, fr), log)
+        drop, bad_drops = match_drops(read_drop(case, fr), sn.S, fr, log)
+        A = export(g, sn, DM, fr, drop, log)
         save(case.w('model_a.npz'), A)
         M, stats = smooth(A, getattr(args, 'iter', 140), getattr(args, 'anchor', 100.), log)
         save(case.w('model.npz'), M)
         if case.w('model_spread.npz').exists():
             case.w('model_spread.npz').unlink()
         st.centerlines(model_polylines(M), curves=len(M['off']) - 1, segments=len(M['runs']), openings=len(M['open']),
-                       joints=int(len(M['jnode'])), dropped_links=int(len(M['drop'])), **stats)
+                       joints=int(len(M['jnode'])), dropped_links=int(len(M['drop'])), drop_links_unused=len(bad_drops), **stats)
+        if bad_drops:
+            st.notes('%d drop_links entries matched no link and were skipped (see work/log.txt): fix or remove them'
+                     % len(bad_drops))
     log.close()
 
 
