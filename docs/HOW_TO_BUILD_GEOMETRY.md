@@ -310,6 +310,13 @@ cuts bends a little short. The smoothing starts at 1.3 µm and widens the gap on
 push from the start folded a tight loop. On an InVivo1 rebuild this took the places under 3 µm from 88 to 1, with
 the same Euler number and the tightest bend at 1.65.
 
+The engine keeps a wide vessel wide for a stretch past the junction where it narrows (up to 9 times the step in radius), so a
+kink there folds the wall even when the thin vessel alone could take it. Steps 09 and 10 use that radius. What lies inside
+the trunk a branch starts in does not count. Cusps that are left are redrawn as an even bend (log: `kinks left by the
+smoothing`), a short piece whose width steps too steeply for the wall takes a width nearer to its neighbour's (log: `short
+pieces`), and a loop whose sides stay closer than 3 µm loses one link. Wide vessels hold their place in the image; the
+small ones beside them give way.
+
 Step 10 then checks:
 
 - **Bends.** Fix every bend whose radius is under 1.3 times the vessel radius.

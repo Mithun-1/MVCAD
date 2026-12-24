@@ -302,6 +302,28 @@ def geom(g0, sn, D, log):
 
 
 # ----------------------------------------------------------------------------------------------- export
+def taper(vessels, D, steep=.55):
+    """a vessel can change its width only as fast as the surface kernel can follow: between two stretches that are both short the
+    wall would be a steep cone and break. The shorter of the two then takes a width nearer to the other one. vessels: per vessel
+    its (segment, length) in order. Changes D; returns [(segment, old D, new D)]"""
+    was = D.copy()
+
+    def slope(d, e, k, m):          # of the wall, from the kernel's law (geometry_core.wall_radius)
+        x, y = abs(d - e) / 2, max(.8 * (d + e), 4.5 * abs(d - e)) / 2
+        return 1.875 * x / max(min(y, .48 * k) + min(y, .48 * m), 1e-9)
+    for _ in range(60):
+        n = 0
+        for v in vessels:
+            for (p, k), (q, m) in zip(v[:-1], v[1:]):
+                if slope(D[p], D[q], k, m) > steep:
+                    a, b = (p, q) if k < m else (q, p)
+                    D[a] += .15 * (D[b] - D[a])
+                    n += 1
+        if not n:
+            break
+    return [(int(q), round(float(was[q]), 1), round(float(D[q]), 1)) for q in np.nonzero(np.abs(D - was) > .05)[0]]
+
+
 def export(g, sn, DM, fr, drop_pts, log, drop=()):
     """centerlines and diameters in the model frame; drop: segments to leave out, besides those nearest drop_pts"""
     lo = np.array(fr.domain['min'], float)
@@ -358,6 +380,8 @@ def export(g, sn, DM, fr, drop_pts, log, drop=()):
                     D[p] = D[q] = d
                 i += 1
     log('links dropped', len(DROP), 'vessels joined', nm)
+    log('short pieces whose width steps too steeply for the wall (segment, D before, after):',
+        taper([[(q, Lc(c, a, b)) for q, a, b in sec] for c, sec in zip(C2, E2)], D))
     P, P0, off, runs, vn, J = [], [], [0], [], [], []
     for ci, (c, sec) in enumerate(zip(C2, E2)):
         P.append(X[c])
@@ -401,8 +425,7 @@ def export(g, sn, DM, fr, drop_pts, log, drop=()):
 # ----------------------------------------------------------------------------------------------- smooth
 def unkink(X, i, r, ends, limit=1 / 1.4):
     """redraw the short pieces of a vessel (points i of X, wall radii r) that bend more tightly than the wall allows: the shortest
-    piece round the kink that an even curve between its two ends can replace. Junctions and ends (ends: their places in i)
-    stay. Changes X; returns (kinks found, kinks redrawn)"""
+    piece round the kink that an even curve between its two ends can replace. The points `ends` (places in i) stay. Changes X; returns (kinks found, kinks redrawn)"""
     def fold(p, r):
         a, b, c = p[:-2], p[1:-1], p[2:]
         u, v, w = (np.linalg.norm(z, axis=1) for z in (b - a, c - b, c - a))
