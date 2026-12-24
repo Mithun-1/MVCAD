@@ -368,8 +368,26 @@ def _whole(G, e):
     return chain
 
 
-def _part(G, nn, E):
-    """move the two vessels nearest E['keep'] off node nn onto a new node shifted by E['shift']"""
+def _ring(G, n):
+    """does the vessel that runs through the 2-way node n come back to the junction it left?"""
+    ends = []
+    for e in G.adj[n][:2]:
+        at = n
+        while True:
+            a, b, _ = G.E[e]
+            at = b if a == at else a
+            if at == n:
+                return True
+            if G.deg(at) != 2:
+                break
+            e = next(k for k in G.adj[at] if k != e) if len(set(G.adj[at])) > 1 else e
+        ends.append(at)
+    return len(ends) == 2 and ends[0] == ends[1]
+
+
+def _part(G, nn, E, auto=False):
+    """move the two vessels nearest E['keep'] off node nn onto a new node shifted by E['shift']. auto: an edit of the audit,
+    which must not close a vessel into a ring that hangs on one junction: nothing flows there"""
     SHAPE = ng.SHAPE
     es = list(set(G.adj[nn]))
     pick = [min(es, key=lambda e: np.linalg.norm(G.E[e][2] - np.array(p, float), axis=1).min()) for p in E['keep']]
@@ -378,12 +396,18 @@ def _part(G, nn, E):
     k = max(G.N) + 1
     q = np.clip(G.N[nn] + E['shift'], 0, SHAPE - 1)
     G.N[k] = q
+    was = {e: G.E[e] for e in pick}
     for e in pick:
         a, b, P = G.E[e]
         P = P.copy()
         P[0 if a == nn else -1] = q
         G.E[e] = [k if a == nn else a, k if a != nn else b, P]
     G.reindex()
+    if auto and any(G.deg(n) == 2 and _ring(G, n) for n in (k, nn)):
+        G.E.update(was)
+        del G.N[k]
+        G.reindex()
+        return False
     return True
 
 
@@ -447,8 +471,8 @@ def apply(G, edits, edt, image_vol, log=print):
                         ok = False
                     else:
                         G.contract(e)
-                        if not _part(G, a, E):
-                            log('  uncross: same vessel', src)
+                        if not _part(G, a, E, '_audit' in src):
+                            log('  uncross: same vessel, or it would close a ring', src)
                             ok = False
             elif op == 'uncross':
                 ids, d = _nodes(G, np.array(E['at'], float))
@@ -468,8 +492,8 @@ def apply(G, edits, edt, image_vol, log=print):
                     if G.deg(nn) < 4:
                         log('  uncross: junction of degree', G.deg(nn), 'at', np.round(E['at'], 1).tolist(), src)
                         ok = False
-                    elif not _part(G, nn, E):
-                        log('  uncross: same vessel', np.round(E['at'], 1).tolist(), src)
+                    elif not _part(G, nn, E, '_audit' in src):
+                        log('  uncross: same vessel, or it would close a ring', np.round(E['at'], 1).tolist(), src)
                         ok = False
             elif op in ('trace', 'line'):
                 pts = [np.array(p, float) for p in E['pts']]
