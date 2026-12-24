@@ -33,7 +33,24 @@ def add_args(ap):
     pass
 
 
-def _prepare(G, edt, log):
+def _prune_dead(G, ex, log, why):
+    """drop vessels left hanging inside the volume (an end that is not an exit), repeatedly"""
+    if ex is None:
+        return
+    gone = []
+    while True:
+        dd = [n for n in G.N if G.deg(n) == 1 and n not in ex]
+        if not dd:
+            break
+        es = {G.adj[n][0] for n in dd}
+        gone += [round(plen(G.E[e][2]), 1) for e in es]
+        G.drop(es)
+        G.merge2()
+    if gone:
+        log('dead ends left by %s dropped (um):' % why, gone)
+
+
+def _prepare(G, edt, log, ex=None):
     """topology clean-up before sizing (s4_geometry __main__)"""
     SHAPE = ng.SHAPE
 
@@ -71,6 +88,7 @@ def _prepare(G, edt, log):
     log('loops dropped', [round(plen(G.E[e][2])) for e in lp])
     G.drop(lp)
     G.merge2()
+    _prune_dead(G, ex, log, 'dropped loops')
 
     def zipup(G):
         R = lambda p: float(edt[tuple(np.clip(np.round(p).astype(int), 0, SHAPE - 1))])
@@ -126,6 +144,7 @@ def _prepare(G, edt, log):
         G.E[e][2] = unfold(G.E[e][2])
         nf += plen(G.E[e][2]) < L0 - 3
     log('folded ends straightened', nf, 'edges', len(G.E))
+    _prune_dead(G, ex, log, 'clean-up')
     return G
 
 
@@ -185,6 +204,8 @@ def wide_exits(g, log):
         inner = s < min(5 * r, s[-1] * .8)
         for s1 in np.arange(1.2 * r, min(4.5 * r, .8 * s[-1]), .35 * r):
             j = int(np.searchsorted(s, st + s1))
+            if j >= len(P):        # the whole curve is shorter than this arc
+                break
             j0 = max(0, j - 3)
             tb = P[min(j + 3, len(P) - 1)] - P[j0]
             tb /= norm(tb)
@@ -268,7 +289,7 @@ def run(case: Case, args=None):
         d = load(case.w('net.npz'))
         G = ng.Net.from_dict(d)
         ex = {int(n): f for n, f in zip(d['exit_node'], d['exit_face'])}
-        G = _prepare(G, edt, log)
+        G = _prepare(G, edt, log, set(ex))
         g = gc.build(G, ex, V, edt, log)
         log('points', len(g.X), 'curves', len(g.C), 'exits', len(g.exits))
         D = 2 * np.array(list(g.rad.values()))
