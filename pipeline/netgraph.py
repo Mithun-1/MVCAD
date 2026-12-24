@@ -15,11 +15,24 @@ from scipy.spatial import cKDTree
 from .common import plen, resample
 
 SHAPE = np.array((53, 500, 400))  # set by configure() from the volume
+PX, DZ = 1.0, 1.0                 # source pixel size and slice spacing (um), set by configure(); the volume is 1 um
 
 
-def configure(shape):
-    global SHAPE
+def configure(shape, px=None, dz=None):
+    global SHAPE, PX, DZ
     SHAPE = np.array(shape)
+    if px is not None:
+        PX = float(px)
+    if dz is not None:
+        DZ = float(dz)
+
+
+RES_CAP = 1.5        # um: thick slices (5 um) must not stretch the length limits without end
+
+
+def res_um():
+    """the coarsest step of the source image (um), capped: what a length limit cannot resolve below"""
+    return min(max(1.0, PX, DZ), RES_CAP)
 
 
 class Net:
@@ -191,9 +204,11 @@ def simplify(G, edt, log=print):
         kill = []
         for e, (a, b, P) in G.E.items():
             for n, m in ((a, b), (b, a)):
+                # a wall bump: shorter than the parent's radius + a few um. Near a face it may be a vessel that
+                # leaves there; prune() decides those (FACE_SPURS_TO_PRUNE), else they go here too.
                 if G.deg(n) == 1 and G.deg(m) > 2 and plen(P) < 1.4 * R(G.N[m]) + 5:
                     Q = P if a == n else P[::-1]
-                    if not (exit_face(Q, R(Q[len(Q) // 2])) and plen(P) > R(G.N[m]) + 4):
+                    if not (FACE_SPURS_TO_PRUNE and exit_face(Q, R(Q[len(Q) // 2])) and plen(P) > R(G.N[m]) + 4):
                         kill.append(e)
         G.drop(kill)
         G.merge2()
@@ -203,14 +218,104 @@ def simplify(G, edt, log=print):
     return G
 
 
+STEEP = 0.0          # optional, off: 0.25 (sin 14.5 deg) drops a short branch that lies along the first or last slice and
+                     # rises less. It costs a few real vessel ends, so set it only for a stack that needs it.
+FACE_SPURS_TO_PRUNE = True   # simplify() leaves short branches near a face to prune()
+
+
+def stub_um(r_parent):
+    """a branch up to this long that runs to a face must show it reaches the face (2 parent diameters + 10 steps)"""
+    return 4 * r_parent + 10 * res_um()
+
+
+def bump_um(r_parent, r_own):
+    """a branch shorter than this is a bump in the parent's wall: parent radius + own diameter + 2 steps (>= 5 um)"""
+    return r_parent + max(5.0, 2 * r_own + 2 * res_um())
+
+
+def reaches(Q, face, edt, fill=0.8):
+    """does the vessel go on inside the mask from its free end Q[0] to the image border, straight on or square to
+    the face? (shared rule with the 1 mm build, ec438f3)"""
+    d, out = faces(Q[0])[face], np.array(NORM[face], float)
+    inside = lambda X, m: np.asarray(edt[tuple(np.clip(X, m, SHAPE - 1 - m).T)]) > 0
+    best = 0.
+    for t in (endtan(Q), out):
+        c = float(t @ out)
+        if c > .2:
+            k = np.arange(int(np.ceil(max(d, 0) / c)) + 1)
+            X = np.round(Q[0] + k[:, None] * t).astype(int)
+            # mask in the outer layer or the one inside it (some volumes leave the outer layer empty)
+            best = max(best, float((inside(X, 0) | inside(X, 1)).mean()))
+    return best >= fill
+
+
+def short_opening(Q, f, L, r_parent, r_own, edt):
+    """Q from the free end. For a branch shorter than stub_um: None when it is an opening, else the reason."""
+    if L < bump_um(r_parent, r_own):
+        return 'bump in the wall'
+    if not reaches(resample(Q, 1.), f, edt):
+        return 'mask does not reach the face'
+    if f[0] == 'z' and STEEP > 0:                    # depth face: a vessel lying along the end slice only touches it
+        k = max(3, int(round(2 * r_own + 4)))
+        Qr = resample(Q, 1.)
+        t = endtan(Qr, k=k)
+        lying = max(faces(q)[f] for q in Qr[:k + 1]) < r_own + res_um()   # its end stays within its radius of the face
+        if lying and abs(t[0]) < STEEP:
+            return 'lies flat in the end slice'
+    return None
+
+
+def same_lumen(G, ex, edt):
+    """exit branches whose tips sit on one patch of mask on the same face, closer than their two diameters + 4
+    steps: one vessel end, cut by the face (thinning forks there). Returns the shorter ones."""
+    from scipy import ndimage as ndi
+    R = lambda p: float(edt[tuple(np.clip(np.round(p).astype(int), 0, SHAPE - 1))])
+    groups = defaultdict(list)
+    labs = {}
+    for n, f in ex.items():
+        e = G.adj[n][0]
+        a, b, P = G.E[e]
+        Q = P if a == n else P[::-1]
+        ax, sg = FACE[f]
+        if f not in labs:
+            lay = 1 if sg < 0 else SHAPE[ax] - 2
+            labs[f] = ndi.label(np.take(edt, lay, axis=ax) > 0)[0]
+        lb = labs[f]
+        o = [k for k in range(3) if k != ax]
+        c = np.clip(np.round(Q[0][o]).astype(int), 0, np.array(lb.shape) - 1)
+        r_own = float(np.median([R(q) for q in Q[::2]]))
+        w = int(np.ceil(r_own + 1))
+        win = lb[max(0, c[0] - w):c[0] + w + 1, max(0, c[1] - w):c[1] + w + 1]
+        if not (win > 0).any():
+            continue
+        groups[(f, int(np.bincount(win[win > 0]).argmax()))].append((plen(P), e, n, r_own))
+    out = []
+    for v in groups.values():
+        v = sorted(v, key=lambda x: -x[0])
+        keep = [v[0]]
+        for x in v[1:]:
+            if all(np.linalg.norm(G.N[x[2]] - G.N[k[2]]) > 2 * (x[3] + k[3]) + 4 * res_um() for k in keep):
+                keep.append(x)
+            else:
+                out.append(x[1])
+    return out
+
+
 def prune(G, edt, log=print, min_piece_um=60.0):
     """Remove dead ends (free ends that do not leave through a face) until none is left, then pieces with fewer
-    than 2 openings or under min_piece_um. Returns G, exits {node: face}, removed polylines."""
+    than 2 openings or under min_piece_um. Returns G, exits {node: face}, removed polylines.
+    Openings (shared rule): a free end near a face (exit_face) is an opening, except a branch from a junction
+    shorter than stub_um that is a bump in the wall, whose mask does not reach the face, or (only with STEEP > 0)
+    that lies flat in the first or last slice; of two such branches at one junction only the shorter goes per round (the other may be
+    where the vessel goes on). Then one opening per vessel end cut by a face (same_lumen)."""
     R = lambda p: float(edt[tuple(np.clip(np.round(p).astype(int), 0, SHAPE - 1))])
     cut = 0.
     cuts = []
+    why = defaultdict(int)
+    twins = 0
     while True:
         kill = []
+        bump = {}
         ex = {}
         for n in G.N:
             if G.deg(n) != 1:
@@ -219,17 +324,35 @@ def prune(G, edt, log=print, min_piece_um=60.0):
             a, b, P = G.E[e]
             Q = P if a == n else P[::-1]
             f = exit_face(Q, R(Q[len(Q) // 2]))
+            o = b if a == n else a
+            if f and G.deg(o) >= 3:
+                L = plen(P)
+                rp = R(G.N[o])
+                if L < stub_um(rp):
+                    w = short_opening(Q, f, L, rp, float(np.median([R(q) for q in Q[::2]])), edt)
+                    if w:
+                        if o not in bump or L < plen(G.E[bump[o][0]][2]):
+                            bump[o] = (e, w)
+                        continue
             if f:
                 ex[n] = f
             else:
                 kill.append(e)
+        for e, w in bump.values():
+            kill.append(e)
+            why[w] += 1
         if not kill:
-            break
+            tw = same_lumen(G, ex, edt)
+            if not tw:
+                break
+            twins += len(tw)
+            kill = tw
         for e in set(kill):
             cut += plen(G.E[e][2])
             cuts.append(G.E[e][2])
         G.drop(kill)
         G.merge2()
+    log('short branches to a face that are no opening: %s; second branch on one vessel end at a face: %d' % (dict(why), twins))
     log('dead-end vessels removed: %.2f mm in %d pieces' % (cut / 1000, len(cuts)))
     H = nx.Graph((a, b) for a, b, _ in G.E.values())
     small = []

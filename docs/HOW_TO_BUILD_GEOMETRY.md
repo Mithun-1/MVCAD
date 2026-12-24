@@ -183,6 +183,13 @@ two openings or under 60 µm. A dead end carries no flow, so it must connect, le
 stage shows every removed dead end flagged, so the reviewer can say which ones were real vessels that need a
 `trace`.
 
+A short branch from a junction to a box face (under 4 parent radii + 10 image steps) becomes an opening only when it
+is longer than a bump in the parent's wall, its mask reaches the face, and it is the only branch on that vessel end:
+thinning grows such branches from wall bumps and from wide vessels cut by a face. The log line "short branches to a
+face that are no opening" counts what was dropped. The rule halves the false ones on the test blocks and drops a few
+real vessel ends, so the slice review is still needed. `netgraph.STEEP = 0.25` also drops short branches that lie
+along the first or last slice; it is off because it cost real ends on the brain blocks.
+
 BG1-2 (raw stack) also recentred every path on the raw image and dropped paths with contrast under 2.0 times the
 noise (2.6 in the deepest slices). That evidence step is not in the kit (see [Not in the kit](#not-in-the-kit));
 on a raw stack, review the faint vessels by eye instead.

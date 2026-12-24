@@ -32,7 +32,7 @@ def run(case: Case, args=None):
     fr = case.frame()
     with mc.stage(case.dir, ID, TITLE, keep=False) as st:
         edt, image = load_volume(case, 'edt', 'image')
-        ng.configure(edt.shape)
+        ng.configure(edt.shape, fr.px, fr.dz)
         G = ng.Net.from_dict(load(case.w('skel_raw.npz')))
         G = ng.simplify(G, edt, log)
         files = [] if getattr(args, 'no_edits', False) else case.edit_files(getattr(args, 'upto', None))
