@@ -33,7 +33,7 @@ def add_args(ap):
     pass
 
 
-def _prepare(G, edt, log):
+def _prepare(G, edt, log, ex=None):
     """topology clean-up before sizing (s4_geometry __main__)"""
     SHAPE = ng.SHAPE
 
@@ -71,6 +71,17 @@ def _prepare(G, edt, log):
     log('loops dropped', [round(plen(G.E[e][2])) for e in lp])
     G.drop(lp)
     G.merge2()
+    if ex is not None:      # a dropped loop or double can leave a stub with a free end inside the box: prune it
+        stubs = 0
+        while True:
+            kill = [G.adj[n][0] for n in G.N if G.deg(n) == 1 and n not in ex]
+            if not kill:
+                break
+            stubs += len(set(kill))
+            G.drop(list(set(kill)))
+            G.merge2()
+        if stubs:
+            log('stubs left by dropped loops or doubles removed', stubs)
 
     def zipup(G):
         R = lambda p: float(edt[tuple(np.clip(np.round(p).astype(int), 0, SHAPE - 1))])
@@ -185,6 +196,8 @@ def wide_exits(g, log):
         inner = s < min(5 * r, s[-1] * .8)
         for s1 in np.arange(1.2 * r, min(4.5 * r, .8 * s[-1]), .35 * r):
             j = int(np.searchsorted(s, st + s1))
+            if j >= len(P) - 1:      # a short exit curve: the far point lies past its end
+                break
             j0 = max(0, j - 3)
             tb = P[min(j + 3, len(P) - 1)] - P[j0]
             tb /= norm(tb)
@@ -268,7 +281,7 @@ def run(case: Case, args=None):
         d = load(case.w('net.npz'))
         G = ng.Net.from_dict(d)
         ex = {int(n): f for n, f in zip(d['exit_node'], d['exit_face'])}
-        G = _prepare(G, edt, log)
+        G = _prepare(G, edt, log, ex)
         g = gc.build(G, ex, V, edt, log, raw=image, wall=gc.inplane_wall(edt > 0))
         log('points', len(g.X), 'curves', len(g.C), 'exits', len(g.exits))
         D = 2 * np.array(list(g.rad.values()))

@@ -36,6 +36,11 @@ def add_args(ap):
     ap.add_argument('--level', type=float, default=0.5, help='mask mode: vessel level as a share of full scale')
     ap.add_argument('--fix-edges', action='store_true', help='copy the neighbour over a last row/column that is zero')
     ap.add_argument('--max-triangles', type=int, default=300_000, help='budget of the reference surface')
+    ap.add_argument('--axial-peak', type=float, default=0.0,
+                    help='raw mode: keep only mask voxels at least this share of the brightest value within '
+                         '--axial-window um along depth (0 = off). Cuts the depth blur of a dry lens, which joins '
+                         'vessel layers into columns; vessels that run along depth keep a flat profile and stay')
+    ap.add_argument('--axial-window', type=float, default=6.0, help='raw mode: half window of --axial-peak, um')
 
 
 def _natural(p):
@@ -108,17 +113,25 @@ def resample_axis(V, step, axis):
     return np.take(V, i0, axis=axis) * (1 - f) + np.take(V, i1, axis=axis) * f
 
 
-def segment_raw(raw, min_object, log):
-    """s0_volume.py of BG1-2"""
+def segment_raw(raw, min_object, log, axial_peak=0.0, axial_window=6.0):
+    """s0_volume.py of BG1-2; axial_peak > 0 also drops voxels well below the brightest value along depth nearby"""
     from skimage.filters import apply_hysteresis_threshold, threshold_otsu
     v = ndi.gaussian_filter(raw, 1.0)
     for z in range(len(v)):
         v[z] -= ndi.gaussian_filter(ndi.grey_opening(v[z], size=(41, 41)), 5)
     np.maximum(v, 0, out=v)
+    flat = v.copy() if axial_peak > 0 else None      # depth profile before the brightness is evened out over depth
     lev = ndi.uniform_filter1d(np.array([np.percentile(v[z], 99) for z in range(len(v))]), 15, mode='nearest')
     v /= np.maximum(lev, 1e-12)[:, None, None]
     hi = threshold_otsu(v[::3, ::3, ::3].ravel())
     m = apply_hysteresis_threshold(v, .5 * hi, hi)
+    if axial_peak > 0:
+        w = int(round(axial_window / VOXEL))
+        top = ndi.maximum_filter1d(flat, 2 * w + 1, axis=0, mode='nearest')
+        before = m.sum()
+        m &= flat >= axial_peak * top
+        del flat, top
+        log('axial peak %.2f within +-%d um: kept %.1f%% of the mask' % (axial_peak, w, 100 * m.sum() / max(before, 1)))
     m = ndi.binary_fill_holes(ndi.binary_closing(m, ndi.generate_binary_structure(3, 1)))
     lab, n = ndi.label(m)
     k = np.bincount(lab.ravel()) >= min_object
@@ -168,7 +181,7 @@ def run(case: Case, args):
                 % (levels, n, k.sum(), m.mean(), (sz[1:].max() / max(m.sum(), 1)) if n else 0))
         else:
             mo = 1000 if args.min_object is None else args.min_object
-            m, norm = segment_raw(V.copy(), mo, log)
+            m, norm = segment_raw(V.copy(), mo, log, getattr(args, 'axial_peak', 0.0), getattr(args, 'axial_window', 6.0))
             lo, hi = np.percentile(V, [1, 99.9])
             image = np.clip((V - lo) / max(hi - lo, 1e-12), 0, 1.5)
             soft = m.astype(np.float32)
