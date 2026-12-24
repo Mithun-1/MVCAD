@@ -193,6 +193,27 @@ def near_pairs(X, r, room):
     return I[o].astype(np.int64), K[o].astype(np.int64), d[o]
 
 
+def in_trunk(I, K, d, r, stretches):
+    """which points of the vessels lie inside the wider vessel they start from: the first and last points of a stretch (point
+    numbers from joint to joint) whose tube is within the tube of another point. Nothing of the vessel shows there, so its
+    bends and its room to the next branch do not count. A vessel that is inside a wider one from end to end is a mistake and is
+    left in. I, K, d: near_pairs of all points with radii r"""
+    deep = np.zeros(len(r), bool)
+    for i, k in ((I, K), (K, I)):
+        deep[i[d + r[i] <= r[k] + .5]] = True
+    out = np.zeros(len(r), bool)
+    for i in stretches:
+        m = deep[i]
+        m[0] |= m[1:2].any()                                     # a joint carries the radius of the widest vessel there
+        m[-1] |= m[-2:-1].any()
+        if m.all():
+            continue
+        a, b = int(np.argmin(m)), int(np.argmin(m[::-1]))
+        out[i[1:a]] = True
+        out[i[len(i) - b:-1]] = True
+    return out
+
+
 OWN_LINE = 12         # um along the line of a wide vessel, from which on it is the vessel's own
 
 

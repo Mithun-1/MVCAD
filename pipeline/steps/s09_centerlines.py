@@ -28,7 +28,7 @@ from scipy.spatial import cKDTree
 
 from .. import geometry_core as gc
 from ..common import Case, Log, arc, load, mc, njit, save, step_main
-from ..geometry_core import Geo, near_pairs
+from ..geometry_core import Geo, in_trunk, near_pairs
 from ..loops import without_hole
 from ..segnet import SegNet
 from ..stageio import model_polylines
@@ -471,6 +471,8 @@ def smooth(A, ITER, ANCHOR, log):
         segN[i[1:-1]] = q
         ends_[i[1:-1]] = [v if v < nj else -1 for v in (i[0], i[-1])]
     nseg = 1 + max(q for *_, q in nruns)
+    stretch = [node[c][a:b + 1] for c, a, b, _ in nruns]
+    hidden = np.zeros(N, bool)
 
     def siblings(I, K):
         a, b = ends_[I], ends_[K]
@@ -480,6 +482,7 @@ def smooth(A, ITER, ANCHOR, log):
 
     def pairs(slack=1.):
         I, K, d = near_pairs(X, r, GAP + slack)
+        hidden[:] = in_trunk(I, K, d, r, stretch)
         # joined vessels are close by nature near the junction. 10_checks looks from a path of 3 x (r + r + 3) on, so the
         # room must be there already, a little earlier. Measured along the points as they are now: they do not stay even
         lim = 3 * (r[I] + r[K] + 3.) - 1.5
@@ -555,7 +558,7 @@ def smooth(A, ITER, ANCHOR, log):
         a, b, c = X[trip].transpose(1, 0, 2)
         A2 = np.linalg.norm(np.cross(b - a, c - a), axis=1)
         k = 2 * A2 / np.maximum(np.linalg.norm(b - a, axis=1) * np.linalg.norm(c - b, axis=1) * np.linalg.norm(c - a, axis=1), 1e-12)
-        return k * r[trip[:, 1]]
+        return np.where(hidden[trip[:, 1]], 0, k * r[trip[:, 1]])
     stiff = np.ones(len(trip))
     t0 = time.time()
     gap = {}

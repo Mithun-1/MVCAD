@@ -16,10 +16,9 @@ segments) and views/check_*.json. Ported from v2/bends.py, loops.py, loops2.py a
 from __future__ import annotations
 
 import numpy as np
-from scipy.spatial import cKDTree
 
 from ..common import Case, Log, load, mc, plen, step_main
-from ..geometry_core import geo_filter
+from ..geometry_core import geo_filter, in_trunk, near_pairs
 from ..loops import hole, small_loops
 from ..segnet import SegNet
 from ..stageio import model_polylines
@@ -48,15 +47,26 @@ def curv(p):
     return s, k
 
 
-def bends(M):
+def inside_trunk(M):
+    """points of the model (rows of P) that lie inside the wider vessel their vessel starts from"""
+    P, off, runs, D = M['P'], M['off'], M['runs'].tolist(), M['D']
+    out = np.zeros(len(P), bool)
+    r = np.zeros(len(P))
+    for c, a, b, q in runs:
+        r[off[c] + a:off[c] + b + 1] = np.maximum(r[off[c] + a:off[c] + b + 1], D[q] / 2)
+    return in_trunk(*near_pairs(P, r, 0.), r, [np.arange(off[c] + a, off[c] + b + 1) for c, a, b, _ in runs])
+
+
+def bends(M, hidden=None):
     P, off, runs, D = M['P'], M['off'], M['runs'], M['D']
+    hidden = inside_trunk(M) if hidden is None else hidden
     out = []
     for c, a, b, q in runs.tolist():
         p = P[off[c] + a:off[c] + b + 1]
         if len(p) < 3:
             continue
         s, k = curv(p)
-        f = k * D[q] / 2
+        f = np.where(hidden[off[c] + a:off[c] + b + 1], 0, k * D[q] / 2)
         i = int(f.argmax())
         out.append(dict(seg=int(q), ratio=round(float(1 / max(f[i], 1e-9)), 3), D=round(float(D[q]), 2), at=p[i].round(1).tolist(),
                         from_end=round(float(min(s[i], s[-1] - s[i])), 1)))
@@ -76,7 +86,7 @@ def loops(M, sn):
     return out
 
 
-def close_vessels(M, limit=CLEARANCE):
+def close_vessels(M, limit=CLEARANCE, hidden=None):
     """places where two stretches of vessel are closer than limit, one per spot and pair of segments, closest first"""
     P, off, runs, D, J = M['P'], M['off'], M['runs'], M['D'], M['J']
     node = np.arange(len(P))           # points of different curves that are one junction share a number
@@ -92,9 +102,10 @@ def close_vessels(M, limit=CLEARANCE):
     a, b, w = np.r_[node[i], node[i + 1]], np.r_[node[i + 1], node[i]], np.tile(np.linalg.norm(P[i + 1] - P[i], axis=1), 2)
     o = np.argsort(a, kind='stable')
     start = np.r_[0, np.cumsum(np.bincount(a, minlength=len(P)))].astype(np.int64)
-    I, K = cKDTree(P).query_pairs(2 * r.max() + limit, output_type='ndarray').T.astype(np.int64)
-    gap = np.linalg.norm(P[I] - P[K], axis=1) - r[I] - r[K]
-    k = gap < limit
+    I, K, gap = near_pairs(P, r, limit)
+    gap = gap - r[I] - r[K]
+    hidden = inside_trunk(M) if hidden is None else hidden
+    k = ~(hidden[I] | hidden[K])
     I, K, gap = I[k], K[k], gap[k]
     k = geo_filter(node[I], node[K], start, b[o].astype(np.int64), w[o], 3 * (r[I] + r[K] + limit)) if len(I) else np.zeros(0, bool)
     I, K, gap = I[k], K[k], gap[k]
@@ -149,9 +160,10 @@ def run(case: Case, args=None):
     with mc.stage(case.dir, ID, TITLE, keep=False) as st:
         M = load(model_file(case))
         sn = SegNet.load(case.w('seg.npz'))
-        B = bends(M)
+        H = inside_trunk(M)
+        B = bends(M, H)
         Lp = loops(M, sn)
-        Cl = close_vessels(M)
+        Cl = close_vessels(M, hidden=H)
         Mg, _ = margins(M)
         chi, V, E, b = euler(M, sn)
         tight = [x for x in B if x['ratio'] < BEND_LIMIT]

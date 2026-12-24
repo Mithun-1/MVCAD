@@ -24,7 +24,7 @@ from scipy import ndimage as ndi
 from scipy.optimize import minimize
 from scipy.spatial import cKDTree
 
-from ..common import Case, Log, load, load_volume, mc, save, step_main
+from ..common import Case, Log, load, load_volume, mc, resample, save, step_main
 from .. import lumen
 from ..geometry_core import RMAX, Geo, Trunks, frame, tang
 from ..segnet import SegNet
@@ -55,6 +55,14 @@ def measure(V, trunks, g, sn, log):
     XI = g.X0
     tree = cKDTree(g.X)
     out, sites = [], []
+    on_line = []                                             # the wide vessels themselves: points and radius
+    for q, s in enumerate(S):
+        P = resample(XI[tree.query(s['P'])[1]], 1.)
+        w = trunks.look(P)[0]
+        if w:
+            on_line.append(np.c_[P, np.full(len(P), w)])
+    on_line = np.concatenate(on_line) if on_line else np.zeros((0, 4))
+    wide_tree = cKDTree(on_line[:, :3]) if len(on_line) else None
     for q, s in enumerate(S):
         i = tree.query(s['P'])[1]
         P = XI[i]
@@ -79,6 +87,9 @@ def measure(V, trunks, g, sn, log):
         ina = ((Q > 0) & (Q < SH - 1)).all(1)
         m = (u > min(ra + 2, .4 * L[-1])) & (u < L[-1] - min(rb + 2, .4 * L[-1])) & ina
         wide, _, free = trunks.look(Q)
+        if free is not None and wide_tree is not None:       # a branch may start along the line of its trunk
+            far, k = wide_tree.query(Q)
+            free = free & (far > on_line[k, 3])
         hidden = False
         if free is not None and not free.all():   # the part of a branch that lies in its trunk shows the trunk
             hidden = (free & ina).sum() < 3
@@ -100,15 +111,15 @@ def measure(V, trunks, g, sn, log):
         zz = np.nanstd(V[tuple(np.clip(Q[m] + d[m][:, 0] * R[-1], 0, SH - 1).astype(int).T)])
         flat = s['D'] / 2 if hidden else max(wide, np.nan_to_num(r_all)) if wide else None
         if not hidden:
-            sites.append((q, Q, np.nonzero(m)[0][::max(1, min(5, m.sum() // 5))], 2 * wide if wide else max(2 * np.nan_to_num(r_all, nan=RG), s['D'])))
+            sites.append((q, Q, np.nonzero(m)[0][::max(1 if wide else 3, min(5, m.sum() // 5))], 2 * wide if wide else max(2 * np.nan_to_num(r_all, nan=RG), s['D']), wide))
         out.append(dict(r=flat or r_all, flat=bool(flat), n=int(m.sum()), core=core, bg=bg, st=np.nanpercentile(st, [10, 25, 50, 75, 90]) if ok.sum() > 1 else np.full(5, r_all),
                         inside=float(ina.mean()), snr=(core - bg) / max(zz, 1e-3)))
     with ThreadPoolExecutor(4) as ex:
-        C = list(ex.map(lambda x: lumen.cuts(V, *x[1:]), sites))
+        C = list(ex.map(lambda x: lumen.cuts(V, *x[1:4]), sites))
     smear = lumen.blur([c for c in C if len(c)])
     ratio = []
-    for (q, _, at, _), c in zip(sites, C):
-        if len(c) < max(2, .3 * len(at)):
+    for (q, _, at, _, wide), c in zip(sites, C):
+        if len(c) < max(2 if wide else 3, .3 * len(at)):     # two cuts of a short vessel may show the junction beside it
             continue
         r0, r = out[q]['r'], float(np.median(lumen.diameters(c, smear))) / 2
         k = 1. if out[q]['flat'] else np.clip((2 * r - AREA[0]) / (AREA[1] - AREA[0]), 0, 1)
