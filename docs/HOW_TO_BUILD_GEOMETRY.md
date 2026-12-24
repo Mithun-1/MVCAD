@@ -369,7 +369,7 @@ holds several at a time, `seg_<id>.png` one vessel. Look at every one. What to l
 - An opening must show its vessel's lumen reaching the face. Where the image ends before the face, the lumen must reach
   the image's edge.
 
-The numbers in `index.json` (share of the line on bright pixels, contrast against the tissue around it, short face
+The numbers in `index.json` (share of the line on pixels that are bright for their depth, contrast against the tissue around it, short face
 branches, free ends) only choose the order. A vessel with good numbers can still be wrong, so look at all of them.
 A decision follows its vessel through rebuilds while the vessel stays where it is (middle within 3 µm, length within
 20 %); a vessel that changed is shown again. `status` lists the review until every vessel of the latest stage is

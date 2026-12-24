@@ -27,11 +27,13 @@ undo the review. `remove` also writes a whole-vessel delete into edits/NN_slice_
 rebuild from 03); `correct` only records: make the edit yourself and name it in the note.
 
 The numbers in index.json, for choosing what to look at first (--only suspect):
-* on_lumen: share of the centerline over pixels at or above the stack's vessel threshold, at its own depth.
+* on_lumen: share of the centerline over bright pixels at its own depth. Bright is judged locally: halfway from the
+  tissue around the vessel (a ring 3 to 6 um outside its wall) to the vessels of that slice (its 99.5th percentile),
+  so dim deep layers are judged against their own brightness.
 * contrast: mean brightness on the centerline minus the median of a ring 3 to 6 um outside its wall (0-255).
 * face_end_in_image: for an opening, whether the last centerline point inside the image is on a bright pixel.
-* doubtful: short vessels from a junction to a face (under 25 um), on_lumen under 0.6, a free end, or an opening
-  with no bright pixel where it leaves the image.
+* doubtful: short branches to a face (under 25 um), other very short vessels (under 8 um or twice their width),
+  on_lumen under 0.6, a free end, or an opening with no bright pixel where it leaves the image.
 """
 from __future__ import annotations
 
@@ -53,6 +55,7 @@ SHORT_FACE_UM = 25.0
 MATCH_MID_UM = 3.0
 MATCH_LENGTH = 0.2
 PIECE_UM = 80.0
+MIN_STEP = 8.0   # 0-255: a vessel is at least this much brighter than the tissue around it
 COLORS = {'vessel': (255, 214, 10), 'other': (90, 170, 255), 'junction': (80, 220, 120), 'opening': (60, 150, 255),
           'free': (255, 80, 80), 'text': (235, 235, 235), 'muted': (150, 150, 150)}
 
@@ -92,6 +95,9 @@ def load_stack(case):
         raise SystemExit('No reference/stack/stack.json: run step 01 (it writes the source slices for the viewer).')
     from PIL import Image
     S = np.stack([np.asarray(Image.open(folder / f).convert('L')) for f in meta['files']])
+    # how bright the vessels are at each depth: deep slices are often much dimmer, so one threshold does not fit all
+    step = max(1, int(math.sqrt(S.shape[1] * S.shape[2] / 40000)))
+    meta['_vessel_level'] = np.percentile(S[:, ::step, ::step].reshape(len(S), -1), 99.5, axis=1).astype(float)
     return S, meta
 
 
@@ -183,7 +189,7 @@ def measure_and_draw(G, S, meta, s, draw=True):
     c0, r0, c1, r1 = max(c0, 0), max(r0, 0), min(c1, W), min(r1, H)
     z_lo = int(max(0, math.floor(C[:, 2].min() - pad_um / G.dz)))
     z_hi = int(min(nz, math.ceil(C[:, 2].max() + pad_um / G.dz) + 1))
-    thr = float(meta.get('threshold', 128))
+    level = meta.get('_vessel_level')
     if c1 - c0 < 2 or r1 - r0 < 2 or z_hi - z_lo < 1:
         info.update(on_lumen=None, contrast=None, outside_image=True)
         return info, None
@@ -198,12 +204,18 @@ def measure_and_draw(G, S, meta, s, draw=True):
     inside = (D[:, 0] >= 0) & (D[:, 0] <= W - 1) & (D[:, 1] >= 0) & (D[:, 1] <= H - 1) & (D[:, 2] > -0.5) & (D[:, 2] < nz - 0.5)
     on = None
     contrast = None
+    bg = 0.0
     if inside.any():
         Di = np.round(D[inside]).astype(int)
-        v = S[np.clip(Di[:, 2], 0, nz - 1), np.clip(Di[:, 1], 0, H - 1), np.clip(Di[:, 0], 0, W - 1)].astype(float)
-        on = float((v >= thr).mean())
+        zi = np.clip(Di[:, 2], 0, nz - 1)
+        v = S[zi, np.clip(Di[:, 1], 0, H - 1), np.clip(Di[:, 0], 0, W - 1)].astype(float)
         ring = top[(dist >= d_um / 2 + 3) & (dist <= d_um / 2 + 6)]
-        contrast = float(v.mean() - (np.median(ring) if ring.size else 0))
+        bg = float(np.median(ring)) if ring.size else 0.0
+        contrast = float(v.mean() - bg)
+        # "bright" is judged locally: halfway from the tissue around this vessel to the vessels of the same slice
+        peak = np.maximum(level[zi] if level is not None else 255.0, bg + 2 * MIN_STEP)
+        t = bg + 0.5 * (peak - bg)
+        on = float((v >= t).mean())
     info.update(on_lumen=None if on is None else round(on, 3), contrast=None if contrast is None else round(contrast, 1),
                 outside_image=not inside.any())
     # an opening: is the vessel still bright where it leaves the image?
@@ -215,12 +227,16 @@ def measure_and_draw(G, S, meta, s, draw=True):
         last = next((D[k] for k in order if inside[k]), None)
         if last is not None:
             q = np.round(last).astype(int)
-            win = S[int(np.clip(q[2], 0, nz - 1)), max(q[1] - 1, 0):q[1] + 2, max(q[0] - 1, 0):q[0] + 2]
-            face.append(bool(win.size and win.max() >= thr))
+            z = int(np.clip(q[2], 0, nz - 1))
+            win = S[z, max(q[1] - 1, 0):q[1] + 2, max(q[0] - 1, 0):q[0] + 2]
+            peak = max(level[z] if level is not None else 255.0, bg + 2 * MIN_STEP)
+            face.append(bool(win.size and win.max() >= bg + 0.5 * (peak - bg)))
     info['face_end_in_image'] = face or None
     reasons = []
-    if 'opening' in info['ends'] and 'junction' in info['ends'] and info['length_um'] < SHORT_FACE_UM:
-        reasons.append(f'short branch from a junction to a face ({info["length_um"]:.0f} um)')
+    if 'opening' in info['ends'] and info['ends'] != ['opening', 'opening'] and info['length_um'] < SHORT_FACE_UM:
+        reasons.append(f'short branch to a face ({info["length_um"]:.1f} um)')
+    elif info['length_um'] < max(8.0, 2 * d_um):
+        reasons.append(f'very short ({info["length_um"]:.1f} um for {d_um:.1f} um wide)')
     if on is not None and on < 0.6:
         reasons.append(f'only {on:.0%} of it on bright pixels')
     if 'free' in info['ends']:
