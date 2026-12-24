@@ -17,11 +17,11 @@ body {
   --ink: #1b1e20;
   --muted: #565e62;
   --icon: #40474b;
-  --accent: #0b8a4b;
+  --accent: #9b1c22; /* dark red */
   --accent-ink: #ffffff; /* text on the accent */
-  --accent-text: #07703c; /* accent-coloured text */
-  --selected: #cfe9db;
-  --selected-text: #07592f;
+  --accent-text: #8a1a1f; /* accent-coloured text */
+  --selected: #f1d5d6;
+  --selected-text: #6d1015;
   --in-vivo: #2aa866;
   --badge: #b85a06;
   --badge-ink: #ffffff;
@@ -54,11 +54,11 @@ body.theme-dark {
   --ink: #e6e8e9;
   --muted: #a0a6ab;
   --icon: #b9bec2;
-  --accent: #3ddc84;
-  --accent-ink: #06210f;
-  --accent-text: #5fe49a;
-  --selected: #173b2a;
-  --selected-text: #8df0b8;
+  --accent: #b3262e; /* dark red */
+  --accent-ink: #ffffff;
+  --accent-text: #e8737a;
+  --selected: #3e1a1d;
+  --selected-text: #f4aab0;
   --in-vivo: #3ddc84;
   --badge: #ffa24a;
   --badge-ink: #1a1205;
@@ -185,6 +185,55 @@ input[type='range']::-moz-range-thumb {
 }
 input[type='range']:disabled {
   opacity: 0.45;
+}
+/* ‹ › one step, « » ten steps, on both sides of every slider (js/steppers.js) */
+.range-steps {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-width: 0;
+}
+.range-steps input[type='range'],
+.plot-slider .range-steps input[type='range'] {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 24px;
+  margin: 0 2px;
+}
+.step-button {
+  flex: none;
+  width: 15px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font: 600 13px/18px system-ui, sans-serif;
+  cursor: pointer;
+  user-select: none;
+}
+.step-button.big {
+  width: 17px;
+  letter-spacing: -1px;
+}
+.step-button:hover {
+  background: var(--edge);
+  color: var(--ink);
+}
+.step-button:active {
+  color: var(--accent);
+}
+.range-steps:has(input:disabled) .step-button {
+  opacity: 0.4;
+  pointer-events: none;
+}
+.slice-controls .range-steps input[type='range'] {
+  flex: none;
+  width: 70px;
+}
+.slice-controls .step-button {
+  color: #b9bec2;
 }
 code {
   font: 0.92em ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
@@ -487,7 +536,8 @@ code {
 .plot-group + .plot-group {
   margin-top: 5px;
 }
-.plot-group .plot-field {
+.plot-group .plot-field,
+.plot-group .plot-slider {
   align-self: stretch;
 }
 /* the agent's message board */
@@ -581,6 +631,21 @@ code {
 }
 .plot-slider.off {
   opacity: 0.5;
+}
+/* with step buttons the bar gets a row of its own: name and value above it */
+.plot-slider:has(.range-steps) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: 'name value' 'bar bar';
+  row-gap: 1px;
+}
+.plot-slider:has(.range-steps) > label {
+  grid-area: name;
+}
+.plot-slider:has(.range-steps) > output {
+  grid-area: value;
+}
+.plot-slider > .range-steps {
+  grid-area: bar;
 }
 .section-tools {
   display: grid;
@@ -1129,7 +1194,7 @@ code {
   font-size: 12px;
   color: var(--muted);
 }
-.comment-head > span:nth-child(2) {
+.comment-head > .flag-where {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1138,6 +1203,56 @@ code {
 .comment-head .when {
   margin-left: auto;
   white-space: nowrap;
+}
+.flag-number {
+  flex: none;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.flag-status.needs {
+  color: var(--accent-text);
+}
+/* resolve without opening the flag (js/app.js checkButton) */
+.flag-check {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: -2px -2px -2px 0;
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  color: var(--muted);
+  background: transparent;
+}
+.flag-check:hover {
+  border-color: #6fcf97;
+  color: #6fcf97;
+}
+.flag-check.on {
+  border-color: #6fcf97;
+  background: #6fcf97;
+  color: #101416;
+}
+.flag-check.on:hover {
+  filter: brightness(0.9);
+}
+.flag-ref {
+  display: inline;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--accent-text);
+  background: none;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.segmented .filter-count:not(:empty) {
+  margin-left: 3px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
 }
 .comment-text,
 .reply {
@@ -1538,4 +1653,21 @@ body.theme-dark .theme-toggle .icon-sun {
 }
 .toast.error {
   background: var(--bad);
+}
+/* the Flags heading carries four filters: they go below the title when the panel is narrow */
+#panel-flags .panel-heading {
+  height: auto;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+#comment-filter {
+  flex: 1 1 100%;
+  display: flex;
+}
+#comment-filter button {
+  flex: 1 1 auto;
+  padding: 0 3px;
+  white-space: nowrap;
 }
