@@ -1,0 +1,30 @@
+"""The audit's own edits never part a place where wide vessels meet; a human's edit does what it says."""
+import unittest
+
+import numpy as np
+from scipy import ndimage as ndi
+
+from pipeline import edits as ed
+from pipeline import netgraph as ng
+
+
+class WideJunction(unittest.TestCase):
+    def cross(self, r):
+        """four vessels of radius r that meet at (30, 60, 60)"""
+        z, y, x = np.mgrid[:60, :120, :120]
+        M = ((z - 30) ** 2 + (y - 60) ** 2 <= r * r) | ((z - 30) ** 2 + (x - 60) ** 2 <= r * r)
+        ng.configure(M.shape)
+        N = {0: (30, 60, 60), 1: (30, 60, 0), 2: (30, 60, 119), 3: (30, 0, 60), 4: (30, 119, 60)}
+        G = ng.Net(N, [(0, k, np.linspace(N[0], N[k], 60)) for k in (1, 2, 3, 4)])
+        return G, ndi.distance_transform_edt(np.pad(M, 1, mode='edge'))[1:-1, 1:-1, 1:-1], M.astype(np.float32)
+
+    def test_only_the_audit_leaves_wide_vessels_together(self):
+        for r, src, parted in ((6, '20_audit_r1.json', 0), (2.5, '20_audit_r1.json', 1), (6, '31_review_r1.json', 1)):
+            G, edt, image = self.cross(r)
+            G, n, failed = ed.apply(G, [(src, dict(op='dissolve', at=[30, 60, 60], r=6., lmax=11.))], edt, image, lambda *a: None)
+            self.assertEqual((n, len(failed)), (parted, 1 - parted), (r, src))
+            self.assertEqual(max(G.deg(k) for k in G.N), 2 if parted else 4)
+
+
+if __name__ == '__main__':
+    unittest.main()

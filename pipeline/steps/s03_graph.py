@@ -16,6 +16,7 @@ from collections import Counter
 
 import networkx as nx
 import numpy as np
+from scipy.spatial import cKDTree
 
 from .. import bridge as br
 from .. import edits as ed
@@ -61,6 +62,19 @@ def start_graph(case, edt, image, joining, log):
     return ng.Net.from_dict(d), d['joins'], axis
 
 
+def wide_lost(cuts, axis, image, bright=.25):
+    """removed dead ends that follow a wide bright vessel: such a vessel does not end in the tissue"""
+    A = axis[axis[:, 3] > wide.WIDE_END] if len(axis) else axis
+    if not len(A):
+        return []
+    T, top, out = cKDTree(A[:, :3]), np.array(image.shape) - 1, []
+    for P in cuts:
+        if plen(P) > 15 and (T.query(P)[0] < 2.5).mean() > .6:
+            if np.median(image[tuple(np.clip(np.round(P).astype(int), 0, top).T)]) > bright:
+                out.append((round(plen(P)), [P[0], P[-1]]))
+    return sorted(out, key=lambda x: -x[0])
+
+
 def run(case: Case, args=None):
     log = Log(case, ID)
     fr = case.frame()
@@ -75,6 +89,9 @@ def run(case: Case, args=None):
         G, napplied, failed = ed.apply(G, E, edt, image, log)
         G = ng.simplify(G, edt, log)
         G, ex, cuts = ng.prune(G, edt, log, axis=axis)
+        lost = wide_lost(cuts, axis, image)
+        if lost:
+            log('LOOK: bright wide vessels among the removed dead ends (um, from, to):', [(L, *fr.to_model(np.array(e)).round(0).tolist()) for L, e in lost])
         H = nx.Graph((a, b) for a, b, _ in G.E.values())
         comps = sorted((len(c) for c in nx.connected_components(H)), reverse=True)
         deg = Counter(G.deg(n) for n in G.N)

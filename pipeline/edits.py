@@ -259,6 +259,33 @@ def dissolve(G, E, log):
     return True
 
 
+WIDE = 8.             # um; the audit takes apart no junction of three vessels as wide as this
+
+
+def _width(G, e, n=None):
+    """diameter by wall distance of edge e, from its end n on (4 to 20 um) or along all of it"""
+    a, _, P = G.E[e]
+    if n is not None:
+        P = P if a == n else P[::-1]
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        k = (s >= 4) & (s <= 20)
+        P = P[k] if k.any() else P
+    return 2 * float(np.median(_EDT[tuple(np.clip(np.round(P), 0, ng.SHAPE - 1).astype(int).T)]))
+
+
+def _wide_junction(G, E):
+    """would the audit's edit E part vessels where three or more wide ones meet, or cut a wide one? Capillaries cross by chance,
+    but large veins that lie in one lumen join there, and parting them leaves a whole vein without an end"""
+    if E['op'] == 'cut':
+        return _width(G, _nearest_link(G, E['ends'])[1]) >= WIDE
+    if E['op'] not in ('dissolve', 'uncross'):
+        return False
+    at = np.mean(E['ends'], 0) if 'ends' in E else np.array(E['at'], float)
+    c = [n for n in G.N if G.deg(n) >= 3 and np.linalg.norm(G.N[n] - at) < E.get('r', 8.)]
+    arms = [(e, n) for n in c for e in set(G.adj[n]) if not (G.E[e][0] in c and G.E[e][1] in c)]
+    return sum(_width(G, e, n) >= WIDE for e, n in arms) >= 3
+
+
 def _nearest_link(G, ends):
     pa, pb = np.array(ends, float)
     best = (1e9, None)
@@ -315,7 +342,10 @@ def apply(G, edits, edt, image_vol, log=print):
         try:
             op = E['op']
             ok = True
-            if op == 'delete':
+            if '_audit' in src and _wide_junction(G, E):
+                log('  %s: wide vessels meet here, left alone' % op, np.round(E.get('at', E.get('ends')), 1).tolist(), src)
+                ok = False
+            elif op == 'delete':
                 d, e, _ = nearest(G, np.array(E['at'], float))
                 if d > 10:
                     log('  delete: nothing near', np.round(E['at'], 1).tolist(), src)
