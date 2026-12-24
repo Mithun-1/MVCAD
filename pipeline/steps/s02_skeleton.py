@@ -2,7 +2,8 @@
 
     python -m pipeline.steps.s02_skeleton CASE
 
-The soft mask is upsampled 2x, smoothed by 0.7 um (wall bumps), thresholded at 0.5, holes filled and 2-voxel gaps
+The soft mask is upsampled 2x, smoothed by --smooth um (default 1.0: wall bumps; 0.7 left 724 bump branches on
+one in vivo scan against 441), thresholded at 0.5, holes filled and 2-voxel gaps
 closed; pieces under 200 um3 go. Writes work/skel_raw.npz and stage 02_skeleton (raw centerlines).
 Safety net: 3D thinning (Lee) can delete a whole branch whose cross-section is the same along it (seen on synthetic
 masks: a perfectly straight, axis-aligned tube). If mask parts thicker than 1.5 um lie farther than r + 2.5 um from
@@ -23,6 +24,7 @@ U = 2
 
 
 def add_args(ap):
+    ap.add_argument('--smooth', type=float, default=1.0, help='smoothing before thinning, um (sigma)')
     pass
 
 
@@ -46,29 +48,33 @@ def lost_parts(sk, mask, edt, margin=2.5, min_vox=60):
     return [int(v) for v, m in zip(sz, mx) if v >= min_vox and m >= 1.5]
 
 
+def tube(soft, smooth=1.0, dither=0.0):
+    """the mask thinning works on: soft mask upsampled U x, smoothed by `smooth` um (sigma), thresholded at 0.5
+    (with a +-dither noise), holes filled, 2-voxel gaps closed, pieces under 200 um3 dropped. Returns (tube, parts)."""
+    from skimage.morphology import ball
+    sm = ndi.gaussian_filter(ndi.zoom(soft, U, order=1), U * smooth)
+    t = sm >= 0.5 if not dither else sm + dither * np.random.default_rng(0).uniform(-1, 1, sm.shape).astype(np.float32) >= 0.5
+    del sm
+    t = ndi.binary_fill_holes(t)
+    t = ndi.binary_closing(t, ball(2)) | t
+    lab, n = ndi.label(t)
+    k = np.bincount(lab.ravel()) >= 200 * U ** 3
+    k[0] = False
+    return k[lab], int(k.sum())
+
+
 def run(case: Case, args=None):
-    from skimage.morphology import ball, skeletonize
+    from skimage.morphology import skeletonize
     log = Log(case, ID)
     fr = case.frame()
     with mc.stage(case.dir, ID, TITLE) as st:
         V = load_volume(case, 'soft')
-        up = ndi.zoom(V, U, order=1)                    # soft mask on a 0.5 um raster
-        del V
-        sm = ndi.gaussian_filter(up, 1.4)               # smooth wall bumps (0.7 um)
-        del up
+        smooth = getattr(args, 'smooth', 1.0)
 
         def thin(dither=0.0):
-            tube = sm >= 0.5 if not dither else sm + dither * np.random.default_rng(0).uniform(-1, 1, sm.shape).astype(np.float32) >= 0.5
-            tube = ndi.binary_fill_holes(tube)
-            tube = ndi.binary_closing(tube, ball(2)) | tube
-            lab, n = ndi.label(tube)
-            sz = np.bincount(lab.ravel())
-            k = sz >= 200 * U ** 3
-            k[0] = False
-            tube = k[lab]
-            del lab
-            log('tube voxels', int(tube.sum()), 'parts', int(k.sum()))
-            return skeletonize(tube)
+            t, parts = tube(V, smooth, dither)
+            log('tube voxels', int(t.sum()), 'parts', parts)
+            return skeletonize(t)
         sk = thin()
         log('skeleton voxels', int(sk.sum()))
         mask, edt = load_volume(case, 'mask', 'edt')
@@ -80,6 +86,7 @@ def run(case: Case, args=None):
             log('dithered: lost %d parts (%d um3)' % (len(lost2), sum(lost2)))
             if sum(lost2) < sum(lost):
                 sk, lost = sk2, lost2
+        del V
         st.stats(lost_mask_parts=len(lost))
         nodes, edges = ng.skel_graph(sk)
         nodes = {k: (v + .5) / U - .5 for k, v in nodes.items()}
