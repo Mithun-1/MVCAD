@@ -14,6 +14,10 @@ vessels at different depths (a straight line = two vessels within about 45 deg o
                 straight through); flagged when the arms pair into straight lines, or 3+ junctions, or the mask is
                 1.4x wider than the widest vessel                                          -> dissolve (or, when the
                 smaller branch is a short vessel < 80 um that only runs to a face, cutbranch)
+  depth link without signal: a link between two junctions running mostly along depth, shorter than 2 D + 6 image
+                steps, whose own stretch (past both end radii) shows a vessel ridge over less than 60 % of it in the
+                raw image (pipeline/openings.py): two vessels at different depths joined through the blur, whatever
+                the other vessels do                                                                -> cut the link
 Reported, not edited: depth bridges and steep branches, junctions of 4+ vessels, split-merge-split places along the
 first flow, and mask pieces the graph does not cover ("missed").
 Writes work/audit.json, edits/audit_proposed.json (not applied: names not starting with a digit are not edits),
@@ -47,8 +51,9 @@ def add_args(ap):
 
 
 class Audit:
-    def __init__(self, sn: SegNet, mask, edt, Q=None):
+    def __init__(self, sn: SegNet, mask, edt, Q=None, image=None, px=1.0, dz=1.0):
         self.sn, self.M, self.E, self.Q = sn, mask, edt, Q
+        self.I, self.px, self.dz = image, px, dz
         self.S, self.at, self.X, self.cls, self.op = sn.S, sn.at, sn.X, sn.cls, sn.open
         self.SH = np.array(mask.shape)
 
@@ -130,6 +135,30 @@ class Audit:
                               Da=round(Da, 1), Db=round(Db, 1), D=round(s['D'], 1), cls=str(cls[q]), cross=bool(ok), segs=[q]))
             if ok:
                 edits.append(dict(op='cut', ends=[X[a].round(1).tolist(), X[b].round(1).tolist()], why='H crossing bridge, seg %d' % q))
+        # depth links with no signal of their own (any shape around them): needs the raw image
+        if self.I is not None:
+            from ..openings import contrast, link_signal
+            done = {c['seg'] for c in calls if c['kind'] == 'H' and c['cross']}
+            res = max(1.0, self.px, self.dz)
+            for q, s in enumerate(S):
+                a, b = s['a'], s['b']
+                if q in done or a in op or b in op or len(at[a]) < 3 or len(at[b]) < 3 or a == b:
+                    continue
+                P = s['P']
+                ch = np.linalg.norm(P[-1] - P[0])
+                if s['L'] >= 2 * s['D'] + 6 * res or abs(P[-1, 0] - P[0, 0]) < .5 * max(ch, 1e-9):
+                    continue
+                nb = [r for n in (a, b) for r in at[n] if r != q]
+                ref = float(np.median([np.median(contrast(self.I, S[r]['P'][::2], max(S[r]['D'] / 2, 1.5), res)) for r in nb]))
+                ra = max(S[r]['D'] / 2 for r in at[a] if r != q)
+                rb = max(S[r]['D'] / 2 for r in at[b] if r != q)
+                share = link_signal(P, self.I, s['D'] / 2, ra, rb, self.px, self.dz, ref=ref)
+                if share < .6:
+                    mid = P[len(P) // 2]
+                    calls.append(dict(kind='H', seg=q, L=round(s['L'], 1), at=mid.round(1).tolist(), signal=round(share, 2), D=round(s['D'], 1),
+                                      cls=str(cls[q]), cross=True, why='no signal along the link', segs=[q]))
+                    edits.append(dict(op='cut', ends=[X[a].round(1).tolist(), X[b].round(1).tolist()],
+                                      why='depth link without signal (%.0f%% ridge), seg %d' % (100 * share, q)))
         hcut = {c['seg'] for c in calls if c['kind'] == 'H' and c['cross']}
         for n, qs in at.items():
             if len(qs) < 4 or n in op:
@@ -395,9 +424,9 @@ def run(case: Case, args=None):
     accept = getattr(args, 'accept', False)
     with mc.stage(case.dir, ID, TITLE) as st:
         sn = SegNet.load(case.w('seg.npz'))
-        mask, edt = load_volume(case, 'mask', 'edt')
+        mask, edt, image = load_volume(case, 'mask', 'edt', 'image')
         Q = load(case.w('flow.npz'))['Q'] if case.w('flow.npz').exists() else None
-        A = Audit(sn, mask, edt, Q)
+        A = Audit(sn, mask, edt, Q, image.astype(np.float32), fr.px, fr.dz)
         cross, e1 = A.cross()
         busy = {q for c in cross if c['cross'] for q in c['segs']}
         xl, e2 = A.xlink(busy)
