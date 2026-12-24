@@ -1843,8 +1843,12 @@ function applyView(view) {
   showViewNotes(view);
   setPage(page, { keepView: true });
   if (view.camera?.target && view.camera?.position) {
-    right.setCamera(view.camera);
-    left.setCamera(view.camera);
+    // the distance says how much to show: the cameras have no perspective, so it does not zoom by itself
+    const { position: p, target: t, height, zoom } = view.camera;
+    const camera = height > 0 || zoom > 0 ? view.camera : { ...view.camera, height: Math.max(30, 1.5 * Math.hypot(p[0] - t[0], p[1] - t[1], p[2] - t[2])) };
+    right.setCamera(camera);
+    left.setCamera(camera);
+    firstFit = false; // opened by a link: keep this place, not the whole box
   } else if (view.id === 'overview') fitAll('iso');
   else if (view.id === 'section') right.view({ x: 'right', y: 'front', z: 'top' }[state.section.axis]);
   else if (state.highlight.segments.size && page !== 'slice') {
