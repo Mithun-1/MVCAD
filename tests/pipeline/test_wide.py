@@ -77,6 +77,19 @@ class WideTest(unittest.TestCase):
         G, edt, image = self.slipped(.15)
         self.assertEqual(wide.join_ends(G, edt, image, lambda *a: None), 0)
 
+    def test_the_glow_of_a_vein_in_the_next_section_gets_no_line(self):
+        """the glow lies straight behind the vein in depth, as wide as the vein and a tenth as bright"""
+        z, y, x = np.mgrid[:80, :60, :120]
+        vein, glow = [((z - c) / 9) ** 2 + ((y - 30) / 9) ** 2 <= 1 for c in (25, 55)]
+        ng.configure(vein.shape)
+        edt = ndi.distance_transform_edt(np.pad(vein | glow, 1, mode='edge'))[1:-1, 1:-1, 1:-1].astype(np.float32)
+        N = {0: (25, 30, 0), 1: (25, 30, 119), 2: (55, 30, 0), 3: (55, 30, 119)}
+        for dim, left in ((.1, 1), (.6, 2)):
+            G = wide.retrace(ng.Net(N, [(0, 1, line(N[0], N[1])), (2, 3, line(N[2], N[3]))]), edt, lambda *a: None)
+            wide.drop_glow(G, (vein + dim * glow).astype(np.float32), lambda *a: None)
+            self.assertEqual(len(G.E), left)
+        self.assertGreater(len(G.axis), 200)
+
     def test_a_corner_of_the_lumen_behind_a_slit_gets_no_line(self):
         """beside the end of the line such a line would bend it back, and the vein would be taken for a dead end"""
         z, y, x = np.mgrid[:60, :60, :160]

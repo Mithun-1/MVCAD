@@ -20,13 +20,14 @@ from . import netgraph as ng
 from .common import plen, resample
 from .geometry_core import sections
 
-VERSION = 15         # of the lines this makes; step 03 keeps its start graph until it changes
+VERSION = 16         # of the lines this makes; step 03 keeps its start graph until it changes
 CORE = 3.5          # um, wall distance: vessels over about 7 um across. At 5 the ladders of thinner ones all ran into one point
 LOW = 2.5           # um, down to this wall distance the lumen of such a vessel is followed, so its line does not stop short
 MIN_CORE = 200      # voxels; a smaller core is a junction blob, not a vessel
 BROAD = 60.         # um to the side that one line can stand for, in a vessel that is pressed flat (up to 100 um wide)
 OWN = 6             # um that a branch must run outside the vessel it leaves, or it is a corner of that vessel's lumen
 SLIP, DIM = 25., .35  # um that wide vessels may shift between two sections; brightness of an end against what it is joined to
+GHOST = .25, 35       # a wide line this dim against what lies up to so many um before or behind it in depth is that vessel's glow
 WIDE_END = 4.       # um, radius from which on a loose end counts as that of a wide vessel
 RIM = 12.           # um from the middle part of a flat vessel within which old lines in its plane are part of its rim
 WALL = 1.5          # um outside the lumen that still count as inside
@@ -390,6 +391,35 @@ def retrace(G, edt, log=print):
     log('wide vessels traced again: %d pieces, %.2f mm of centerline (%.2f mm before), %d branches joined to them'
         % (len(kept), wide_mm, old_mm / 1000, len(loose)))
     return H
+
+
+def drop_glow(G, image, log=print):
+    """take out the wide lines that follow the glow of a bright vessel. Every 50 um a section is cut off and imaged on its own,
+    and the glow of a bright vessel under the cut shows in the next section: as wide as the vessel, straight before or behind it in
+    depth, and a tenth as bright, dimmer than a capillary. A real vessel over 7 um is about as bright as its neighbours.
+    Capillaries that crossed the glow lose their piece in it; the gap joining that follows finds it again. Changes G and G.axis"""
+    A = np.asarray(getattr(G, 'axis', np.zeros((0, 6))), float)
+    if not len(A):
+        return 0
+    T = cKDTree(A[:, :3])
+    top = np.array(image.shape) - 1
+    gone, mm = [], 0.
+    for e, (_, _, P) in G.E.items():
+        if plen(P) < 10 or (T.query(P)[0] < 2.5).mean() < .6:
+            continue
+        Q = np.clip(np.round(resample(P, 4.)).astype(int), 0, top)
+        own = np.median([float(image[tuple(q)]) for q in Q])
+        lo, hi = np.maximum(Q - (GHOST[1], 3, 3), 0), Q + (GHOST[1] + 1, 4, 4)
+        if own < GHOST[0] * np.median([float(np.max(image[a[0]:b[0], a[1]:b[1], a[2]:b[2]])) for a, b in zip(lo, hi)]):
+            gone.append(e)
+            mm += plen(P) / 1000
+    if gone:
+        glow = cKDTree(np.vstack([resample(G.E[e][2], 1.) for e in gone]))
+        G.axis = A[glow.query(A[:, :3])[0] > 2.5]
+        G.drop(gone)
+        G.merge2()
+    log('lines in the glow of bright vessels dropped %d, %.2f mm' % (len(gone), mm))
+    return len(gone)
 
 
 def join_ends(G, edt, image, log=print):

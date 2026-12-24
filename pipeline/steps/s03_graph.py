@@ -50,6 +50,8 @@ def start_graph(case, edt, image, joining, log):
         axis = getattr(G, 'axis', axis)
         G = ng.simplify(G, edt, log)
         G.axis = axis
+        wide.drop_glow(G, image, log)
+        axis = G.axis
         nwide = wide.join_ends(G, edt, image, log)
         joins = br.bridge(G, edt, image, np.load(case.w('mask.npy'), mmap_mode='r'), log)
         save(case.w('joins.npz'), dict(paths=[P for P, _ in joins] or [np.zeros((0, 3))], signal=np.array([s for _, s in joins])))
@@ -72,7 +74,7 @@ def run(case: Case, args=None):
         log('edit files', [f.name for f in files], 'edits', len(E))
         G, napplied, failed = ed.apply(G, E, edt, image, log)
         G = ng.simplify(G, edt, log)
-        G, ex, cuts = ng.prune(G, edt, log)
+        G, ex, cuts = ng.prune(G, edt, log, axis=axis)
         H = nx.Graph((a, b) for a, b, _ in G.E.values())
         comps = sorted((len(c) for c in nx.connected_components(H)), reverse=True)
         deg = Counter(G.deg(n) for n in G.N)

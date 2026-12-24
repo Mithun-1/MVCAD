@@ -28,7 +28,7 @@ from . import netgraph as ng
 from . import vesselmask as vm
 from .common import plen, resample
 
-VERSION = 4            # raise it when the result changes: step 03 keeps the joined graph
+VERSION = 5            # raise it when the result changes: step 03 keeps the joined graph
 REACH = 20.0
 REACH_LONG, LONG = 35.0, 30.0   # the last round looks farther ahead, but only from vessels at least LONG um long
 MIN_SIGNAL = 5.0
@@ -38,7 +38,7 @@ PAD = 6
 
 
 def loose_ends(G, edt):
-    """[(node, edge, polyline starting at the end)] of the free ends that do not leave through a face"""
+    """[(node, edge, polyline starting at the end)] of the free ends that do not reach a face"""
     top = ng.SHAPE - 1
     out = []
     for n in G.N:
@@ -48,7 +48,8 @@ def loose_ends(G, edt):
         a, _, P = G.E[e]
         Q = P if a == n else P[::-1]
         r = float(edt[tuple(np.clip(np.round(Q[len(Q) // 2]).astype(int), 0, top))])
-        if not ng.exit_face(Q, r):
+        f = ng.exit_face(Q, r)
+        if not f or not ng.reaches(resample(Q, 1.), f, edt):       # near the border, but it may go on to a vessel beside it
             out.append((n, e, Q))
     return out
 

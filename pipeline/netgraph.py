@@ -215,26 +215,88 @@ def simplify(G, edt, log=print):
     return G
 
 
-def prune(G, edt, log=print, min_piece_um=60.0):
+STUB = 25.            # um; a branch up to this long counts as an opening only when the image shows it reaching the border
+
+
+def reaches(Q, face, edt):
+    """does the vessel go on inside the mask from its free end Q[0] to the image border, straight on or square to the face?"""
+    d, out = faces(Q[0])[face], np.array(NORM[face], float)
+    best = 0.
+    for t in (endtan(Q), out):
+        c = float(t @ out)
+        if c > .2:
+            k = np.arange(int(np.ceil(max(d, 0) / c)) + 1)
+            X = np.clip(np.round(Q[0] + k[:, None] * t).astype(int), 0, SHAPE - 1)
+            best = max(best, float((np.asarray(edt[tuple(X.T)]) > 0).mean()))
+    return best >= .8
+
+
+def prune(G, edt, log=print, min_piece_um=60.0, axis=None):
     """Remove dead ends (free ends that do not leave through a face) until none is left, then pieces with fewer
-    than 2 openings or under min_piece_um. Returns G, exits {node: face}, removed polylines."""
+    than 2 openings or under min_piece_um. A bump in the wall of a vessel gets a little branch when the mask is thinned, and near the
+    border such a branch is no opening. axis: lines of the wide vessels (wide.py); one that reaches the border inside a dead end
+    ends there, and what hangs on behind goes. Returns G, exits {node: face}, removed polylines."""
     R = lambda p: float(edt[tuple(np.clip(np.round(p).astype(int), 0, SHAPE - 1))])
     cut = 0.
     cuts = []
+    bumps = shown = 0
+    A = np.asarray(axis, float).reshape(-1, 6) if axis is not None else np.zeros((0, 6))
+    A = A[A[:, 3] > 3.5]
+    T = cKDTree(A[:, :3]) if len(A) else None
+
+    def opening(e, a, b, n):
+        """face of the free end n of edge e, or None"""
+        P = G.E[e][2]
+        Q = P if a == n else P[::-1]
+        f = exit_face(Q, R(Q[len(Q) // 2]))
+        o = b if a == n else a
+        if f and plen(P) < STUB and G.deg(o) >= 3 and (plen(P) < R(G.N[o]) + 5 or not reaches(resample(Q, 1.), f, edt)):
+            return 'bump'
+        return f
+
+    def cut_back(e, a, b, n):
+        """shorten the dead end e to the place where a wide vessel in it reaches the border"""
+        P = G.E[e][2]
+        Q = P if a == n else P[::-1]
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
+        on = np.nonzero((T.query(Q)[0] < 2.5) & (s[-1] - s > 15) & (s > 0))[0]
+        on = on[[min(faces(q).values()) <= 3 for q in Q[on]]] if len(on) else on
+        if not len(on):
+            return None
+        i = int(on[np.argmin([min(faces(q).values()) for q in Q[on]])])
+        W = Q[i:]
+        f = exit_face(W, R(W[len(W) // 2])) or min(faces(W[0]), key=faces(W[0]).get)
+        G.N[n] = W[0].copy()
+        G.E[e] = [a, b, W if a == n else W[::-1]]
+        cuts.append(Q[:i + 1])
+        return f
+    kept = {}                                            # wide vessels cut back to the border
     while True:
         kill = []
+        bump = {}
         ex = {}
-        for n in G.N:
+        for n in list(G.N):
             if G.deg(n) != 1:
                 continue
             e = G.adj[n][0]
-            a, b, P = G.E[e]
-            Q = P if a == n else P[::-1]
-            f = exit_face(Q, R(Q[len(Q) // 2]))
+            a, b, _ = G.E[e]
+            f = kept.get(n) or opening(e, a, b, n)
+            if f == 'bump':                              # one at a junction at a time: the other may be where the vessel goes on
+                o = b if a == n else a
+                if o not in bump or plen(G.E[e][2]) < plen(G.E[bump[o]][2]):
+                    bump[o] = e
+                continue
+            if not f and T is not None:
+                f = cut_back(e, a, b, n)
+                if f:
+                    kept[n] = f
+                    shown += 1
             if f:
                 ex[n] = f
             else:
                 kill.append(e)
+        kill += bump.values()
+        bumps += len(bump)
         if not kill:
             break
         for e in set(kill):
@@ -242,6 +304,7 @@ def prune(G, edt, log=print, min_piece_um=60.0):
             cuts.append(G.E[e][2])
         G.drop(kill)
         G.merge2()
+    log('short branches near the image border that do not reach it, or are bumps in a wall: %d; wide vessels cut back to the border: %d' % (bumps, shown))
     log('dead-end vessels removed: %.2f mm in %d pieces' % (cut / 1000, len(cuts)))
     H = nx.Graph((a, b) for a, b, _ in G.E.values())
     small = []
