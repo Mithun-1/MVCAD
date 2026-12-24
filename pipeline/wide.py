@@ -19,7 +19,7 @@ from scipy.spatial import cKDTree
 from . import netgraph as ng
 from .common import plen, resample
 
-CORE = 5.0          # um, wall distance: vessels over about 10 um across
+CORE = 3.5          # um, wall distance: vessels over about 7 um across. At 5 the ladders of thinner ones all ran into one point
 MIN_CORE = 200      # voxels; a smaller core is a junction blob, not a vessel
 WALL = 1.5          # um outside the lumen that still count as inside
 OFF = [(a, b, c) for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1) if (a, b, c) > (0, 0, 0)]

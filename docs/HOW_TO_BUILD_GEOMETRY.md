@@ -178,7 +178,7 @@ The mask is upsampled twice, smoothed and thinned, so one lumen gives one path. 
 of constant cross-section; step 02 checks that every thick part of the mask lies near the skeleton and retries
 when it does not (stat `lost_mask_parts`).
 
-In a raw stack, step 03 first traces every vessel over about 10 µm across again, as one line in the middle of its lumen:
+In a raw stack, step 03 first traces every vessel over about 7 µm across again, as one line in the middle of its lumen:
 the thinned mask leaves a ladder of parallel lines in wide or flat veins, and each would become a tube of its own
 (`pipeline/wide.py`). Step 04 takes one link out of every small loop without a hole (`pipeline/loops.py`).
 
