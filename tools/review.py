@@ -21,6 +21,7 @@ Kinds of spots:
     bend        bend radius under 1.3 x the vessel radius           loop      a small loop without a hole
     close       two vessels under 3 um apart, not at a junction     opening   two openings without room
     stuck       a proposed crossing edit that did not apply         past      two small vessels in line past a wide one
+    split       two lines side by side in one wide lumen            flat      a tube much thinner than the vessel's cross-section
     along       a vessel that runs inside or against a wider one    junction   five or more vessels in one point
     off         a vessel that runs outside the image vessel
     lost        a vessel of the image that was dropped, because one of its ends stops in the tissue
@@ -40,11 +41,15 @@ from scipy.spatial import cKDTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from pipeline.common import Case, load, plen, resample  # noqa: E402
+from pipeline.geometry_core import flat_r, tang  # noqa: E402
+from pipeline.wide import sees  # noqa: E402
 
 LOST = 40.           # um, a shorter dropped piece is not worth a look
 OFF = 6              # um in a row outside the mask
 CONTRAST = 1.5
-ORDER = ('stuck', 'past', 'bend', 'loop', 'close', 'along', 'opening', 'off', 'junction', 'missed', 'lost')
+SPLIT = 24.          # um side by side in one lumen
+REACH = 35.
+ORDER = ('split', 'flat', 'stuck', 'past', 'bend', 'loop', 'close', 'along', 'opening', 'off', 'junction', 'missed', 'lost')
 
 
 class Review:
@@ -110,6 +115,7 @@ class Review:
                 add('junction', x['at_model'], [], x['deg'], vessels=x['deg'])
         for x in a['missed']:
             add('missed', x['at_model'], [], x['vol_um3'] / 1000, vol_um3=x['vol_um3'], widest_um=round(2 * x['max_edt'], 1))
+        self._wide(add)
         self._along(add)
         self._off(add)
         self._lost(add)
@@ -128,6 +134,47 @@ class Review:
         self.dir.mkdir(parents=True, exist_ok=True)
         (self.dir / 'spots.json').write_text(json.dumps(dict(split=split, spots=kept), indent=1), encoding='utf-8')
         return kept
+
+    def _wide(self, add):
+        """wide vessels: two lines that see each other through open lumen for SPLIT um, and tubes with far less than the area
+        of the vessel's cross-section"""
+        edt = np.load(self.case.w('edt.npy'), mmap_mode='r')
+        top = np.array(edt.shape) - 1
+        P, S, t = [], [], []
+        for q, (p, D) in self.model.items():
+            Q = self.fr.to_vol(resample(p, 2.))
+            i = np.round(Q).astype(int)
+            inside = ((i >= 0) & (i <= top)).all(1)
+            d = np.asarray(edt[tuple(np.clip(i, 0, top).T)]) * inside
+            if (d >= 2).sum() * 2 >= SPLIT / 2:
+                P.append(Q[d >= 2])
+                S.append(np.full(len(P[-1]), q))
+                t.append(tang(Q, 2)[d >= 2])
+            if inside.sum() > 5 and np.percentile(d[inside], 60) > 3:
+                r = flat_r(edt, resample(Q[inside], 1.), np.ones(1, bool), D / 2)
+                if r and r > 1.4 * D / 2:
+                    add('flat', p[len(p) // 2], [q], r * 2 - D, D=round(D, 1), D_area=round(2 * r, 1))
+        if not P:
+            return
+        P, S, t = np.vstack(P), np.concatenate(S), np.vstack(t)
+        near = {}                                            # nearest point of every other segment within REACH
+        for a, js in enumerate(cKDTree(P).query_ball_point(P, REACH)):
+            js = np.array(js)
+            js = js[S[js] > S[a]]
+            d = np.linalg.norm(P[js] - P[a], axis=1)
+            for j in js[np.argsort(d)]:
+                near.setdefault((int(S[a]), int(S[j])), {}).setdefault(a, int(j))
+        for (a, b), hit in near.items():
+            if 2 * len(hit) < SPLIT:
+                continue
+            i, j = np.array(list(hit)), np.array(list(hit.values()))
+            v = P[i] - P[j]
+            d = np.linalg.norm(v, axis=1)                       # beside each other: across both lines, not one after the other
+            far = (d > 5) & (np.abs((v * t[i]).sum(1)) < .6 * d) & (np.abs((v * t[j]).sum(1)) < .6 * d)
+            far[far] &= sees(P[i[far]], P[j[far]], edt, 1.5)
+            if 2 * far.sum() >= SPLIT:
+                k = i[far][far.sum() // 2]
+                add('split', self.fr.to_model(P[k:k + 1])[0], [a, b], 2 * far.sum(), beside_um=int(2 * far.sum()))
 
     def _along(self, add):
         """vessels whose wall stays within 1 um of a wider vessel, or inside it, for longer than the fork at its start takes:

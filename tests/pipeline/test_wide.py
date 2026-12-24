@@ -38,6 +38,21 @@ class WideTest(unittest.TestCase):
         self.assertGreater(np.ptp(vein[:, 2]), 145)                       # over the whole length
         self.assertGreater(P[:, 1].max(), 75)                             # the capillary still runs to the edge
 
+    def test_a_vein_100_um_wide_gets_one_line_and_its_branch_goes_straight_to_it(self):
+        z, y, x = np.mgrid[:150, :50, :260]
+        vein = ((z - 60) / 50) ** 4 + ((y - 25) / 9) ** 2 <= 1
+        branch = ((x - 130) / 14) ** 2 + ((y - 25) / 7) ** 2 <= 1
+        ng.configure(vein.shape)
+        edt = ndi.distance_transform_edt(np.pad(vein | (branch & (z > 60)), 1, mode='edge'))[1:-1, 1:-1, 1:-1].astype(np.float32)
+        N = {k: (z, 25, x) for k, (z, x) in enumerate(((30, 0), (30, 259), (85, 0), (85, 259)))}
+        G = wide.retrace(ng.Net(N, [(0, 1, line(N[0], N[1])), (2, 3, line(N[2], N[3]))]), edt, lambda *a: None)
+        self.assertEqual(sorted(G.deg(n) for n in G.N), [1, 1, 1, 3])
+        hub = next(G.N[n] for n in G.N if G.deg(n) == 3)
+        self.assertLess(np.linalg.norm(np.asarray(hub) - (60, 25, 130)), 15)
+        for *_, P in G.E.values():
+            if P[:, 0].max() < 130:                                       # the vein: in the middle of its wide side
+                self.assertLess(np.abs(P[:, 0] - 60).max(), 20)
+
     def test_a_graph_without_wide_vessels_is_not_changed(self):
         edt = np.minimum(self.edt, 3)
         G = ng.Net({0: (35, 20, 0), 1: (35, 20, 159)}, [(0, 1, line((35, 20, 0), (35, 20, 159)))])

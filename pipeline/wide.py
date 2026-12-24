@@ -18,11 +18,13 @@ from scipy.spatial import cKDTree
 
 from . import netgraph as ng
 from .common import plen, resample
+from .geometry_core import sections
 
-VERSION = 6         # of the lines this makes; step 03 keeps its start graph until it changes
+VERSION = 7         # of the lines this makes; step 03 keeps its start graph until it changes
 CORE = 3.5          # um, wall distance: vessels over about 7 um across. At 5 the ladders of thinner ones all ran into one point
 LOW = 2.5           # um, down to this wall distance the lumen of such a vessel is followed, so its line does not stop short
 MIN_CORE = 200      # voxels; a smaller core is a junction blob, not a vessel
+BROAD = 60.         # um to the side that one line can stand for, in a vessel that is pressed flat (up to 100 um wide)
 WALL = 1.5          # um outside the lumen that still count as inside
 OFF = [(a, b, c) for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1) if (a, b, c) > (0, 0, 0)]
 
@@ -47,6 +49,12 @@ def _voxel_graph(V, shape):
 def reach(r):
     """um from which a place may belong to the line of a vessel with wall distance r (flat vessels are wide to the side)"""
     return np.maximum(np.minimum(4 * r + 5, 35), 1.5 * r + 5)
+
+
+def half_width(edt, P):
+    """distance from the path P to the farthest side of its cross-section. A branch makes a cross-section wide only for as long
+    as it is thick, so the middle value along the path leaves it out"""
+    return ndi.median_filter(np.nan_to_num(sections(edt, P, int(BROAD), 4.)[1]), 61, mode='nearest')
 
 
 def sees(P, Q, edt, room=1.0):
@@ -75,35 +83,59 @@ def trace_core(V, r, I, J, L, edt):
     root = int(np.argmax(D))
     T = cKDTree(V)
 
-    def centre(i, D):
+    def centre(i, D, broad=False):
         """the middle of the lumen at the end voxel i: from the widest voxel near it that is not farther back than half
-        its width to the middle of the cross-section there"""
+        its width to the middle of the cross-section there (broad: also of a flat vessel up to 100 um wide)"""
         k = np.array(T.query_ball_point(V[i], 1.5 * r[i] + 6))
         k = k[D[k] >= D[i] - .5 * r[i] - 2]
         i = int(k[np.argmax(r[k])])
-        k = np.array(T.query_ball_point(V[i], reach(r[i])))
-        k = k[np.abs(D[k] - D[i]) < np.maximum(.5 * np.linalg.norm(V[k] - V[i], axis=1), 1.5)]
-        return int(k[np.argmin(np.linalg.norm(V[k] - V[k].mean(0), axis=1))])
-    root = centre(root, D)
+        for _ in range(3 if broad else 1):
+            k = np.array(T.query_ball_point(V[i], max(reach(r[i]), min(8 * r[i] + 5, BROAD)) if broad else reach(r[i])))
+            k = k[np.abs(D[k] - D[i]) < np.maximum(.5 * np.linalg.norm(V[k] - V[i], axis=1), 1.5)]
+            k = k[::max(1, len(k) // 2000)]
+            k = k[sees(V[k].astype(float), np.repeat(V[i:i + 1].astype(float), len(k), 0), edt)]
+            m = int(k[np.argmin(np.linalg.norm(V[k] - V[k].mean(0), axis=1))])
+            done, i = np.linalg.norm(V[m] - V[i]) < 2, m
+            if done:
+                break
+        # and from there straight on to where the lumen ends
+        k = np.array(T.query_ball_point(V[i], 30.))
+        back = k[(D[k] < D[i] - 8) & (D[k] > D[i] - 20)]
+        back = back[np.linalg.norm(V[back] - V[i], axis=1) < 24]
+        if not len(back):
+            return i
+        t = V[i] - V[back].mean(0)
+        t = t / max(np.linalg.norm(t), 1e-9)
+        go = (V[k] - V[i]) @ t
+        k = k[(go >= 0) & (np.linalg.norm(V[k] - V[i] - go[:, None] * t, axis=1) < 2) & (r[k] >= .6 * r[i])]
+        return int(k[np.argmax((V[k] - V[i]) @ t)]) if len(k) else i
+    root = centre(root, D, True)
     D = far(root)
     w = L * (10. / (.5 * (r[I] + r[J]))) ** 4
     _, pred = dijkstra(csr_matrix((w, (I, J)), shape=(n, n)), directed=False, indices=root, return_predecessors=True)
     covered = np.zeros(n, bool)
+    inner = np.full(n, -1)                # in the cross-section of a path: its voxel there
     on = np.zeros(n, bool)
     on[root] = True
     paths = []
     X = V.astype(float)
 
-    def beside(p):
+    def around(P):
+        """the voxels that can lie within BROAD (or 4 radii) of the points P"""
+        m = max(BROAD, 4 * r.max() + 5) + 1
+        return np.nonzero(((V >= P.min(0) - m) & (V <= P.max(0) + m)).all(1))[0]
+
+    def beside(p, A):
         """voxels in the cross-sections of path p and the path index each belongs to: close to it, or (flat vessel) farther
         off to the side but not farther along, in sight through the lumen (another vessel can run beside this one); a
         branch leads away from the root and stays uncovered"""
-        d, k = cKDTree(V[p]).query(V, distance_upper_bound=4 * r[p].max() + 5)
-        i = np.nonzero(np.isfinite(d))[0]
-        d, k = d[i], k[i]
+        broad = np.maximum(4 * r[p] + 5, np.minimum(1.1 * half_width(edt, V[p].astype(float)) + 4, BROAD))
+        d, k = cKDTree(V[p]).query(V[A], distance_upper_bound=broad.max())
+        i = np.isfinite(d)
+        d, k, i = d[i], k[i], A[i]
         ahead = np.abs(D[i] - D[p[k]])
         # the voxel path length grows by 0.41 um per um to the side, and by 1 along a branch
-        ok = (d <= 1.2 * r[p[k]] + 3) | ((d <= 4 * r[p[k]] + 5) & (ahead < .5 * d))
+        ok = (d <= 1.2 * r[p[k]] + 3) | ((d <= broad[k]) & (ahead < .5 * d))
         q = np.nonzero(ok & (d > 1.5))[0]
         ok[q] = sees(V[i[q]].astype(float), V[p[k[q]]].astype(float), edt)
         side = ok & (ahead < np.maximum(.5 * d, 1.5))
@@ -111,16 +143,25 @@ def trace_core(V, r, I, J, L, edt):
     for i in np.argsort(-D, kind='stable'):
         if covered[i]:
             continue
-        tip = centre(i, D)
+        tip = centre(i, D, not paths)
         if covered[tip]:                  # a corner of a lumen that has its line
             covered[T.query_ball_point(V[i], 3.)] = True
             continue
         p = [tip]
         while not on[p[-1]] and pred[p[-1]] >= 0:
             p.append(int(pred[p[-1]]))
+            if inner[p[-1]] >= 0:         # inside the vessel it joins: straight to the line, not beside it to the root
+                q = int(inner[p[-1]])
+                m = int(np.ceil(np.linalg.norm(V[q] - V[p[-1]])))
+                if m > 1:
+                    row = T.query(V[p[-1]] + (V[q] - V[p[-1]]) * (np.arange(1, m) / m)[:, None])[1]
+                    p += [int(x) for x in dict.fromkeys(row.tolist()) if x != p[-1] and x != q]
+                p.append(q)
+                break
         p = np.array(p[::-1])
         long = np.linalg.norm(np.diff(V[p], axis=0), axis=1).sum() if len(p) > 1 else 0
-        near, side, k = beside(p)
+        A = around(V[p])
+        near, side, k = beside(p, A)
         covered[near] = True
         covered[i] = True
         if long < 1.5 * r[p[0]] + 5 and (paths or long < 10):
@@ -142,13 +183,22 @@ def trace_core(V, r, I, J, L, edt):
         X[p[first:]] = mid[first:]
         on[p] = True
         paths.append(p)
-        todo = np.nonzero(~covered)[0]
-        d, k = cKDTree(X[p]).query(V[todo], distance_upper_bound=36 + 1.5 * r[p].max())
+        line = cKDTree(X[p])
+        todo = A[~covered[A]]
+        d, k = line.query(V[todo], distance_upper_bound=max(BROAD, 5 + 1.5 * r[p].max()) + 1)
         ok = np.isfinite(d)
         full = ndi.maximum_filter1d(r[p], 31)      # the lumen tapers at its ends: a corner there is no vessel of its own
-        ok[ok] = d[ok] <= reach(full[k[ok]])
+        half = half_width(edt, X[p])
+        ok[ok] = d[ok] <= np.maximum(reach(full), np.minimum(1.1 * half + 4, BROAD))[k[ok]]
         todo, k = todo[ok], k[ok]
         covered[todo[sees(V[todo].astype(float), X[p[k]], edt)]] = True
+        i = A[inner[A] < 0]
+        d, k = line.query(V[i], distance_upper_bound=BROAD)
+        ok = np.isfinite(d)
+        ok[ok] = d[ok] <= half[k[ok]]
+        i, k = i[ok], k[ok]
+        ok = sees(V[i].astype(float), X[p[k]], edt)
+        inner[i[ok]] = p[k[ok]]
     if not paths:
         return paths, X, None
     _, back, _ = dijkstra(way, directed=False, indices=np.nonzero(on)[0], min_only=True, return_predecessors=True)

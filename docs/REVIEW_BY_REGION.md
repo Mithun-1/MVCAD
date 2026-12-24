@@ -11,6 +11,16 @@ python tools/review.py cases/MyNet show --region 1  # close-ups; one command per
 python tools/review.py cases/MyNet sweep 1          # the region in 50 um slabs
 ```
 
+## The surface first
+
+The pial vessels are the widest ones and carry the inflow and the outflow of the whole block, so start there, vein by vein, before
+the list. In a fixed brain they lie pressed flat, 60 to 100 um wide and 15 to 30 um thick. In the model each is **one** tube with
+the area of the flat cross-section. It is therefore narrower than the vein seen from above and thicker than it seen from the side,
+and that is right. Wrong is: two or more lines side by side in one vein, rungs between them, a line that wanders from edge to
+edge, a tube that changes its diameter from piece to piece without a branch, a vein that stops or gets thin where the image goes
+on. Repair the whole vein at once: `delete` the extra lines and rungs, `trace` the one line along its middle, and let each side
+branch join it. The regions with the surface are the ones whose spots of the kinds split and flat lie near the pia.
+
 ## What a reviewer does with region K
 
 1. Look at the sweep pictures first (left the image, right the same with the model). Look for vessels of the image without a
@@ -27,6 +37,8 @@ python tools/review.py cases/MyNet sweep 1          # the region in 50 um slabs
 
 | Spot | Usual correction |
 | --- | --- |
+| split | Two lines in one vein: keep the one in the middle, `delete` the other and the rungs. Two vessels with a dark gap: `ok` |
+| flat | The tube has far less than the area of the vein. Usually a second line beside it, or a wrong link; else `ok` with the two numbers |
 | lost | The image shows where it goes on: `trace` from its end to the vessel it reaches. It fades out: `ok`, it stays out |
 | missed | A vessel: `trace` it, both ends on the network or at a face. A blob or glow: `ok` |
 | off | A joined gap that the image does not support: `delete` it, when no vessel loses its only way on. A wide vessel led out through a thin branch: `cut` the wrong link |

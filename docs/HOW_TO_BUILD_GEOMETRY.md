@@ -293,6 +293,8 @@ The diameter fit needs flow directions, so it needs a first 1D flow, which needs
   long and how steady it is, arteries never widening at a split and veins never narrowing at a merge, parent³ ≈ sum
   of children³. The smallest diameter allowed is 3.2 µm for capillaries and 4 µm for arteries and veins. The stage
   flags segments where the fit and the image differ by more than 30%: look at each (rule 3).
+   Vessels over about 7 µm that are clearly wider than thick (surface veins lie pressed flat, up to 100 × 15 µm) get the diameter
+   of the circle with the same cross-section area (steps 04 and 08).
 
 ### 6. Final centerlines and their checks (`09_centerlines`, `10_checks`)
 

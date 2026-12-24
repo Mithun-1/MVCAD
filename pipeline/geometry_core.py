@@ -122,6 +122,55 @@ def ring_r(V, P, rmax=26., sl=5.):
     return out, con
 
 
+FLAT = 2.5, 4.       # um, wall distance: from the first on the area counts, from the second on it alone
+RMAX = 45.
+
+
+def sections(edt, P, reach=55, every=3.):
+    """cross-sections of the lumen along the path P -> (radius of the circle with the same area, distance from the path to
+    the farthest side), one value per point of P, nan where there is no lumen. Surface vessels lie pressed flat in the block
+    (15 x 60 to 100 um), and a width across them, or the circle that fits inside, makes such a vessel far too thin."""
+    k = np.unique(np.linspace(0, len(P) - 1, max(1, int(plen(P) / every)) + 1).round().astype(int))
+    T = tang(P, 5)[k] if len(P) > 3 else np.repeat((P[-1:] - P[:1]) / max(np.linalg.norm(P[-1] - P[0]), 1e-6), len(k), 0)
+    u, v = frame(T)
+    h = np.arange(-reach, reach + 1.)
+    A_, B_ = np.meshgrid(h, h, indexing='ij')
+    far = np.hypot(A_, B_)
+    top = np.array(edt.shape) - 1
+    disk = np.hypot(*np.mgrid[-2:3, -2:3]) <= 2.3
+    out = np.full((len(k), 2), np.nan)
+    for n, p in enumerate(P[k]):
+        q = np.round(p + A_[..., None] * u[n] + B_[..., None] * v[n]).astype(int)
+        M = np.asarray(edt[tuple(np.clip(q, 0, top).reshape(-1, 3).T)]).reshape(A_.shape) > 0
+        M &= ((q >= 0) & (q <= top)).all(-1)
+        M = ndi.binary_opening(M, disk)          # capillaries that touch the vessel do not count
+        lab, m = ndi.label(M)
+        if m:
+            near = np.where(M, far, np.inf)
+            i = np.unravel_index(near.argmin(), M.shape)
+            if near[i] < 6:
+                M = lab == lab[i]
+                out[n] = np.sqrt(M.sum() / np.pi), np.percentile(far[M], 98)
+    ok = np.isfinite(out[:, 0])
+    if not ok.any():
+        return np.full(len(P), np.nan), np.full(len(P), np.nan)
+    return tuple(np.interp(np.arange(len(P)), k[ok], out[ok, c]) for c in (0, 1))
+
+
+def flat_r(edt, P, free, r0):
+    """radius from the area of the cross-section, for a vessel that is clearly wider than its half-maximum reading r0; else None"""
+    t = float(np.percentile(edt[tuple(np.clip(np.round(P).astype(int), 0, np.array(edt.shape) - 1).T)], 60))
+    if t <= FLAT[0]:
+        return None
+    r = sections(edt, P)[0]
+    if not np.isfinite(r).any():
+        return None
+    r0 = r0 if np.isfinite(r0) else t
+    new = float(np.percentile(r[free] if free.sum() >= 2 else r, 40))       # sections at a branch take in part of the branch
+    new = r0 * (max(new, r0) / r0) ** np.clip((t - FLAT[0]) / (FLAT[1] - FLAT[0]), 0, 1)
+    return float(np.clip(new, RMIN, RMAX)) if new > 1.1 * r0 else None
+
+
 def pair_trunks(G, rad):
     """at every junction the best-aligned (and widest) pair runs on as one curve"""
     nxt = {}
@@ -358,6 +407,13 @@ def radii(G, V, edt, log=print):
             rg[e] = float(np.clip(rr, 2, 20))
             nr += 1
     log('averaged-profile radius used on %d dim segments' % nr)
+    flat = {}
+    for e, (a, b, P) in G.E.items():
+        sf, f, core = prof[e]
+        r = flat_r(edt, resample(P, 1.), core, np.nanmedian(f[core]) if core.sum() >= 2 else np.nan)
+        if r:
+            flat[e] = r
+    log('radius from the area of the cross-section on %d wide segments%s' % (len(flat), ', %.1f um at most' % max(flat.values()) if flat else ''))
     med = {e: (float(np.nanmedian(p[1][p[2]])) if p[2].sum() >= 2 else np.nan) for e, p in prof.items()}
     # no reading: use the distance to the wall of the segmented vessel, scaled to agree with the half-maximum radii on average
     ratios = [med[e] / rg[e] for e in med if np.isfinite(med[e])]
@@ -365,6 +421,10 @@ def radii(G, V, edt, log=print):
     log('half-max / wall-distance radius ratio %.2f, no half-max reading on %d segments' % (k, sum(np.isnan(v) for v in med.values())))
     rad = {e: float(np.clip(v if np.isfinite(v) else k * rg[e], RMIN, 22)) for e, v in med.items()}
     rad = {e: (r if r < 1.9 * rg[e] + 1 else float(np.clip(1.4 * rg[e], RMIN, 22))) for e, r in rad.items()}
+    for e, r in flat.items():
+        rad[e] = r
+        prof[e] = (prof[e][0], prof[e][1], np.zeros(len(prof[e][2]), bool))
+    G.flat = set(flat)
     return rad, prof
 
 
@@ -406,7 +466,7 @@ def build(G, ex, V, edt, log=print):
                 y = np.clip(y, .72 * rad[e], 1.4 * rad[e])
             else:
                 y = np.full(m, rad[e])
-            y = np.clip(y, RMIN, 22)
+            y = np.clip(y, RMIN, RMAX if e in G.flat else 22)
             ia = node(a) if not idx else idx[-1]
             s0 = len(idx) - 1 if idx else 0
             if not idx:

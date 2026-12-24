@@ -3,7 +3,8 @@
     python -m pipeline.steps.s08_diameters CASE [--cap 6]
 
 measure: straighten each segment along its image axis and read the width at half brightness from rays that run
-sideways (the microscope blurs along depth), station by station; keep the spread.
+sideways (the microscope blurs along depth), station by station; keep the spread. Vessels over about 7 um that are wider than
+that reading (surface veins lie pressed flat in the block) get the diameter of the circle with the same cross-section area.
 fit: one diameter per segment, closest to the readings (weighted by length, steadiness and agreement with the first
 radius), where along the flow an arteriole never widens at a split and a venule never narrows at a merge, and
 parent^3 ~ sum of children^3 (soft). Smallest diameter 3.2 um for capillaries, 4 um for arterioles and venules.
@@ -23,7 +24,7 @@ from scipy.optimize import minimize
 from scipy.spatial import cKDTree
 
 from ..common import Case, Log, load, load_volume, mc, save, step_main
-from ..geometry_core import Geo, frame, tang
+from ..geometry_core import Geo, flat_r, frame, tang
 from ..segnet import SegNet
 from ..stageio import seg_polylines
 
@@ -35,7 +36,7 @@ def add_args(ap):
     ap.add_argument('--cap', type=float, default=6., help='weight cap of the flow-tree rule on capillaries (default 6)')
 
 
-def measure(V, g, sn, log):
+def measure(V, edt, g, sn, log):
     S = sn.S
     SH = np.array(V.shape)
     XI = g.X0
@@ -79,11 +80,13 @@ def measure(V, g, sn, log):
             st = np.array([fw(ndi.uniform_filter1d(ray, min(5, len(ray)), axis=0)[k], R)[0] for k in range(len(ray))])
         ok = np.isfinite(st)
         zz = np.nanstd(V[tuple(np.clip(Q[m] + d[m][:, 0] * R[-1], 0, SH - 1).astype(int).T)])
-        out.append(dict(r=r_all, n=int(m.sum()), core=core, bg=bg, st=np.nanpercentile(st, [10, 25, 50, 75, 90]) if ok.sum() > 1 else np.full(5, r_all),
+        flat = flat_r(edt, Q, m, r_all)
+        out.append(dict(r=flat or r_all, flat=bool(flat), n=int(m.sum()), core=core, bg=bg, st=np.nanpercentile(st, [10, 25, 50, 75, 90]) if ok.sum() > 1 else np.full(5, r_all),
                         inside=float(ina.mean()), snr=(core - bg) / max(zz, 1e-3)))
     Dm = 2 * np.array([o['r'] for o in out])
     D = np.array([s['D'] for s in S])
     ok = np.isfinite(Dm)
+    log('read from the area of the cross-section:', sum(o['flat'] for o in out), 'wide segments')
     log('measured', int(ok.sum()), 'of', len(S), '| reading / first radius, pct 5/25/50/75/95', np.percentile((Dm / D)[ok], [5, 25, 50, 75, 95]).round(2).tolist() if ok.any() else '-')
     return out
 
@@ -109,9 +112,11 @@ def fit(sn, M, F, cap, log):
         up, dn = a.copy(), b.copy()
     meas = np.isfinite(Dm)
     Dm_ = np.where(meas, Dm, D1)
+    flat = np.array([m['flat'] for m in M], bool)
+    D1 = np.where(flat, Dm_, D1)                          # the area of the cross-section stands alone
     # image reading: geometric mean of the two estimates; trust falls with disagreement, spread, short length and poor signal
-    x0 = .5 * (np.log(D1) + np.log(np.clip(Dm_, 2.5, 40)))
-    dis = abs(np.log(D1) - np.log(np.clip(Dm_, 2.5, 40)) - .1)
+    x0 = .5 * (np.log(D1) + np.log(np.clip(Dm_, 2.5, 90)))
+    dis = abs(np.log(D1) - np.log(np.clip(Dm_, 2.5, 90)) - .1)
     sp_ = np.array([(m['st'][3] - m['st'][1]) / max(m['st'][2], 1) if np.isfinite(m['st']).all() else 1. for m in M])
     ln = np.array([m['n'] for m in M])
     w = np.minimum(ln, 60) / 20. / (1 + (dis / .15) ** 2 + (sp_ / .3) ** 2)
@@ -119,7 +124,7 @@ def fit(sn, M, F, cap, log):
     w[~meas] *= .1
     w = np.clip(w, .02, 3)
     lo = np.where(cls == '-', np.log(3.2), np.log(4.))
-    hi = np.full(n, np.log(32.))
+    hi = np.where(flat, np.log(90.), np.log(32.))
     x0 = np.clip(x0, lo, hi)
     st = {}
 
@@ -265,7 +270,7 @@ def run(case: Case, args=None):
         V = ndi.gaussian_filter(image, .6)
         g = Geo.from_dict(load(case.w('geom.npz')))
         sn = SegNet.load(case.w('seg.npz'))
-        M = measure(V, g, sn, log)
+        M = measure(V, np.load(case.w('edt.npy'), mmap_mode='r'), g, sn, log)
         save(case.w('meas.npz'), dict(r=np.array([m['r'] for m in M]), n=np.array([m['n'] for m in M]), st=np.array([m['st'] for m in M]),
                                       inside=np.array([m['inside'] for m in M]), snr=np.array([m['snr'] for m in M])))
         F = load(case.w('flow.npz')) if case.w('flow.npz').exists() else None
