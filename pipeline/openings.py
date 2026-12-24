@@ -17,8 +17,6 @@ from scipy import ndimage as ndi
 from .geometry_core import frame, plen
 
 RIDGE = 0.5          # ridge contrast against the vessel's own contrast
-STEEP = 0.5          # sin(30 deg): least slope of an axis through a depth face
-FILL = 0.8           # share of ridge points the outer part needs (and the last two points always)
 
 
 def _resample(P, h=1.0):
