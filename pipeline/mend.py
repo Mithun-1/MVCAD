@@ -17,6 +17,7 @@ from scipy.spatial import cKDTree
 QUIET = lambda *a: None                                                                                         # noqa: E731
 ASTRAY = 1.5   # um (and half its radius, a wide one its radius) that a vessel may go farther from its line in the image than it was, or than 4 um
 TRIES = [dict(reach=a, wide=b, loose=c, iters=d) for a, b, c, d in ((35., 0, 1., 100), (35., 0, .2, 140), (35., 2, .2, 140), (50., 0, .1, 180), (50., 2, .1, 180))]
+HARD = [dict(reach=a, wide=b, loose=.03, iters=220) for a, b in ((35., 0), (50., 0), (50., 2))]          # as well, for bends that break the wall
 ROUNDS = 4
 
 
@@ -182,7 +183,7 @@ def one(job):
     except Exception as e:                               # noqa: BLE001  one bad place must not stop the rest
         return before, (1e3, repr(e), 0), None, src
     (over, far), now = astray(A, B), score(B)
-    return before, (now[0] + .1 * far if over < 0 else 1e3, *now[1:]), unpack(B)[0], src
+    return before, (now[0] + (0 if opt.get('slack') else .1) * far if over < opt.get('slack', 0) else 1e3, *now[1:]), unpack(B)[0], src
 
 
 def groups(places, M):
@@ -212,10 +213,10 @@ def groups(places, M):
     return rounds
 
 
-def found(M):
+def found(M, limit=None):
     from .steps.s10_checks import BEND_LIMIT, bends, close_vessels, inside_trunk
     H = inside_trunk(M)
-    b = [x['at'] for x in bends(M, H) if x['ratio'] < BEND_LIMIT]
+    b = [x['at'] for x in bends(M, H) if x['ratio'] < (limit or BEND_LIMIT)]
     c = [x['at'] for x in close_vessels(M, hidden=H)]
     return b, c
 
@@ -230,15 +231,24 @@ def mend(M, axis_model, more, log, workers=None):
     log('places to mend: %d bends, %d close places, %d given' % (len(b), len(c), len(more)))
     todo = b + c + [list(p) for p in more]
     with ProcessPoolExecutor(workers or max(1, min(12, (os.cpu_count() or 2) - 1))) as ex:
-        for n in range(ROUNDS):
+        last = 0
+        for n in range(ROUNDS + 3):
+            slack = 0
+            if last or n >= ROUNDS:              # a bend this tight breaks the wall: worse than a vessel some um beside its place
+                M, slack = M if last else best[1], 8
+                curves, joint = unpack(M)
+                todo, last = found(M, 1.)[0], last + 1
+                if not todo:
+                    break
+            tries = TRIES + HARD if slack else TRIES
             better = tried = 0
             for batch in groups(todo, M):
                 axis = Lazy(curves, ref)
-                jobs = [(*cut_out(M, (curves, joint), axis, g, o['reach'] + o['wide'] * r), o) for g, r in batch for o in TRIES]
+                jobs = [(*cut_out(M, (curves, joint), axis, g, o['reach'] + o['wide'] * r), dict(o, slack=slack)) for g, r in batch for o in tries]
                 got = list(ex.map(one, jobs))
                 swap = {}
                 for k, (g, _) in enumerate(batch):
-                    was, now, new, src = max(got[k * len(TRIES):(k + 1) * len(TRIES)], key=lambda x: x[0][0] - x[1][0])
+                    was, now, new, src = max(got[k * len(tries):(k + 1) * len(tries)], key=lambda x: x[0][0] - x[1][0])
                     tried += 1
                     good = now[0] < was[0] - .02
                     better += good
@@ -257,8 +267,9 @@ def mend(M, axis_model, more, log, workers=None):
             best = min(best, (score(M)[0], M), key=lambda x: x[0])
             log('round %d: %d of %d places better, left: %d bends, %d close places' % (n + 1, better, tried, len(b), len(c)))
             todo = b + c
-            if not todo or not better:
+            if last == 3 or last and not better:
                 break
+            last = last or int(not todo or not better)
     return best[1]
 
 
