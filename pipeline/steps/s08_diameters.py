@@ -24,7 +24,7 @@ from scipy.optimize import minimize
 from scipy.spatial import cKDTree
 
 from ..common import Case, Log, load, load_volume, mc, save, step_main
-from ..geometry_core import Geo, flat_r, frame, tang
+from ..geometry_core import Geo, Trunks, flat_r, frame, tang
 from ..segnet import SegNet
 from ..stageio import seg_polylines
 
@@ -36,7 +36,7 @@ def add_args(ap):
     ap.add_argument('--cap', type=float, default=6., help='weight cap of the flow-tree rule on capillaries (default 6)')
 
 
-def measure(V, edt, g, sn, log):
+def measure(V, edt, trunks, g, sn, log):
     S = sn.S
     SH = np.array(V.shape)
     XI = g.X0
@@ -65,6 +65,11 @@ def measure(V, edt, g, sn, log):
         Q = np.c_[tuple(np.interp(u, L, P[:, k]) for k in range(3))]
         ina = ((Q > 0) & (Q < SH - 1)).all(1)
         m = (u > min(ra + 2, .4 * L[-1])) & (u < L[-1] - min(rb + 2, .4 * L[-1])) & ina
+        wide, _, free = trunks.look(Q)
+        hidden = False
+        if free is not None and not free.all():   # the part of a branch that lies in its trunk shows the trunk
+            hidden = (free & ina).sum() < 3
+            m = ina if hidden else free & ina
         if m.sum() < 2:
             m = ina if ina.sum() >= 2 else np.ones(len(u), bool)
         T = tang(Q) if len(Q) > 3 else np.repeat((Q[-1:] - Q[:1]) / max(np.linalg.norm(Q[-1] - Q[0]), 1e-6), len(Q), 0)
@@ -80,7 +85,10 @@ def measure(V, edt, g, sn, log):
             st = np.array([fw(ndi.uniform_filter1d(ray, min(5, len(ray)), axis=0)[k], R)[0] for k in range(len(ray))])
         ok = np.isfinite(st)
         zz = np.nanstd(V[tuple(np.clip(Q[m] + d[m][:, 0] * R[-1], 0, SH - 1).astype(int).T)])
-        flat = flat_r(edt, Q, m, r_all)
+        if hidden or wide:
+            flat = s['D'] / 2 if hidden else max(wide, r_all) if np.isfinite(r_all) else wide
+        else:
+            flat = flat_r(edt, Q[m], np.ones(m.sum(), bool), r_all) if m.sum() > 3 else None
         out.append(dict(r=flat or r_all, flat=bool(flat), n=int(m.sum()), core=core, bg=bg, st=np.nanpercentile(st, [10, 25, 50, 75, 90]) if ok.sum() > 1 else np.full(5, r_all),
                         inside=float(ina.mean()), snr=(core - bg) / max(zz, 1e-3)))
     Dm = 2 * np.array([o['r'] for o in out])
@@ -270,7 +278,7 @@ def run(case: Case, args=None):
         V = ndi.gaussian_filter(image, .6)
         g = Geo.from_dict(load(case.w('geom.npz')))
         sn = SegNet.load(case.w('seg.npz'))
-        M = measure(V, np.load(case.w('edt.npy'), mmap_mode='r'), g, sn, log)
+        M = measure(V, np.load(case.w('edt.npy'), mmap_mode='r'), Trunks(load(case.w('net.npz')).get('axis')), g, sn, log)
         save(case.w('meas.npz'), dict(r=np.array([m['r'] for m in M]), n=np.array([m['n'] for m in M]), st=np.array([m['st'] for m in M]),
                                       inside=np.array([m['inside'] for m in M]), snr=np.array([m['snr'] for m in M])))
         F = load(case.w('flow.npz')) if case.w('flow.npz').exists() else None

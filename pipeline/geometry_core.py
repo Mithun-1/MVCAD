@@ -42,7 +42,7 @@ def configure(shape, lo, hi, gap=1.0):
 def frame(T):
     r = np.where(np.abs(T[:, :1]) < .9, np.array([[1., 0, 0]]), np.array([[0, 1., 0]]))
     u = np.cross(T, r)
-    u /= np.linalg.norm(u, axis=1, keepdims=True)
+    u /= np.maximum(np.linalg.norm(u, axis=1, keepdims=True), 1e-9)
     return u, np.cross(T, u)
 
 
@@ -126,35 +126,69 @@ FLAT = 2.5, 4.       # um, wall distance: from the first on the area counts, fro
 RMAX = 45.
 
 
-def sections(edt, P, reach=55, every=3.):
+def cut(edt, p, t, u, v, reach=55):
+    """the voxels of the lumen around p in the plane u, v across t, 1 um apart: offsets from p, and their u and v; None without one"""
+    h = np.arange(-reach, reach + 1.)
+    a, b = np.meshgrid(h, h, indexing='ij')
+    top = np.array(edt.shape) - 1
+    q = np.round(p + a[..., None] * u + b[..., None] * v).astype(int)
+    M = np.asarray(edt[tuple(np.clip(q, 0, top).reshape(-1, 3).T)]).reshape(a.shape) > 0
+    M &= ((q >= 0) & (q <= top)).all(-1)
+    M = ndi.binary_opening(M, np.hypot(*np.mgrid[-2:3, -2:3]) <= 2.3)        # capillaries that touch the vessel do not count
+    lab, m = ndi.label(M)
+    if m:
+        near = np.where(M, np.hypot(a, b), np.inf)
+        i = np.unravel_index(near.argmin(), M.shape)
+        if near[i] < 6:
+            a, b = a[lab == lab[i]], b[lab == lab[i]]
+            if len(a) > 3:
+                return a[:, None] * u + b[:, None] * v, a, b
+    return None, None, None
+
+
+def sections(edt, P, reach=55, every=3., plane=False):
     """cross-sections of the lumen along the path P -> (radius of the circle with the same area, distance from the path to
-    the farthest side), one value per point of P, nan where there is no lumen. Surface vessels lie pressed flat in the block
+    the farthest side), one value per point of P, nan where there is no lumen. With plane also half the thickness and the thin
+    direction of the cross-section, from the nearest one taken. Surface vessels lie pressed flat in the block
     (15 x 60 to 100 um), and a width across them, or the circle that fits inside, makes such a vessel far too thin."""
     k = np.unique(np.linspace(0, len(P) - 1, max(1, int(plen(P) / every)) + 1).round().astype(int))
     T = tang(P, 5)[k] if len(P) > 3 else np.repeat((P[-1:] - P[:1]) / max(np.linalg.norm(P[-1] - P[0]), 1e-6), len(k), 0)
     u, v = frame(T)
-    h = np.arange(-reach, reach + 1.)
-    A_, B_ = np.meshgrid(h, h, indexing='ij')
-    far = np.hypot(A_, B_)
-    top = np.array(edt.shape) - 1
-    disk = np.hypot(*np.mgrid[-2:3, -2:3]) <= 2.3
     out = np.full((len(k), 2), np.nan)
+    thin = np.full((len(k), 4), np.nan)
     for n, p in enumerate(P[k]):
-        q = np.round(p + A_[..., None] * u[n] + B_[..., None] * v[n]).astype(int)
-        M = np.asarray(edt[tuple(np.clip(q, 0, top).reshape(-1, 3).T)]).reshape(A_.shape) > 0
-        M &= ((q >= 0) & (q <= top)).all(-1)
-        M = ndi.binary_opening(M, disk)          # capillaries that touch the vessel do not count
-        lab, m = ndi.label(M)
-        if m:
-            near = np.where(M, far, np.inf)
-            i = np.unravel_index(near.argmin(), M.shape)
-            if near[i] < 6:
-                M = lab == lab[i]
-                out[n] = np.sqrt(M.sum() / np.pi), np.percentile(far[M], 98)
+        Q, a, b = cut(edt, p, T[n], u[n], v[n], reach)
+        if Q is not None:
+            out[n] = np.sqrt(len(Q) / np.pi), np.percentile(np.hypot(a, b), 98)
+            if plane:
+                c = np.linalg.eigh(np.cov(a, b))[1][:, 0]
+                thin[n] = np.percentile(np.abs(a * c[0] + b * c[1]), 98), *(c[0] * u[n] + c[1] * v[n])
     ok = np.isfinite(out[:, 0])
     if not ok.any():
-        return np.full(len(P), np.nan), np.full(len(P), np.nan)
-    return tuple(np.interp(np.arange(len(P)), k[ok], out[ok, c]) for c in (0, 1))
+        return tuple(np.full(len(P), np.nan) for _ in range(2)) + ((np.full(len(P), np.nan), np.full((len(P), 3), np.nan)) if plane else ())
+    r = tuple(np.interp(np.arange(len(P)), k[ok], out[ok, c]) for c in (0, 1))
+    near = np.nonzero(ok)[0][np.abs(np.arange(len(P))[:, None] - k[ok][None]).argmin(1)] if plane else None
+    return r + ((thin[near, 0], thin[near, 1:]) if plane else ())
+
+
+class Trunks:
+    """the lines that step 03 traced down the middle of wide vessels (`axis` in net.npz: x, y, z, radius of the circle with the area
+    of the cross-section, distance to its far side, number of the line). They tell a wide vessel from a branch, whose line starts in the
+    middle of it, up to 50 um from the wall: a width read there is the trunk's"""
+
+    def __init__(self, axis):
+        self.A = np.asarray(axis, float).reshape(-1, 6) if axis is not None else np.zeros((0, 6))
+        self.T = cKDTree(self.A[:, :3]) if len(self.A) else None
+
+    def look(self, P):
+        """path P, 1 um steps -> (radius, line number, None) on such a line, else (None, -1, which points lie outside wide vessels)"""
+        if self.T is None:
+            return None, -1, np.ones(len(P), bool)
+        d, k = self.T.query(P)
+        on = d < 2.5
+        if on.mean() > .6:
+            return float(np.median(self.A[k[on], 3])), int(np.bincount(self.A[k[on], 5].astype(int)).argmax()), None
+        return None, -1, d > self.A[k, 4] + 1
 
 
 def flat_r(edt, P, free, r0):
@@ -174,6 +208,7 @@ def flat_r(edt, P, free, r0):
 def pair_trunks(G, rad):
     """at every junction the best-aligned (and widest) pair runs on as one curve"""
     nxt = {}
+    line = getattr(G, 'line', {})
     for n in G.N:
         ends = []
         for e in set(G.adj[n]):
@@ -189,7 +224,8 @@ def pair_trunks(G, rad):
                     continue
                 kink = np.degrees(np.arccos(np.clip(-ends[i][2] @ ends[j][2], -1, 1)))
                 rm = max(x[3] for x in ends)
-                best.append((kink + 60 * (2 - (ends[i][3] + ends[j][3]) / rm), i, j))
+                one = line.get(ends[i][0], -1) == line.get(ends[j][0], -2)       # two pieces of one traced wide vessel
+                best.append((kink + 60 * (2 - (ends[i][3] + ends[j][3]) / rm) - 1000 * one, i, j))
         if best and G.deg(n) >= 2:
             _, i, j = min(best)
             nxt[ends[i][:2]] = ends[j][:2]
@@ -375,10 +411,13 @@ class Geo:
         return g
 
 
-def radii(G, V, edt, log=print):
+def radii(G, V, edt, log=print, axis=None):
     """one radius per edge (half-maximum reading, dim vessels from the averaged profile) and the radius profile"""
     rg = {}
     prof = {}
+    trunks = Trunks(axis)
+    G.line, wide, branch = {}, {}, {}
+    hidden = {}                                  # branches that lie in a trunk with their whole length
     for e, (a, b, P) in G.E.items():
         Q = resample(P, 1.)
         i = tuple(np.clip(np.round(Q).astype(int), 0, SHAPE - 1).T)
@@ -390,12 +429,23 @@ def radii(G, V, edt, log=print):
         ra = edt[tuple(np.clip(np.round(Q[0]).astype(int), 0, SHAPE - 1))] if G.deg(a) > 1 else 0
         rb = edt[tuple(np.clip(np.round(Q[-1]).astype(int), 0, SHAPE - 1))] if G.deg(b) > 1 else 0
         core = (s > min(ra + 1, .35 * L)) & (s < L - min(rb + 1, .35 * L)) & np.isfinite(f)
+        wide[e], G.line[e], free = trunks.look(Q)
+        if free is not None and not free.all():
+            branch[e] = free
+            t = edt[i]
+            if free.sum() < 3:
+                hidden[e] = float(np.clip(np.percentile(t, 10), RMIN, 3.))
+                core[:] = False
+            else:
+                rg[e] = np.clip(float(np.percentile(t[free], 60)), 2., 20.)
+                f = np.where(free, fwhm(V, Q, rg[e]), np.nan)
+                core = free & np.isfinite(f)
         prof[e] = (s / L, f, core)
     V2 = ndi.gaussian_filter(V, 1.0)
     nr = 0
     for e, (a, b, P) in G.E.items():   # dim vessels: per-ray readings drown in noise, use the averaged profile
         L = plen(P)
-        if L <= 30:
+        if L <= 30 or e in branch or wide[e]:
             continue
         Q = resample(P, 1.)
         r, _ = ring_r(V2, Q)
@@ -410,7 +460,15 @@ def radii(G, V, edt, log=print):
     flat = {}
     for e, (a, b, P) in G.E.items():
         sf, f, core = prof[e]
-        r = flat_r(edt, resample(P, 1.), core, np.nanmedian(f[core]) if core.sum() >= 2 else np.nan)
+        r0 = np.nanmedian(f[core]) if core.sum() >= 2 else np.nan
+        if wide[e]:
+            if not wide[e] < 1.1 * r0:
+                flat[e] = float(np.clip(wide[e], RMIN, RMAX))
+            continue
+        Q = resample(P, 1.)
+        if e in branch:
+            Q, core = Q[branch[e]], core[branch[e]]
+        r = flat_r(edt, Q, core, r0) if e not in hidden and len(Q) > 3 else None
         if r:
             flat[e] = r
     log('radius from the area of the cross-section on %d wide segments%s' % (len(flat), ', %.1f um at most' % max(flat.values()) if flat else ''))
@@ -421,16 +479,16 @@ def radii(G, V, edt, log=print):
     log('half-max / wall-distance radius ratio %.2f, no half-max reading on %d segments' % (k, sum(np.isnan(v) for v in med.values())))
     rad = {e: float(np.clip(v if np.isfinite(v) else k * rg[e], RMIN, 22)) for e, v in med.items()}
     rad = {e: (r if r < 1.9 * rg[e] + 1 else float(np.clip(1.4 * rg[e], RMIN, 22))) for e, r in rad.items()}
-    for e, r in flat.items():
+    for e, r in {**flat, **hidden}.items():
         rad[e] = r
         prof[e] = (prof[e][0], prof[e][1], np.zeros(len(prof[e][2]), bool))
     G.flat = set(flat)
     return rad, prof
 
 
-def build(G, ex, V, edt, log=print):
+def build(G, ex, V, edt, log=print, axis=None):
     """graph + exits -> Geo with radius profiles; open ends run on to their domain face"""
-    rad, prof = radii(G, V, edt, log)
+    rad, prof = radii(G, V, edt, log, axis)
     chains = pair_trunks(G, rad)
     g = Geo()
     X = []

@@ -33,7 +33,8 @@ def add_args(ap):
 
 
 def start_graph(case, edt, image, joining, log):
-    """the simplified raw graph with one line per wide vessel and its gaps joined -> (graph, number of joins). It does
+    """the simplified raw graph with one line per wide vessel and its gaps joined -> (graph, number of joins, lines of the
+    wide vessels). It does
     not depend on the edits, so it is kept in work/net_start.npz for the next audit round"""
     raw, kept = case.w('skel_raw.npz'), case.w('net_start.npz')
     key = [br.VERSION, wide.VERSION, bool(joining)] + [case.w(f).stat().st_mtime_ns for f in ('skel_raw.npz', 'image.npy', 'mask.npy', 'edt.npy')]
@@ -41,17 +42,19 @@ def start_graph(case, edt, image, joining, log):
         d = load(kept)
         if d.get('key') == key:
             log('start graph from work/net_start.npz')
-            return ng.Net.from_dict(d), d['joins']
+            return ng.Net.from_dict(d), d['joins'], d['axis']
     G = ng.simplify(ng.Net.from_dict(load(raw)), edt, log)
-    joins = []
+    joins, axis = [], np.zeros((0, 6))
     if joining:
-        G = ng.simplify(wide.retrace(G, edt, log), edt, log)
+        G = wide.retrace(G, edt, log)
+        axis = getattr(G, 'axis', axis)
+        G = ng.simplify(G, edt, log)
         joins = br.bridge(G, edt, image, np.load(case.w('mask.npy'), mmap_mode='r'), log)
         save(case.w('joins.npz'), dict(paths=[P for P, _ in joins] or [np.zeros((0, 3))], signal=np.array([s for _, s in joins])))
         G = ng.simplify(G, edt, log)
-    d = dict(G.to_dict(), key=key, joins=len(joins))
+    d = dict(G.to_dict(), key=key, joins=len(joins), axis=axis)
     save(kept, d)
-    return ng.Net.from_dict(d), len(joins)
+    return ng.Net.from_dict(d), len(joins), axis
 
 
 def run(case: Case, args=None):
@@ -61,7 +64,7 @@ def run(case: Case, args=None):
         edt, image = load_volume(case, 'edt', 'image')
         ng.configure(edt.shape)
         joining = volume_info(case).get('mode') == 'raw' and not getattr(args, 'no_bridge', False)
-        G, njoins = start_graph(case, edt, image, joining, log)
+        G, njoins, axis = start_graph(case, edt, image, joining, log)
         files = [] if getattr(args, 'no_edits', False) else case.edit_files(getattr(args, 'upto', None))
         E = [(f.name, e) for f in files for e in ed.load_file(f, fr)]
         log('edit files', [f.name for f in files], 'edits', len(E))
@@ -74,7 +77,7 @@ def run(case: Case, args=None):
         log('nodes', len(G.N), 'edges', len(G.E), 'mm', round(G.length_mm(), 2), 'degrees', dict(sorted(deg.items())))
         log('exits', dict(Counter(ex.values())), 'pieces', len(comps), 'short edges <6 um', sum(plen(P) < 6 for *_, P in G.E.values()))
         d = G.to_dict()
-        d.update(exit_node=np.array(sorted(ex), np.int64), exit_face=[ex[n] for n in sorted(ex)], cuts=cuts or [np.zeros((0, 3))],
+        d.update(axis=axis, exit_node=np.array(sorted(ex), np.int64), exit_face=[ex[n] for n in sorted(ex)], cuts=cuts or [np.zeros((0, 3))],
                  failed_edits=[[s, e] for s, e in failed])
         save(case.w('net.npz'), d)
         # stage: the graph plus the removed dead ends, flagged

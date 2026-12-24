@@ -20,11 +20,12 @@ from . import netgraph as ng
 from .common import plen, resample
 from .geometry_core import sections
 
-VERSION = 8         # of the lines this makes; step 03 keeps its start graph until it changes
+VERSION = 11         # of the lines this makes; step 03 keeps its start graph until it changes
 CORE = 3.5          # um, wall distance: vessels over about 7 um across. At 5 the ladders of thinner ones all ran into one point
 LOW = 2.5           # um, down to this wall distance the lumen of such a vessel is followed, so its line does not stop short
 MIN_CORE = 200      # voxels; a smaller core is a junction blob, not a vessel
 BROAD = 60.         # um to the side that one line can stand for, in a vessel that is pressed flat (up to 100 um wide)
+RIM = 12.           # um from the middle part of a flat vessel within which old lines in its plane are part of its rim
 WALL = 1.5          # um outside the lumen that still count as inside
 OFF = [(a, b, c) for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1) if (a, b, c) > (0, 0, 0)]
 
@@ -231,8 +232,8 @@ def retrace(G, edt, log=print):
     es = np.r_[0, np.cumsum(np.bincount(lab[I], minlength=len(size)))]
     new = np.empty(len(V), np.int64)
     new[order] = np.arange(len(V)) - np.repeat(start[:-1], size)
-    N, E = {}, []
-    kept, nxt, moved, n_kept = [], [], [], 0
+    N, E, path = {}, [], []             # path: number of the line that each new edge is a piece of
+    kept, nxt, n_kept = [], [], 0
     for c in np.nonzero((size >= MIN_CORE) & (top_r > CORE))[0]:
         v, e = order[start[c]:start[c + 1]], eo[es[c]:es[c + 1]]
         paths, X, back = trace_core(V[v], r[v], new[I[e]], new[J[e]], L[e], edt)
@@ -240,11 +241,10 @@ def retrace(G, edt, log=print):
             continue
         kept.append(v)
         nxt.append(np.where(back >= 0, back + n_kept, -1))
-        moved.append(X)
         n_kept += len(v)
         cut = {int(q) for p in paths for q in (p[0], p[-1])}
         node = {}
-        for p in paths:                    # split at the voxels where later paths begin
+        for number, p in enumerate(paths, max(path, default=-1) + 1):      # split at the voxels where later paths begin
             k = [i for i, q in enumerate(p.tolist()) if q in cut]
             for a, b in zip(k[:-1], k[1:]):
                 for q in (int(p[a]), int(p[b])):
@@ -253,17 +253,37 @@ def retrace(G, edt, log=print):
                         N[node[q]] = X[q]
                 P = X[p[a:b + 1]]
                 E.append((node[int(p[a])], node[int(p[b])], P))
+                path.append(number)
     if not kept:
         return G
     n_tree = len(E)
     wide_mm = sum(plen(P) for *_, P in E) / 1000
     T = cKDTree(V[np.concatenate(kept)])
-    nxt, moved = np.concatenate(nxt), np.concatenate(moved)
+    nxt = np.concatenate(nxt)
     line = np.vstack([P for *_, P in E])
     Tl = cKDTree(line)
     top = np.array(edt.shape) - 1
     rl = np.asarray(edt[tuple(np.clip(np.round(line).astype(int), 0, top).T)])
-    to_side = np.maximum(reach(rl), np.minimum(1.1 * np.concatenate([half_width(edt, P) for *_, P in E]) + 4, BROAD))
+    flat = [sections(edt, P, int(BROAD), 4., plane=True) for *_, P in E]
+    half = np.concatenate([np.nan_to_num(f[1]) for f in flat])
+    thick = np.concatenate([np.nan_to_num(f[2]) for f in flat])
+    thin = np.nan_to_num(np.vstack([f[3] for f in flat]))
+    area = np.concatenate([np.nan_to_num(f[0]) for f in flat])
+    piece = np.repeat(path, [len(P) for *_, P in E])
+    for q in np.unique(piece):             # along the whole line: a section at a branch takes in part of the branch
+        k = np.nonzero(piece == q)[0]
+        first = np.nonzero(piece < q)[0]
+        if len(first):                     # the start of a later line lies in the vessel that it joins: a section there is of that one
+            d, i = cKDTree(line[first]).query(line[k])
+            own = np.nonzero(d > half[first[i]] + 1)[0]
+            if len(own):
+                near = own[np.abs(np.arange(len(k))[:, None] - own[None]).argmin(1)]
+                half[k], thick[k], area[k], thin[k] = half[k[near]], thick[k[near]], area[k[near]], thin[k[near]]
+            else:
+                half[k] = thick[k] = area[k] = np.minimum(rl[k], 3.)
+        half[k], thick[k], area[k] = (ndi.median_filter(x[k], 61, mode='nearest') for x in (half, thick, area))
+    axis = np.c_[line, np.where(area > 3, np.maximum(area, rl), area), half, piece]
+    to_side = np.maximum(reach(rl), np.minimum(1.1 * half + 4, BROAD))
     old_mm = 0.
     base = len(N)
     ids = {}
@@ -276,11 +296,16 @@ def retrace(G, edt, log=print):
     loose = []                             # (edge index, side) to be joined to the new lines
     extra = 10 ** 9
     for a, b, P in G.E.values():
-        d = T.query(P, distance_upper_bound=LOW + 4)[0]
+        d = T.query(P, distance_upper_bound=RIM)[0]
         inside = d <= LOW + WALL
         dl, k = Tl.query(P)
         near = np.nonzero(~inside & (dl <= to_side[k]))[0]
         inside[near] = sees(P[near], line[k[near]], edt)
+        # the rim of a flat vessel is frayed, with slits that hide it from the line: what lies in the plane of the vessel there
+        # belongs to it, too
+        up = np.abs(((P - line[k]) * thin[k]).sum(1))
+        flush = (half[k] > 1.7 * thick[k]) & (up <= thick[k] + 1) & (dl <= half[k] + 4)
+        inside |= flush & (d < RIM)
         if not inside.any():
             E.append((keep(a), keep(b), P))
             continue
@@ -290,8 +315,13 @@ def retrace(G, edt, log=print):
             i, j = int(run[0]), int(run[-1])
             old_mm -= plen(P[i:j + 1])
             ca, cb = i > 0, j < len(P) - 1
-            if ca and cb and (d[i:j + 1].max() < LOW + 4 or j - i < 4):
-                continue                   # only skims the wall
+            long = plen(P[i:j + 1])
+            if ca and cb and (long < 20 or (long < 60 and d[i:j + 1].max() < np.inf)):
+                continue                   # only skims the wall, or goes round a pit in it
+            if ca and cb and flush[i:j + 1].all():
+                continue                   # along the rim and back, behind a longer slit
+            if ca != cb and long < 20 and G.deg(b if ca else a) == 1 and d[i:j + 1].max() < np.inf:
+                continue                   # a thread of the frayed rim
             Q = P[max(i - 1, 0):j + 2]
             if len(Q) < 2:
                 continue
@@ -330,8 +360,13 @@ def retrace(G, edt, log=print):
             v = [int(T.query(p)[1])]
             while nxt[v[-1]] >= 0:
                 v.append(int(nxt[v[-1]]))
-            k = int(C.query(moved[v[-1]])[1])
-            turn = ndi.gaussian_filter1d(T.data[v], 2, axis=0, mode='nearest')[1:-1]
+            # as far as it takes to see the line: the path itself ends where the line was before it was moved to the middle
+            v = T.data[v]
+            k = C.query(v)[1]
+            seen = np.nonzero(sees(v, C.data[k], edt))[0]
+            m = int(seen[0]) if len(seen) else len(v) - 1
+            k = int(k[m])
+            turn = ndi.gaussian_filter1d(v[:m + 1], 2, axis=0, mode='nearest')[1:]
         m, qm = _attach(H, pieces.setdefault(int(own[k]), [int(own[k])]), C.data[k])
         a, b, P = H.E[e]
         way = np.vstack([p, turn, qm])
@@ -342,6 +377,7 @@ def retrace(G, edt, log=print):
         H.adj[m].append(e)
     H.reindex()
     H = ng.Net({k: v for k, v in H.N.items()}, [tuple(x) for x in H.E.values()])
+    H.axis = axis
     log('wide vessels traced again: %d pieces, %.2f mm of centerline (%.2f mm before), %d branches joined to them'
         % (len(kept), wide_mm, old_mm / 1000, len(loose)))
     return H
