@@ -5,6 +5,9 @@
 Cuts a box of 2 x HALF um around each place out of the project, with every vessel that comes near it unchanged, meshes it and
 prints the places where the wall is poor (model frame), as `network build --spots` does for the whole model. Poor spots within 3 um
 of the sides of the box come from the cut and are left out. A place without spots is clean.
+
+With --fix CASE the junctions at a poor place get a smaller rounding, the largest of ROUNDINGS that makes the place clean. It is
+written to edits/roundings.json, which step 12 reads: run step 12 again afterwards. What stays poor needs another path or width.
 """
 from __future__ import annotations
 
@@ -24,6 +27,8 @@ KIT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KIT / 'tools'))
 import mvcad_file  # noqa: E402
 
+OFF = .5
+ROUNDINGS = 5., 4., 3., 2.
 NEAR = 40.             # um round the box: vessels, junctions and roundings that can still matter inside it
 SPOT = re.compile(r'spot (.+?) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) worst ([\d.]+) count (\d+)')
 
@@ -63,6 +68,33 @@ def look(doc, place, half, size, folder, box):
     return dict(place=[float(v) for v in place], meshed='surface:' in text, spots=spots, log=text.strip().splitlines()[-1:])
 
 
+def poor(r):
+    """poor triangles or vertices of the place r. A wall that sits less than OFF um off its place, with good triangles, does no harm"""
+    return sum(s['count'] for s in r['spots'] if s['kind'] != 'off the wall' or s['worst'] > OFF) if r['meshed'] else 10 ** 9
+
+
+def smaller_rounding(doc, r, half, size, folder, box, reach=6.):
+    """the largest rounding diameter of the junctions near the poor spots of r that makes the place clean -> (rounding, junctions) or None"""
+    node = doc['node']
+    P = doc['xyz'][node['point']]
+    spots = np.array([s['at'] for s in r['spots']] or [r['place']], float)
+    d = np.linalg.norm(P[:, None] - spots[None], axis=2).min(1) if len(P) < 5000 else np.min([np.linalg.norm(P - q, axis=1) for q in spots], 0)
+    known = np.isfinite(node['roundingDiameter'])
+    for far in (reach, 2.5 * reach):
+        k = known & (d < far)
+        if not k.any():
+            continue
+        for v in ROUNDINGS:
+            if (node['roundingDiameter'][k] <= v).all():
+                continue
+            new = dict(doc, node=dict(node, roundingDiameter=np.where(k, np.minimum(node['roundingDiameter'], v), node['roundingDiameter'])))
+            sub = Path(folder) / ('r%d_%g' % (far, v))
+            sub.mkdir(exist_ok=True)
+            if not poor(look(new, r['place'], half, size, sub, box)):
+                return v, np.unique(P[k], axis=0).round(2).tolist()
+    return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('project')
@@ -71,6 +103,7 @@ def main(argv=None):
     ap.add_argument('--half', type=float, default=20.)
     ap.add_argument('--threads', type=int, default=4)
     ap.add_argument('--json')
+    ap.add_argument('--fix', metavar='CASE', help='find smaller roundings for the poor places and write them to CASE/edits/roundings.json')
     a = ap.parse_args(argv)
     doc = mvcad_file.read(a.project)
     sides = doc['document']['boundingBox']['planeIds']
@@ -78,11 +111,29 @@ def main(argv=None):
     box = np.array([off[k] for k in sides], float)
     with tempfile.TemporaryDirectory() as t, ThreadPoolExecutor(a.threads) as ex:
         out = list(ex.map(lambda p: look(doc, p, a.half, a.size, t, box), a.at))
+        if a.fix:
+            bad = [r for r in out if poor(r)]
+            for r, f in zip(bad, ex.map(lambda r: smaller_rounding(doc, r, a.half, a.size, t, box), bad)):
+                r['rounding'] = f
     for r in out:
-        state = 'clean' if r['meshed'] and not r['spots'] else 'NOT MESHED: %s' % ' '.join(r['log']) if not r['meshed'] else '%d poor' % sum(s['count'] for s in r['spots'])
+        state = 'NOT MESHED: %s' % ' '.join(r['log']) if not r['meshed'] else '%d poor' % poor(r) if poor(r) else 'good, wall up to %.2f um off its place' % max(
+            s['worst'] for s in r['spots']) if r['spots'] else 'clean'
         print('%7.1f %7.1f %7.1f  %s' % (*r['place'], state))
         for s in sorted(r['spots'], key=lambda s: -s['count'])[:6]:
             print('        %-14s at %.1f %.1f %.1f worst %.3f count %d' % (s['kind'], *s['at'], s['worst'], s['count']))
+        if r.get('rounding'):
+            print('        clean with rounding %g at %d junctions' % (r['rounding'][0], len(r['rounding'][1])))
+    if a.fix:
+        path = Path(a.fix) / 'edits' / 'roundings.json'
+        old = json.loads(path.read_text(encoding='utf-8')) if path.exists() else dict(frame='model', junctions=[])
+        best = {tuple(j['at']): j['rounding_diameter'] for j in old['junctions']}
+        for r in out:
+            for p in r['rounding'][1] if r.get('rounding') else []:
+                best[tuple(p)] = min(best.get(tuple(p), 99.), r['rounding'][0])
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(json.dumps(dict(old, junctions=[dict(at=list(p), rounding_diameter=v) for p, v in best.items()])), encoding='utf-8')
+        n = sum(bool(r.get('rounding')) for r in out)
+        print('%d places clean, %d more with a smaller rounding (%s), %d stay poor' % (sum(not poor(r) for r in out), n, path.name, sum(bool(poor(r)) for r in out) - n))
     if a.json:
         Path(a.json).write_text(json.dumps(out), encoding='utf-8')
 
