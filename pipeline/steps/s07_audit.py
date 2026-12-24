@@ -14,6 +14,9 @@ vessels at different depths (a straight line = two vessels within about 45 deg o
                 straight through); flagged when the arms pair into straight lines, or 3+ junctions, or the mask is
                 1.4x wider than the widest vessel                                          -> dissolve (or, when the
                 smaller branch is a short vessel < 80 um that only runs to a face, cutbranch)
+  wide vessel   small branches of a vessel over 12 um wide start at its wall, not at its axis, so branches that share a
+                place on the axis are no crossing and are left alone; when two of them line up past the side of the wide
+                vessel, the place is reported to look at by eye, as parting them would run through its lumen
 Reported, not edited: depth bridges and steep branches, junctions of 4+ vessels, split-merge-split places along the
 first flow, and mask pieces the graph does not cover ("missed").
 Writes work/audit.json, edits/audit_proposed.json (not applied: names not starting with a digit are not edits),
@@ -39,6 +42,7 @@ from ..stageio import seg_polylines
 
 ID, TITLE = '07_audit', 'Crossing / blob audit'
 LMAX, LMAX_STRAIGHT = 10., 14.
+WIDE = 12.           # um, from this diameter on a branch starts well away from the axis
 
 
 def add_args(ap):
@@ -99,6 +103,32 @@ class Audit:
         z, y, x = np.round(p).astype(int)
         return float(self.E[max(z - r, 0):z + r + 1, max(y - r, 0):y + r + 1, max(x - r, 0):x + r + 1].max())
 
+    def on_wide(self, at, qs):
+        """'' unless the vessels qs around the point `at` are small branches of one wide vessel. Then 'sides', or 'past'
+        when two of the branches are in line with each other and pass beside its axis"""
+        S = self.S
+        D = {q: S[q]['D'] for q in qs}
+        top = max(D.values())
+        thin = [q for q in qs if D[q] < .65 * top]
+        if top < WIDE or len(thin) < max(1, len(qs) - 2):
+            return ''
+        wall = []
+        for q in thin:
+            P = S[q]['P']
+            d = np.linalg.norm(P - at, axis=1)
+            if d[-1] < d[0]:
+                P, d = P[::-1], d[::-1]
+            out = d > top / 2 + 1
+            i = int(out.argmax()) if out.any() else len(P) - 1
+            t = P[min(i + 8, len(P) - 1)] - P[i]
+            wall.append((P[i], t / max(np.linalg.norm(t), 1e-9)))
+        for i, (p, t) in enumerate(wall):
+            for q, u in wall[i + 1:]:
+                w = np.clip((at - p) @ (q - p) / max((q - p) @ (q - p), 1e-9), 0, 1)
+                if t @ u < -.7 and np.linalg.norm(p + w * (q - p) - at) > .3 * top:
+                    return 'past'
+        return 'sides'
+
     # cross_audit: H links and X nodes
     def cross(self):
         S, at, X, op, cls = self.S, self.at, self.X, self.op, self.cls
@@ -155,6 +185,9 @@ class Audit:
                     calls[-1]['cross'] = False
                     calls[-1]['note'] = 'H cut here'
                     ok = False
+                if ok and self.on_wide(p, qs):
+                    calls[-1].update(cross=False, wide=self.on_wide(p, qs))
+                    ok = False
                 if ok:
                     keep = [self.far(q, n, 3, 6).round(1).tolist() for q in (q1, q2)]
                     sh = float(np.sign(sep) * min(max((D_line + D_rest) / 4, 3), 6))
@@ -191,9 +224,11 @@ class Audit:
             mid = P[len(P) // 2]
             sep = float(z1 - z2)
             ok = abs(sep) >= 3.5 and not ({q, *ua, *vb} & busy)
+            wide = self.on_wide(mid, [*ua, *vb]) if ok else ''
+            ok = ok and not wide
             out.append(dict(kind='stretchedX', seg=q, L=round(s['L'], 1), at=mid.round(1).tolist(), line1=list(l1), line2=list(l2),
                             straight=[round(d1, 2), round(d2, 2)], sep=round(sep, 1), thick=self.thick(mid), D=round(s['D'], 1),
-                            cls=str(self.cls[q]), cross=bool(ok), segs=[q, *ua, *vb]))
+                            cls=str(self.cls[q]), cross=bool(ok), wide=wide, segs=[q, *ua, *vb]))
             if ok:
                 keep = [self.far(l1[0], a, 3, 6).round(1).tolist(), self.far(l1[1], b, 3, 6).round(1).tolist()]
                 edits.append(dict(op='uncross', at=mid.round(1).tolist(), ends=[self.X[a].round(1).tolist(), self.X[b].round(1).tolist()],
@@ -261,9 +296,11 @@ class Audit:
             segs = sorted(set(qs) | inner)
             if flag and set(segs) & busy:
                 flag = False
+            wide = self.on_wide(ctr, qs) if flag else ''
+            flag = flag and not wide
             rec = dict(kind=kind if not blob or kind != 'X' else 'blob', nodes=sorted(int(n) for n in c), at=ctr.round(1).tolist(), arms=qs,
                        pairs=[list(x) for x in p], dots=dots, left=l, zsep=[round(abs(Z[a] - Z[b]), 1) for a, b in p], mask_r=round(w, 1),
-                       rmax=round(rmax, 1), blob=bool(blob), plus=bool(plus), flag=bool(flag), cross=bool(flag), segs=segs)
+                       rmax=round(rmax, 1), blob=bool(blob), plus=bool(plus), flag=bool(flag), cross=bool(flag), wide=wide, segs=segs)
             out.append(rec)
             if not flag:
                 continue
@@ -412,6 +449,12 @@ def run(case: Case, args=None):
         log('H candidates', sum(c['kind'] == 'H' for c in cross), 'crossing', nH, '| X candidates', sum(c['kind'] == 'X' for c in cross), 'crossing', nX)
         log('stretched X candidates', len(xl), 'crossing', nS)
         log('+ / blob clusters', len(pl), 'flagged', dict(cnt_plus), 'blob by width', sum(o['blob'] for o in pl))
+        beside = [c for c in cross + xl + pl if c.get('wide')]
+        past = []
+        for c in beside:
+            if c['wide'] == 'past' and not any(np.linalg.norm(np.subtract(c['at'], o['at'])) < 10 for o in past):
+                past.append(c)
+        log('small branches at one place of a wide vessel, left alone', len(beside), '| two of them in line past it, look by eye', len(past))
         log('depth links / steep branches', len(bridges), '| junctions of 4+', len(x4), '| split-merge-split', len(sms) if Q is not None else 'no flow',
             '| merges', nm, 'splits', ns)
         log('mask not covered by the graph: %.1f%% of mask voxels, %d pieces >= 60 um3' % (100 * frac, len(miss)))
@@ -446,6 +489,9 @@ def run(case: Case, args=None):
             for q in c['segs']:
                 flags.setdefault(q, lab)
             places.append((lab, c))
+        for c in past:
+            for q in c['segs']:
+                flags.setdefault(q, 'check: vessel past a wide one?')
         for c in bridges + x4 + sms:
             for q in c['segs']:
                 flags.setdefault(q, 'check: ' + c['kind'])
@@ -458,7 +504,7 @@ def run(case: Case, args=None):
             mc.remove_views(case.dir, 'audit_now_')
             dax = 'xyz'[fr.axis[0]]
             look = 'xyz'[[k for k in range(3) if k != fr.axis[0]][0]]     # look across the depth axis, so depth shows
-            todo = [('now', lab, c, ID) for lab, c in places] + [('now', 'missed vessel?', m, ID) for m in miss[:15]]
+            todo = [('now', lab, c, ID) for lab, c in places] + [('now', 'vessel past a wide one?', c, ID) for c in past] + [('now', 'missed vessel?', m, ID) for m in miss[:15]]
             if written:
                 todo += [(written.stem, lab, c, None) for lab, c in places]
             count = {}

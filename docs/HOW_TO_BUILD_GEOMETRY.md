@@ -258,6 +258,8 @@ Step 07 finds these shapes, each of two straight vessels at different depths:
     the same junction, because that makes a closed loop. With an odd count, one end stays as a real branch on the
     nearest line. Clusters of more than 10 arms are refused: look at those by eye.
 - A straight line is two vessels whose directions, measured 3 to 10 µm out, are within about 45° of opposite.
+- Small branches of a vessel over 12 µm wide start at its wall, not at its axis. The audit leaves branches that share a
+  place on the axis of such a vessel alone, and lists the places where two of them line up past its side (look by eye).
 - Depth is the least certain direction. A + junction or a blob is treated as a crossing even when both vessels seem
   to sit at the same depth (rule 11).
 - Parting a vessel must not leave a dead end. Compare the dead ends of step 03 before and after.
