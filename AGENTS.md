@@ -24,6 +24,7 @@ What is in this folder:
 | `pipeline/` | Python steps from image stack to `.mvcad`. Each step's usage is in its docstring. |
 | `tools/mvcad_case.py` | Python helpers to write case files (stages, references, views, flags). |
 | `tools/stack_setup.py` | Reads the TIFFs and sets up the frame, the box and step 01. |
+| `tools/slice_review.py` | Draws every vessel over its raw slices; you decide keep, correct or remove for each. |
 | `tools/mvcad_file.py` | Read and write compact `.mvcad` projects as numpy columns. |
 | `docs/HOW_TO_BUILD_GEOMETRY.md` | **The build guide.** Read it before building a geometry. |
 | `docs/CASE_FORMAT.md` | The case folder contract: every file, every field. |
@@ -53,6 +54,7 @@ background process; it opens the browser unless you pass `--no-open`.
 | New case | `node mvcad.mjs init cases/MyNet` | step 1 below |
 | TIFF reference | `python tools/stack_setup.py TIFFS --case cases/MyNet`, then step 01 | step 2; guide, [Set up the TIFF reference](docs/HOW_TO_BUILD_GEOMETRY.md#set-up-the-tiff-reference) |
 | Build the network | `python pipeline/run.py cases/MyNet --from 02 --audit-rounds 3` | guide, [Build steps](docs/HOW_TO_BUILD_GEOMETRY.md#build-steps) |
+| Check every vessel on its raw slices | `python tools/slice_review.py cases/MyNet` | step 3; guide, [Check every vessel on its raw slices](docs/HOW_TO_BUILD_GEOMETRY.md#check-every-vessel-on-its-raw-slices) |
 | Read and answer flags | `node mvcad.mjs flags cases/MyNet` | steps 4-5; guide, [Resolving flags](docs/HOW_TO_BUILD_GEOMETRY.md#resolving-flags) |
 | Final model | `check`, `build --background`, `verify` | step 6; guide, [Checks and limits](docs/HOW_TO_BUILD_GEOMETRY.md#checks-and-limits) |
 
@@ -87,6 +89,13 @@ true.
    faces): a camera, a clip slab or a slice index, highlighted segments, and `notes` that say what to look for. The
    viewer has no list of views, so give the human the links (`http://127.0.0.1:5180/#/view/<id>`), the few that matter
    most first. Then ask them to press **Flags** and click on anything that looks wrong.
+
+   **Before you show a stage to the human, check every vessel on its raw slices yourself.** The mask and the audits
+   cannot see a vessel that the mask made up. `python tools/slice_review.py cases/<name>` draws each vessel over the
+   source slices at its own depth, with side views, the doubtful ones first. Look at every picture and decide each
+   vessel: `--decide ID keep|correct|remove "what the slices show"`. Remove what has no lumen of its own (wall bumps,
+   specks, stubs to a face), correct what is real but wrong, rebuild, and look again until every vessel is decided.
+   The human should find what you could not tell from the image, not what one look at a slice would have shown.
 4. **Read the flags.** The human's flags are in `review/flags.json`, and nowhere else. `node mvcad.mjs flags
    cases/<name>` prints the open ones with their number, the point, the segment and its diameter, the nearest junction,
    the slice and the note, and shows the human that you have seen them. A flag without a note means "check this place".
@@ -143,6 +152,7 @@ cases/<name>/
   views/<id>.json            your review views; views/<id>/index.html for custom pages
   review/flags.json          the human's flags and edits, numbered; you reply, resolve or ask
   review/board.json          your message board in the viewer (node mvcad.mjs say)
+  review/slice_review.json   your keep / correct / remove for each vessel, from tools/slice_review.py
   edits/                     your corrections and the human's edits, applied by the pipeline on every rebuild
   work/                      the pipeline's own files
   model/<name>.mvcad         the project the full build uses

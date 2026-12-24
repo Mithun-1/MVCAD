@@ -208,6 +208,25 @@ Written by the viewer when the human plants a flag; read and answered by the age
 - Cases made before kit 0.3 have the same list in `review/comments.json` as `{"comments": [...]}`. It is read when
   there is no `flags.json`, and moves there with the first change.
 
+## review/slice_review.json
+
+Written by `tools/slice_review.py`: the agent's decision on each vessel after looking at it on the raw slices.
+
+```json
+{ "decisions": [
+    { "stage": "09_centerlines", "segment": 220, "decision": "remove", "note": "no lumen reaches the face",
+      "by": "agent", "at": "ISO time", "mid": [x, y, z], "length_um": 14.2, "d_um": 3.1,
+      "edit": "edits/31_slice_review.json" } ],
+  "progress": { "stage": "12_model", "stage_updated": "ISO time", "checked": "ISO time", "vessels": 77, "decided": 70,
+                "keep": 64, "correct": 3, "remove": 3, "doubtful_open": 2 } }
+```
+
+- `decision`: `keep` | `correct` | `remove`. `remove` also writes a whole-vessel `delete` at `mid` into `edit`.
+- A decision applies to the vessel of any stage whose middle (`mid`, half its length along the line) lies within 3 µm
+  and whose length differs by at most 20 % (3 µm for short ones). The newest one wins.
+- `progress` is the count for the stage the tool last looked at; `status` and `verify` read it, and treat it as out of
+  date when that stage has changed since (`stage_updated`).
+
 ## review/board.json
 
 `{ "text": "Rebuilding from step 03. About 8 minutes.", "updated": "ISO time" }`. The agent's message board: one short text
