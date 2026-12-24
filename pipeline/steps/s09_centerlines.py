@@ -302,11 +302,19 @@ def geom(g0, sn, D, log):
 
 
 # ----------------------------------------------------------------------------------------------- export
-def taper(vessels, D, steep=.55):
+def taper(vessels, D, sn=None, steep=.55):
     """a vessel can change its width only as fast as the surface kernel can follow: between two stretches that are both short the
-    wall would be a steep cone and break. The shorter of the two then takes a width nearer to the other one. vessels: per vessel
-    its (segment, length) in order. Changes D; returns [(segment, old D, new D)]"""
+    wall would be a steep cone and break. The shorter of the two then takes a width nearer to the other one, but does not grow much
+    wider than all it leads to: a wide end in the middle of a thin junction is worse than the cone. vessels: per vessel its (segment,
+    length) in order. Changes D; returns [(segment, old D, new D)]"""
     was = D.copy()
+
+    def most(a, b):                 # the widest that a may become to meet b
+        if sn is None:
+            return np.inf
+        far = [e for e in 'ab' if b not in sn.at[sn.S[a][e]]]
+        o = [D[j] for e in far for j in sn.at[sn.S[a][e]] if j != a]
+        return 1.25 * max(o) if o else np.inf
 
     def slope(d, e, k, m):          # of the wall, from the kernel's law (geometry_core.wall_radius)
         x, y = abs(d - e) / 2, max(.8 * (d + e), 4.5 * abs(d - e)) / 2
@@ -317,8 +325,10 @@ def taper(vessels, D, steep=.55):
             for (p, k), (q, m) in zip(v[:-1], v[1:]):
                 if slope(D[p], D[q], k, m) > steep:
                     a, b = (p, q) if k < m else (q, p)
-                    D[a] += .15 * (D[b] - D[a])
-                    n += 1
+                    new = D[a] + .15 * (D[b] - D[a])
+                    if new < D[a] or new <= most(a, b):
+                        D[a] = new
+                        n += 1
         if not n:
             break
     return [(int(q), round(float(was[q]), 1), round(float(D[q]), 1)) for q in np.nonzero(np.abs(D - was) > .05)[0]]
@@ -381,7 +391,7 @@ def export(g, sn, DM, fr, drop_pts, log, drop=()):
                 i += 1
     log('links dropped', len(DROP), 'vessels joined', nm)
     log('short pieces whose width steps too steeply for the wall (segment, D before, after):',
-        taper([[(q, Lc(c, a, b)) for q, a, b in sec] for c, sec in zip(C2, E2)], D))
+        taper([[(q, Lc(c, a, b)) for q, a, b in sec] for c, sec in zip(C2, E2)], D, sn))
     P, P0, off, runs, vn, J = [], [], [0], [], [], []
     for ci, (c, sec) in enumerate(zip(C2, E2)):
         P.append(X[c])

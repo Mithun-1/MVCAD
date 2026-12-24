@@ -74,6 +74,28 @@ def unseen(sn, M, log, longest=60.):
         {q: (d, round(float(2 * M[q]['r']), 1)) for q, d in was.items()})
 
 
+def spurs(sn, M, log):
+    """where a vessel leaves a wide trunk, the short piece from the middle of the trunk to its wall is seen in the trunk only: even
+    clear cuts there show the trunk. Such a piece is about as long as wide, a trunk runs on past one end of it, and at the other end
+    everything is much thinner. It takes the width of what it leads to (of a line that step 03 traced only a gross mismatch counts, as
+    in unseen: where a flat vein forks, the first piece may well be wide). Changes the readings M"""
+    was, new = {}, {}
+    for q, m in enumerate(M):
+        r = m['r']
+        if not np.isfinite(r) or sn.S[q]['L'] > 3 * r:
+            continue
+        o = [[M[j]['r'] for j in sn.at[sn.S[q][e]] if j != q] for e in 'ab']
+        for past, thin in (o, o[::-1]):
+            if sum(x > .5 * r for x in past) >= 2 and thin and np.isfinite(thin).all() and max(thin) < .5 * r:
+                x = 1.25 * float(np.cbrt(np.sum(np.power(thin, 3))))
+                if x < (.48 if m['wide'] else 1.) * r:
+                    new[q] = x
+                    was[q] = round(float(2 * r), 1), round(2 * x, 1)
+    for q, r in new.items():
+        M[q].update(r=r, flat=True)
+    log('short pieces inside a trunk, with the width of the trunk, taken back (segment: from, to):', was)
+
+
 def measure(V, trunks, g, sn, log):
     S = sn.S
     SH = np.array(V.shape)
@@ -155,6 +177,7 @@ def measure(V, trunks, g, sn, log):
             ratio.append(r / r0)
             out[q].update(r=r, flat=True)
     unseen(sn, out, log)
+    spurs(sn, out, log)
     if ratio:
         log('smear along depth %.1f um; area of the cross-section / width sideways, pct 5/50/95' % smear, np.nanpercentile(ratio, [5, 50, 95]).round(2).tolist())
     Dm = 2 * np.array([o['r'] for o in out])
