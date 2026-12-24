@@ -362,7 +362,29 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     mine.replies.push({ author: 'agent', created: new Date().toISOString(), text: 'e2e: split it in 05_live' });
     await write();
     await page.waitForFunction(() => window.__mvcad.state.comments.some((c) => c.replies?.some((r) => r.text === 'e2e: split it in 05_live')), null, { timeout: 15000 });
-    assert.equal(await track(), 'Seen,Working,Answered');
+    assert.equal(await track(), 'Seen,Working,Needs you');
+    // the filters: Needs you lists it; the check mark resolves it without opening it, and Resolved lists it then
+    const listed = () => page.evaluate(() => [...document.querySelectorAll('#comment-list .comment-item')].map((e) => e.dataset.id));
+    await page.click('#comment-filter button[data-value="needs"]');
+    assert.deepEqual(await listed(), [mine.id]);
+    assert.match(await page.textContent('#comment-filter button[data-value="needs"]'), /Needs you\s*1/);
+    await page.click(`#comment-list [data-id="${mine.id}"] .flag-check`);
+    await page.waitForFunction((id) => window.__mvcad.state.comments.find((c) => c.id === id).status === 'resolved', mine.id);
+    assert.deepEqual(await listed(), []);
+    await page.click('#comment-filter button[data-value="resolved"]');
+    assert.ok((await listed()).includes(mine.id));
+    assert.equal(JSON.parse(await readFile(join(caseDir, 'review', 'flags.json'), 'utf8')).flags.find((f) => f.id === mine.id).resolved_by, 'human');
+    // numbers: #N in a note links to that flag
+    const withRef = JSON.parse(await readFile(join(caseDir, 'review', 'flags.json'), 'utf8'));
+    const minesNumber = withRef.flags.find((f) => f.id === mine.id).n;
+    assert.ok(Number.isInteger(minesNumber));
+    withRef.flags.push({ id: 'f_e2e_ref', n: 900, created: new Date().toISOString(), author: 'human', status: 'open', text: `same as #${minesNumber}`, replies: [] });
+    await writeFile(join(caseDir, 'review', 'flags.json'), JSON.stringify(withRef));
+    await page.click('#comment-filter button[data-value="all"]');
+    await page.waitForSelector('#comment-list [data-id="f_e2e_ref"] .flag-ref', { timeout: 15000 });
+    assert.equal(await page.textContent('#comment-list [data-id="f_e2e_ref"] .flag-number'), '#900');
+    await page.click('#comment-list [data-id="f_e2e_ref"] .flag-ref');
+    await page.waitForFunction((id) => window.__mvcad.state.selectedComment === id, mine.id);
     await page.click('#ribbon [data-panel="stages"]');
     await page.click('.stage-row[data-id="05_live"]');
     await page.waitForFunction(() => window.__mvcad.state.perf.stage?.id === '05_live');

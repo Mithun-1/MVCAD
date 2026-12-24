@@ -346,6 +346,42 @@ Rules the engine follows:
 - The box is `[0, domain.max]`. The case.json domain wins over the project's own box.
 - The result is a mesh. There is no STEP file for a whole network.
 
+## Check every vessel on its raw slices
+
+The mask, the skeleton and the audits all work on the mask. A vessel that the mask made up (a wall bump, a speck, a
+blurred crossing) looks fine to all of them, and the human then finds it in the viewer. So before you show a stage to
+the human, and again before the full build, look at every vessel on the source slices yourself:
+
+```bash
+python tools/slice_review.py CASE                  # pictures of every vessel not decided yet, doubtful ones first
+python tools/slice_review.py CASE --decide 220 remove "slices 30-34: no lumen between the vessel and the top face"
+python tools/slice_review.py CASE --decide 221 correct "a crossing: cut in edits/31_review.json"
+python tools/slice_review.py CASE --decide 156 keep "lumen clear down to the face" --decide 157 keep "clear"
+```
+
+`--decide` can be given many times in one call; that is much quicker than one call per vessel.
+
+Each picture shows the vessel (yellow) over the raw image at its own depth, with two side views to scale, and its ends:
+green a junction, blue an opening, red a free end. The pictures are in `work/slice_review/<stage>/`: `sheet_NN.png`
+holds several at a time, `seg_<id>.png` one vessel. Look at every one. What to look for:
+
+- **Keep** only when a lumen runs under the whole yellow line, at about its width, in the top view and in both side
+  views.
+- **Remove** a vessel with no lumen of its own: a short branch to a face that is only a bump on its parent's wall, a
+  line over dark tissue, a stub. The tool writes the delete into `edits/NN_slice_review.json`; rebuild from step 03
+  after the last decision.
+- **Correct** a vessel that is real but wrong: it jumps to a neighbor, two vessels that cross are joined, it stops short
+  of where the lumen goes, the wrong width. Make the edit (table in [Resolving flags](#resolving-flags)), name it in the
+  note, rebuild.
+- An opening must show its vessel's lumen reaching the face. Where the image ends before the face, the lumen must reach
+  the image's edge.
+
+The numbers in `index.json` (share of the line on pixels that are bright for their depth, contrast against the tissue around it, short face
+branches, free ends) only choose the order. A vessel with good numbers can still be wrong, so look at all of them.
+A decision follows its vessel through rebuilds while the vessel stays where it is (middle within 3 µm, length within
+20 %); a vessel that changed is shown again. `status` lists the review until every vessel of the latest stage is
+decided, and `verify` reports it (LOOK until then).
+
 ## The review loop with the viewer
 
 `node mvcad.mjs serve cases/MyNet` starts the viewer on the human's computer. The left panel shows the in vivo
@@ -360,8 +396,10 @@ reference (the mask surface and the slice slider from step 01); the right panel 
 
 ### Resolving flags
 
-`node mvcad.mjs flags CASE` prints every open flag of `review/flags.json` and marks them as seen. Tell
-the human when you start on one, with `node mvcad.mjs flags CASE --working ID`: the viewer shows it on the flag. For each one:
+`node mvcad.mjs flags CASE` prints every open flag of `review/flags.json` with its number and marks them as seen. `#12`
+in a note or a reply refers to flag 12, and the listing prints what that flag says; read it, as the human often writes
+"same as #3". Tell the human when you start on one, with `node mvcad.mjs flags CASE --working 12`: the viewer shows it
+on the flag. For each one:
 
 1. **Go to the place.** Read the note, the segment, the nearest junction and the slice. Look at the image there: a few
    slices of `reference/stack/` on both sides, and `work/image.npy` or `mask.npy` along depth. If the flag was made on
@@ -387,8 +425,11 @@ the human when you start on one, with `node mvcad.mjs flags CASE --working ID`: 
    `python pipeline/run.py CASE --from 03`. Read the log: an edit that found nothing to act on is listed in
    `failed_edits`. Check that no dead end or new piece appeared.
 4. **Look** at the place again in the new stage, and make a view of it when the change is not obvious.
-5. **Answer**, one flag at a time: `node mvcad.mjs flags CASE --reply ID "cut the bridge in edits/25_review.json"`. When
-   you leave it as it is, add `--status wontfix` and the evidence. Only the human resolves a flag.
+5. **Answer**, one flag at a time. When the fix was simple and straightforward and you looked at the result, resolve it
+   yourself: `node mvcad.mjs flags CASE --resolve 12 "cut the bridge in edits/25_review.json"`. When you need the human
+   (a question, two readings of the image, a change they should judge, or you left the model as it was), ask with
+   `--reply 12 "..."`: the flag waits in their *Needs you* list until they reply or resolve it. Refer to other flags by
+   number (`same cause as #3`).
 
 **Edits by the human.** In the viewer's Edits section the human changes a diameter or removes a vessel. `flags` lists it
 as an EDIT, and the change is already saved: a diameter in `edits/diameters.json` (step 08 uses it instead of the fitted
