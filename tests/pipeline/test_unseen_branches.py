@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from pipeline.steps.s08_diameters import spurs, unseen  # noqa: E402
+from pipeline.steps.s08_diameters import bulges, spurs, unseen  # noqa: E402
 
 
 def reading(r, sure=True, cut=None, wide=False):
@@ -42,6 +42,15 @@ class Unseen(unittest.TestCase):
         self.assertAlmostEqual(width(20, 13), 1.25 * 35 ** (1 / 3))
         self.assertEqual(width(50, 13), 13)                  # long enough to be seen beside the trunk
         self.assertEqual(width(20, 13, past=4), 13)          # the end of a wide vessel, not a branch of it
+
+    def test_a_short_piece_is_not_wider_than_the_vessels_of_either_end(self):
+        def width(r, trunk):
+            sn = SimpleNamespace(S=[dict(s, L=12) for s in self.sn.S], at=self.sn.at)
+            M = [reading(trunk), reading(3), reading(r), reading(3), reading(2)]
+            bulges(sn, M, lambda *a: None)
+            return M[2]['r']
+        self.assertAlmostEqual(width(9, 4), 1.1 * 91 ** (1 / 3))
+        self.assertEqual(width(9, 9), 9)
 
 
 if __name__ == '__main__':

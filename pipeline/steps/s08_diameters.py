@@ -96,6 +96,24 @@ def spurs(sn, M, log):
     log('short pieces inside a trunk, with the width of the trunk, taken back (segment: from, to):', was)
 
 
+def bulges(sn, M, log):
+    """a piece not much longer than wide cannot be told from the junctions at its ends, where several vessels make one bright spot.
+    What runs through it runs through the vessels at both ends, so it is not wider than those of one end together (cubes add up).
+    Changes the readings M"""
+    new, was = {}, {}
+    for q, m in enumerate(M):
+        r = m['r']
+        if np.isfinite(r) and sn.S[q]['L'] < 4 * r:
+            o = [[M[j]['r'] for j in sn.at[sn.S[q][e]] if j != q] for e in 'ab']
+            if all(x and np.isfinite(x).all() for x in o):
+                x = 1.1 * max(float(np.cbrt(np.sum(np.power(x, 3)))) for x in o)
+                if x < (.6 if m['wide'] else .9) * r:
+                    new[q], was[q] = x, (round(float(2 * r), 1), round(2 * x, 1))
+    for q, r in new.items():
+        M[q].update(r=r, flat=True)
+    log('short pieces wider than the vessels at both ends, taken back (segment: from, to):', was)
+
+
 def measure(V, trunks, g, sn, log):
     S = sn.S
     SH = np.array(V.shape)
@@ -178,6 +196,7 @@ def measure(V, trunks, g, sn, log):
             out[q].update(r=r, flat=True)
     unseen(sn, out, log)
     spurs(sn, out, log)
+    bulges(sn, out, log)
     if ratio:
         log('smear along depth %.1f um; area of the cross-section / width sideways, pct 5/50/95' % smear, np.nanpercentile(ratio, [5, 50, 95]).round(2).tolist())
     Dm = 2 * np.array([o['r'] for o in out])

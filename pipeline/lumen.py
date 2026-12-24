@@ -6,17 +6,47 @@ a slice looks 4 um wide and 8 to 12 um deep. The smear, read from exactly those 
 whatever direction the vessel runs. At half brightness a smear widens a thin vessel a lot and one much wider than itself not at
 all, so the cubes of the widths are taken as the sum (within 10% for ellipses of 4 to 60 um). What is left is an ellipse, and the
 diameter is that of the circle with the same area. This keeps vessels that are truly wider one way, which a width read
-sideways makes too thin.
+sideways makes too thin. Where a second vessel runs right beside the first, only the part of the spot on its own side of the
+dark line between them counts.
 """
 from __future__ import annotations
 
 import numpy as np
 from scipy import ndimage as ndi
+from skimage.feature import peak_local_max
+from skimage.segmentation import watershed
 
 from .geometry_core import frame, tang
 
 PIX = .5             # um, raster of a cut
 SMEAR = 7.           # um, when no capillary tells
+
+
+def alone(I, M, i, dip=.8):
+    """the part of the spot M of a cut I (brightness over the surroundings) that belongs to the vessel at pixel i. Two thin vessels side
+    by side make one spot at half brightness, but it is darker between them than dip x the fainter one. A wide vessel has no such valley"""
+    J = ndi.gaussian_filter(np.where(np.isfinite(I), I, 0), 1 / PIX)
+    top = peak_local_max(J, min_distance=3, labels=M.astype(np.int32), exclude_border=False)
+    if len(top) < 2:
+        return M
+    seed = np.zeros(M.shape, np.int32)
+    seed[tuple(top.T)] = np.arange(1, len(top) + 1)
+    W = watershed(-J, seed, mask=M)
+    high = np.r_[0, J[tuple(top.T)]]
+    own = np.arange(len(high))
+    pas = {}                                                 # highest pass between two peaks
+    for ax in (0, 1):
+        w, b = np.moveaxis(W, ax, 0), np.moveaxis(J, ax, 0)
+        on = (w[:-1] != w[1:]) & (w[:-1] > 0) & (w[1:] > 0)
+        for p, q, v in zip(w[:-1][on].tolist(), w[1:][on].tolist(), np.minimum(b[:-1], b[1:])[on].tolist()):
+            k = (min(p, q), max(p, q))
+            pas[k] = max(pas.get(k, 0.), v)
+    for (p, q), v in sorted(pas.items(), key=lambda z: -z[1]):
+        p, q = own[p], own[q]
+        if p != q and v > dip * min(high[p], high[q]):
+            own[own == (p if high[p] < high[q] else q)] = q if high[p] < high[q] else p
+    W = own[W]
+    return W == W[i]
 
 
 def cuts(V, X, at, d, contrast=0.):
@@ -50,6 +80,8 @@ def cuts(V, X, at, d, contrast=0.):
         if far[i] > near_:
             continue
         M = lab == lab[i]
+        if M.sum() * PIX ** 2 > 28:                           # wider than 6 um
+            M = alone(I - bg, M, i)
         edge = ~ok | ndi.binary_dilation(~ok)
         if M[0].any() or M[-1].any() or M[:, 0].any() or M[:, -1].any() or (M & edge).any() or M.sum() < 8:
             continue

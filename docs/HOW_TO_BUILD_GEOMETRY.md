@@ -321,7 +321,7 @@ Step 10 then checks:
 
 - **Bends.** Fix every bend whose radius is under 1.3 times the vessel radius.
 - **Loops.** Decide on every loop with a hole under 3.5 µm: either drop the link, if the image shows two walls
-  touching (`edits/drop_links.json`: `{"frame": "model", "links": [{"at": [x, y, z]}]}`, then rerun 09), or keep it
+  touching (`edits/drop_links.json`: `{"frame": "model", "links": [{"at": [x, y, z]}]}`, then rerun 09 with `--mend`), or keep it
   and lower the rounding there (`edits/roundings.json`, read by step 12).
 - **Clearance.** Every place where two vessels are closer than 3 µm, wall to wall (rule 12), closest first, in
   `checks.json` (`close`) and `views/check_*`. The start of a fork does not count. Step 09 has already pushed the
@@ -399,6 +399,9 @@ the human when you start on one, with `node mvcad.mjs flags CASE --working ID`: 
    | A wrong box or mesh size | That is the human's to set, in the Domain panel. Say so in the answer |
 
    Put the flag's id in the edit's `why`. The position is in the model frame, so it goes into the edit as it is.
+   A tight bend, two vessels closer than 3 µm, a new entry in `drop_links.json` or a changed diameter in a finished network does not need the
+   whole step 09: `python -m pipeline.steps.s09_centerlines CASE --mend` smooths only the places that step 10 lists (`--mend-at places.json`
+   adds more) and leaves the rest as it is. Then steps 10 to 12.
 3. **Rebuild** from the step that reads the change (graph edits: 03; labels: 05; `drop_links`: 09; `roundings`: 12), to 12:
    `python pipeline/run.py CASE --from 03`. Read the log: an edit that found nothing to act on is listed in
    `failed_edits`. Check that no dead end or new piece appeared.

@@ -44,6 +44,13 @@ class Lumen(unittest.TestCase):
         self.assertEqual(len(read(V, 2, 40.)) * 0, 0)
         self.assertEqual(len(read(np.ones((80, 80, 80), np.float32), 2, 6.)), 0)
 
+    def test_a_thin_vessel_right_beside_another_does_not_widen_it(self):
+        g = np.mgrid[:80, :80, :80].astype(float) - 40
+        two = sum((((g[0] / 2.5) ** 2 + ((g[1] - x) / 2.5) ** 2) <= 1).astype(np.float32) for x in (0, 6.6)) + .05
+        V = (ndi.gaussian_filter(two, (SMEAR, 1.4, 1.4)) + np.random.default_rng(0).normal(0, .01, two.shape)).astype(np.float32)
+        d = np.median(lumen.diameters(read(V, 2, 9.), self.smear()))
+        self.assertLess(d, 6.8)
+
 
 if __name__ == '__main__':
     unittest.main()
