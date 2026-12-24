@@ -77,6 +77,7 @@ const state = {
   selectedComment: null,
   vessel: null, // id of the segment picked in Edits
   commentFilter: 'all', // all | seen | needs | resolved (the Flags list; see flagFilter)
+  resolvedOpen: false, // All folds the resolved flags into a section at the bottom of the list; is it open?
   refHidden: new Set(),
   refOpacity: {},
   fileVersion: new Map(), // case-relative path -> change counter, to bust caches
@@ -1594,18 +1595,29 @@ function renderComments() {
     const k = flags.filter(FILTERS[b.dataset.value] ?? FILTERS.all).length;
     b.querySelector('.filter-count')?.replaceChildren(k ? String(k) : '');
   });
-  fillList(
-    $('#comment-list'),
-    flags.filter(flagFilter),
-    !flags.length ? 'Click a vessel to read it and plant a flag for the agent. The note is optional.' : (EMPTY[state.commentFilter] ?? 'No flags.'),
-  );
+  const list = $('#comment-list');
+  if (!flags.length) return fillList(list, [], 'Click a vessel to read it and plant a flag for the agent. The note is optional.');
+  if (state.commentFilter !== 'all') return fillList(list, flags.filter(flagFilter), EMPTY[state.commentFilter] ?? 'No flags.');
+  // All: the open flags, then the resolved ones folded away at the bottom (open while one of them is selected)
+  const done = flags.filter(isClosed);
+  if (done.some((c) => c.id === state.selectedComment)) state.resolvedOpen = true;
+  fillList(list, open, 'No open flags.', done.length ? resolvedGroup(done) : null);
 }
-// newest first; the box somebody types in keeps the focus
-function fillList(list, items, empty) {
-  if (!items.length) return fill(list, h('li', { class: 'empty-note' }, empty));
+function resolvedGroup(done) {
+  const group = h(
+    'details',
+    { class: 'resolved-group', ontoggle: (e) => e.currentTarget.isConnected && (state.resolvedOpen = e.currentTarget.open) },
+    h('summary', {}, h('span', { text: 'Resolved' }), h('span', { class: 'filter-count', text: String(done.length) })),
+    h('ul', { class: 'comment-list' }, ...done.slice().reverse().map((c) => commentItem(c, { compact: true }))),
+  );
+  group.open = !!state.resolvedOpen;
+  return h('li', { class: 'resolved-item' }, group);
+}
+// newest first, then `tail` (the folded resolved flags); the box somebody types in keeps the focus
+function fillList(list, items, empty, tail = null) {
   const typing = list.contains(document.activeElement) && document.activeElement.matches('.reply-form textarea') ? document.activeElement : null;
   const at = typing && [typing.closest('.comment-item').dataset.id, typing.selectionStart, typing.selectionEnd];
-  fill(list, ...items.slice().reverse().map((c) => commentItem(c, { compact: true })));
+  fill(list, items.length ? items.slice().reverse().map((c) => commentItem(c, { compact: true })) : h('li', { class: 'empty-note' }, empty), tail);
   const box = at && list.querySelector(`[data-id="${CSS.escape(at[0])}"] .reply-form textarea`);
   if (box) box.focus({ preventScroll: true }), box.setSelectionRange(at[1], at[2]);
 }
@@ -1675,7 +1687,7 @@ function commentItem(c, { compact = false } = {}) {
       'div',
       { class: 'comment-head' },
       c.n ? h('span', { class: 'flag-number', text: `#${c.n}` }) : null,
-      h('span', { class: `flag-status ${c.status === 'addressed' ? 'needs' : ''}` }, flagIcon(STATUS_COLORS[c.status] ?? STATUS_COLORS.open), flagLabel(c)),
+      h('span', { class: `flag-status ${c.status === 'addressed' ? 'needs' : ''}`, title: flagLabel(c) }, flagIcon(STATUS_COLORS[c.status] ?? STATUS_COLORS.open), h('span', { class: 'flag-label', text: flagLabel(c) })),
       h('span', { class: 'flag-where', text: [c.stage, c.segment !== null && c.segment !== undefined ? `seg ${c.segment}` : null, c.panel].filter(Boolean).join(' · ') }),
       h('span', { class: 'when', text: fmt.when(c.created) }),
       checkButton(c),

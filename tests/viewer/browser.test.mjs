@@ -397,11 +397,26 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
     assert.ok(Number.isInteger(minesNumber));
     withRef.flags.push({ id: 'f_e2e_ref', n: 900, created: new Date().toISOString(), author: 'human', status: 'open', text: `same as #${minesNumber}`, replies: [] });
     await writeFile(join(caseDir, 'review', 'flags.json'), JSON.stringify(withRef));
+    // All: resolved flags fold into a closed section at the bottom of the list
     await page.click('#comment-filter button[data-value="all"]');
+    await page.evaluate(() => (window.__mvcad.state.selectedComment = null));
+    await page.click('#comment-filter button[data-value="all"]');
+    // it opened earlier, when a selected flag was resolved; it stays open until closed, also across redraws
+    if (await page.evaluate(() => document.querySelector('#comment-list .resolved-group').open)) await page.click('#comment-list .resolved-group > summary');
+    await page.click('#comment-filter button[data-value="all"]');
+    assert.equal(await page.locator(`#comment-list .resolved-group [data-id="${mine.id}"]`).count(), 1);
+    assert.equal(await page.locator(`#comment-list > [data-id="${mine.id}"]`).count(), 0);
+    assert.equal(await page.evaluate(() => document.querySelector('#comment-list .resolved-group').open), false);
+    assert.ok(await page.evaluate(() => document.querySelector('#comment-list > :last-child').classList.contains('resolved-item')));
     await page.waitForSelector('#comment-list [data-id="f_e2e_ref"] .flag-ref', { timeout: 15000 });
     assert.equal(await page.textContent('#comment-list [data-id="f_e2e_ref"] .flag-number'), '#900');
     await page.click('#comment-list [data-id="f_e2e_ref"] .flag-ref');
     await page.waitForFunction((id) => window.__mvcad.state.selectedComment === id, mine.id);
+    // a link to a resolved flag opens the section
+    assert.equal(await page.evaluate(() => document.querySelector('#comment-list .resolved-group').open), true);
+    // the X/Y/Z row stays below the filters, however long the list (the heading must not shrink)
+    const [headBottom, atTop] = await page.evaluate(() => [document.querySelector('#panel-flags .panel-heading').getBoundingClientRect().bottom, document.querySelector('#probe-at').getBoundingClientRect().top]);
+    assert.ok(headBottom <= atTop + 0.5, `filters ${headBottom} run under the X/Y/Z row ${atTop}`);
     await page.click('#ribbon [data-panel="stages"]');
     await page.click('.stage-row[data-id="05_live"]');
     await page.waitForFunction(() => window.__mvcad.state.perf.stage?.id === '05_live');

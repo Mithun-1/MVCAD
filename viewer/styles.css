@@ -1194,6 +1194,11 @@ code {
   font-size: 12px;
   color: var(--muted);
 }
+.comment-head > .flag-status {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.flag-label,
 .comment-head > .flag-where {
   min-width: 0;
   overflow: hidden;
@@ -1209,6 +1214,48 @@ code {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
+}
+/* All: the resolved flags fold away at the bottom of the list, like resolved threads */
+.resolved-item {
+  margin-top: 8px;
+  border-top: 1px solid var(--edge);
+}
+.resolved-group > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 6px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+.resolved-group > summary::-webkit-details-marker {
+  display: none;
+}
+.resolved-group > summary::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-style: solid;
+  border-width: 4px 0 4px 6px;
+  border-color: transparent transparent transparent currentColor;
+  transition: transform 0.12s;
+}
+.resolved-group[open] > summary::before {
+  transform: rotate(90deg);
+}
+.resolved-group > summary:hover {
+  color: var(--ink);
+}
+.resolved-group > summary .filter-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+}
+.resolved-group > .comment-list {
+  padding: 0;
 }
 .flag-status.needs {
   color: var(--accent-text);
@@ -1285,12 +1332,14 @@ code {
   margin-top: 7px;
 }
 .flag-status {
-  flex: none;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font-weight: 600;
   color: var(--ink);
+}
+.flag-status > svg {
+  flex: none;
 }
 /* how far the agent is with a flag */
 .flag-track {
@@ -1688,17 +1737,31 @@ body.theme-dark .theme-toggle .icon-sun {
 /* the Flags heading carries four filters: they go below the title when the panel is narrow */
 #panel-flags .panel-heading {
   height: auto;
+  padding-left: 10px;
+  padding-right: 10px;
   flex-wrap: wrap;
   row-gap: 4px;
   padding-top: 6px;
   padding-bottom: 6px;
 }
+/* the list scrolls the panel: nothing above it may shrink, or the X/Y/Z row slides over the filters */
+#panel-flags > * {
+  flex-shrink: 0;
+}
 #comment-filter {
   flex: 1 1 100%;
   display: flex;
+  min-width: 0;
 }
 #comment-filter button {
   flex: 1 1 auto;
-  padding: 0 3px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 2px;
+  font-size: 11px;
   white-space: nowrap;
+}
+#comment-filter .filter-count:not(:empty) {
+  margin-left: 2px;
 }
