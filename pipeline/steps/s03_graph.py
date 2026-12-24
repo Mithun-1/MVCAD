@@ -52,9 +52,24 @@ def contrast(P, r, edt, image):
     return on, around
 
 
-def visible_cuts(cuts, edt, fr, image=None):
-    """The removed dead ends that look like vessels: [{at, ends, length_um, d_um, on, around}] in the model frame,
-    the likely real vessels first: long and bright against their surroundings (length x (on - around))."""
+EDIT_NEAR_UM = 5.0    # an edit point this close to a removed dead end (past its wall) names the edit
+
+
+def edit_points(edits):
+    """[(file, points (n x 3), volume frame)] of the edits that applied, for naming them beside a dead end"""
+    out = []
+    for src, E in edits:
+        pts = [E[k] for k in ('at', 'toward') if k in E] + [q for k in ('ends', 'keep', 'pts') for q in E.get(k) or []]
+        if pts:
+            out.append((src, np.array(pts, float).reshape(-1, 3)))
+    return out
+
+
+def visible_cuts(cuts, edt, fr, image=None, edits=()):
+    """The removed dead ends that look like vessels: [{at, ends, length_um, d_um, on, around, edits}] in the model
+    frame, the likely real vessels first: long and bright against their surroundings (length x (on - around)).
+    edits: edit_points(); an edit with a point within r + EDIT_NEAR_UM of the piece is named in it (it may have
+    left the piece on purpose: a doubled lumen or a branch it removed)."""
     out = []
     hi = np.array(edt.shape) - 1
     for P in cuts:
@@ -71,6 +86,10 @@ def visible_cuts(cuts, edt, fr, image=None):
         if on is not None:
             x.update(on=round(on, 3), around=round(around, 3))
         x['score'] = round(L * (max(on - around, 0.0) if on is not None else 1.0), 2)
+        near = sorted({src for src, Q in edits
+                       if np.linalg.norm(Q[:, None] - P[None], axis=2).min() <= r + EDIT_NEAR_UM})
+        if near:
+            x['edits'] = near
         out.append(x)
     return sorted(out, key=lambda x: -x['score'])
 
@@ -115,7 +134,8 @@ def run(case: Case, args=None):
                        dead_ends_removed=len(cuts), dead_end_mm=round(sum(plen(P) for P in cuts) / 1000, 3),
                        pieces=len(comps), edits_applied=napplied, edits_failed=len(failed),
                        junctions_4plus=sum(v for k, v in deg.items() if k >= 4))
-        seen = visible_cuts(cuts, edt, fr, image)
+        bad = [(s_, {k: v for k, v in e.items() if k != 'refused'}) for s_, e in failed]
+        seen = visible_cuts(cuts, edt, fr, image, edit_points([x for x in E if x not in bad]))
         rep = [{'file': src, 'op': e.get('op'), 'at': fr.to_model(np.array(e['at'], float)).round(2).tolist() if 'at' in e else None,
                 'why': e.get('why'), 'refused': e.get('refused')} for src, e in failed]
         (case.work / 'edits_report.json').write_text(json.dumps({'frame': 'model', 'failed': rep}, indent=1), encoding='utf-8')
@@ -131,6 +151,8 @@ def run(case: Case, args=None):
                     'the slices: if it is real, its link to the network was lost (add it with a "trace" edit through '
                     'the slices); if not, nothing to do.' % (x['length_um'], x['d_um'], ' (brightness %.2f on it, %.2f '
                     'around it)' % (x['on'], x['around']) if 'on' in x else ''))
+            if x.get('edits'):
+                note += ' An edit touched it (%s): if that edit removed it on purpose, skip it.' % ', '.join(x['edits'])
             mc.write_view(case.dir, mc.focus_view('prune_%02d' % k, 'Removed dead end at %s' % np.round(x['at']).astype(int).tolist(),
                                                   x['at'], '02_skeleton', radius=max(18.0, 0.6 * x['length_um']),
                                                   look_axis=look, points=[x['at']] + x['ends'], notes=note,

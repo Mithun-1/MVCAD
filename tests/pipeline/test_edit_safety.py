@@ -107,6 +107,18 @@ class PrunedDeadEndTest(unittest.TestCase):
         self.assertGreater(out[0]['on'] - out[0]['around'], 0.7)
         self.assertLess(out[1]['on'] - out[1]['around'], 0.1)
 
+    def test_edit_beside_it_is_named(self):
+        from pipeline.steps import s03_graph as s03
+        f = cm.Frame(A_INVIVO, domain=DOMAIN)
+        edt = np.zeros((40, 60, 60), np.float32)
+        edt[10, 12, 10:50] = 2.0
+        line = lambda a, b: cm.resample(np.array([a, b], float), 1.)
+        cut = [line([10, 12, 10], [10, 12, 49])]
+        pts = s03.edit_points([('25_review.json', {'op': 'delete', 'at': [10, 15, 30]}),
+                               ('26_far.json', {'op': 'cut', 'ends': [[30, 50, 10], [30, 50, 40]]})])
+        out = s03.visible_cuts(cut, edt, f, None, pts)
+        self.assertEqual(out[0]['edits'], ['25_review.json'])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -187,8 +187,10 @@ not left to chance: step 03 lists them in `work/pruned_dead_ends.json`, counts t
 first: long, and bright against their surroundings (`on` is the brightness along the middle of the piece, `around`
 the brightness 2 to 5 µm outside its wall, other vessels left out; `score` = length × (on − around)). Look at each
 one on the slices, from the top. A real vessel whose link to the network was lost gets a `trace`; a sprout of the
-mask (haze at the edge of a wide vessel, a whisker at a junction) needs nothing. On retina no. 2, 3 of 83 were real,
-all 77 µm or longer.
+mask (haze at the edge of a wide vessel, a whisker at a junction) needs nothing. An entry that names `edits` lies
+within 5 µm of an edit's point: often a doubled lumen or a leftover that the edit removed on purpose, so check that
+edit first. On retina no. 2, 3 of 77 were real, and all 3 were in the top 7 by score; brightness alone (on / around)
+put spurs of 12 to 15 µm first.
 
 BG1-2 (raw stack) also recentred every path on the raw image and dropped paths with contrast under 2.0 times the
 noise (2.6 in the deepest slices). That evidence step is not in the kit (see [Not in the kit](#not-in-the-kit));
