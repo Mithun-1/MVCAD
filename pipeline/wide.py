@@ -19,8 +19,9 @@ from scipy.spatial import cKDTree
 from . import netgraph as ng
 from .common import plen, resample
 
-VERSION = 2         # of the lines this makes; step 03 keeps its start graph until it changes
+VERSION = 3         # of the lines this makes; step 03 keeps its start graph until it changes
 CORE = 3.5          # um, wall distance: vessels over about 7 um across. At 5 the ladders of thinner ones all ran into one point
+LOW = 2.5           # um, down to this wall distance the lumen of such a vessel is followed, so its line does not stop short
 MIN_CORE = 200      # voxels; a smaller core is a junction blob, not a vessel
 WALL = 1.5          # um outside the lumen that still count as inside
 OFF = [(a, b, c) for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1) if (a, b, c) > (0, 0, 0)]
@@ -145,7 +146,7 @@ def trace_core(V, r, I, J, L, edt):
 def retrace(G, edt, log=print):
     """replace what G has inside wide lumens by one centerline per vessel. Returns a new graph"""
     from .bridge import _attach
-    core = np.asarray(edt) > CORE
+    core = np.asarray(edt) > LOW
     V = np.argwhere(core)
     del core
     if not len(V):
@@ -154,6 +155,8 @@ def retrace(G, edt, log=print):
     I, J, L = _voxel_graph(V, edt.shape)
     _, lab = connected_components(csr_matrix((np.ones(len(I), bool), (I, J)), shape=(len(V),) * 2), directed=False)
     size = np.bincount(lab)
+    top_r = np.zeros(len(size))
+    np.maximum.at(top_r, lab, r)
     order = np.argsort(lab, kind='stable')
     start = np.r_[0, np.cumsum(size)]
     eo = np.argsort(lab[I], kind='stable')
@@ -162,7 +165,7 @@ def retrace(G, edt, log=print):
     new[order] = np.arange(len(V)) - np.repeat(start[:-1], size)
     N, E = {}, []
     kept = []
-    for c in np.nonzero(size >= MIN_CORE)[0]:
+    for c in np.nonzero((size >= MIN_CORE) & (top_r > CORE))[0]:
         v, e = order[start[c]:start[c + 1]], eo[es[c]:es[c + 1]]
         paths, X = trace_core(V[v], r[v], new[I[e]], new[J[e]], L[e], edt)
         if not paths:
@@ -200,8 +203,8 @@ def retrace(G, edt, log=print):
     loose = []                             # (edge index, side) to be joined to the new lines
     extra = 10 ** 9
     for a, b, P in G.E.values():
-        d = T.query(P, distance_upper_bound=CORE + 4)[0]
-        inside = d <= CORE + WALL
+        d = T.query(P, distance_upper_bound=LOW + 4)[0]
+        inside = d <= LOW + WALL
         dl, k = Tl.query(P)
         near = np.nonzero(~inside & (dl <= reach(rl[k])))[0]
         inside[near] = sees(P[near], line[k[near]], edt)
@@ -214,7 +217,7 @@ def retrace(G, edt, log=print):
             i, j = int(run[0]), int(run[-1])
             old_mm -= plen(P[i:j + 1])
             ca, cb = i > 0, j < len(P) - 1
-            if ca and cb and (d[i:j + 1].max() < CORE + 4 or j - i < 4):
+            if ca and cb and (d[i:j + 1].max() < LOW + 4 or j - i < 4):
                 continue                   # only skims the wall
             Q = P[max(i - 1, 0):j + 2]
             if len(Q) < 2:
