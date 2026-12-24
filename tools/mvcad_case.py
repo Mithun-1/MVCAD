@@ -45,6 +45,12 @@ SCHEMA = 1
 KINDS = ('centerlines', 'points', 'mesh', 'image')
 STATUSES = ('pending', 'running', 'done', 'failed')
 FLAG_STATUSES = ('open', 'addressed', 'wontfix', 'resolved')
+# 'addressed' is the viewer's "Needs you": the agent answered and waits for the human. 'needs_you' is accepted for it.
+_STATUS_ALIASES = {'needs_you': 'addressed', 'needs-you': 'addressed'}
+
+
+def _status(s):
+    return _STATUS_ALIASES.get(s, s)
 
 
 # ----------------------------------------------------------------------------------------------- basics
@@ -678,13 +684,43 @@ def _load_flags(case) -> dict:
         old = read_json(Path(case) / 'review' / 'comments.json') or {}
         d = {**{k: v for k, v in old.items() if k != 'comments'}, 'flags': old.get('comments') or []}
     d.setdefault('flags', [])
+    _number_flags(d)
     return d
+
+
+def _is_number(n):
+    return isinstance(n, int) and not isinstance(n, bool) and n > 0
+
+
+def _number_flags(data):
+    """Every flag has a number `n` (1, 2, 3, ...; "#12" in a note refers to flag 12). Old flags get theirs in file order."""
+    top = max([f['n'] for f in data['flags'] if isinstance(f, dict) and _is_number(f.get('n'))] or [0])
+    used = set()
+    for f in data['flags']:
+        if not isinstance(f, dict):
+            continue
+        if not _is_number(f.get('n')) or f['n'] in used:
+            top += 1
+            f['n'] = top
+        used.add(f['n'])
+
+
+def _find_flag(data, ref):
+    """A flag by id, or by number (12, '12', '#12')."""
+    text = str(ref).strip()
+    flags = [x for x in data['flags'] if isinstance(x, dict)]
+    hit = next((x for x in flags if x.get('id') == text), None)
+    if hit is None and text.lstrip('#').isdigit():
+        hit = next((x for x in flags if x.get('n') == int(text.lstrip('#'))), None)
+    if hit is None:
+        raise KeyError(f'no flag {ref}')
+    return hit
 
 
 def read_flags(case, status=None) -> list[dict]:
     c = _load_flags(case)['flags']
     if status is not None:
-        want = {status} if isinstance(status, str) else set(status)
+        want = {_status(status)} if isinstance(status, str) else {_status(x) for x in status}
         c = [x for x in c if x.get('status', 'open') in want]
     return c
 
@@ -720,18 +756,27 @@ def _edit_flags(case, fn):
     raise RuntimeError('review/flags.json keeps changing; try again')
 
 
+def _set_status(c, status, by):
+    c['status'] = status
+    if status in ('resolved', 'wontfix'):
+        c['resolved'], c['resolved_by'] = now(), by
+    else:
+        c.pop('resolved', None)
+        c.pop('resolved_by', None)
+
+
 def reply(case, flag_id, text, status='addressed', author='agent') -> dict:
-    """Add a reply to a flag and set its status (addressed by default; resolved is for the human)."""
+    """Add a reply to a flag (by id or number) and set its status: 'addressed' ("Needs you", the default) when the
+    human has to answer or judge, 'resolved' when the fix was simple and is done."""
+    status = _status(status)
     if status is not None and status not in FLAG_STATUSES:
         raise ValueError(f'status must be one of {FLAG_STATUSES}')
 
     def fn(data):
-        c = next((x for x in data['flags'] if x.get('id') == flag_id), None)
-        if c is None:
-            raise KeyError(f'no flag {flag_id}')
+        c = _find_flag(data, flag_id)
         c.setdefault('replies', []).append({'author': author, 'created': now(), 'text': text})
         if status is not None:
-            c['status'] = status
+            _set_status(c, status, author)
         c.setdefault('seen', now())
         c.pop('working', None)
         c['updated'] = now()
@@ -739,16 +784,15 @@ def reply(case, flag_id, text, status='addressed', author='agent') -> dict:
     return _edit_flags(case, fn)
 
 
-def set_flag_status(case, flag_id, status) -> dict:
+def set_flag_status(case, flag_id, status, by='agent') -> dict:
     """Set a flag's status without a reply."""
+    status = _status(status)
     if status not in FLAG_STATUSES:
         raise ValueError(f'status must be one of {FLAG_STATUSES}')
 
     def fn(data):
-        c = next((x for x in data['flags'] if x.get('id') == flag_id), None)
-        if c is None:
-            raise KeyError(f'no flag {flag_id}')
-        c['status'] = status
+        c = _find_flag(data, flag_id)
+        _set_status(c, status, by)
         c['updated'] = now()
         return c
     return _edit_flags(case, fn)
@@ -764,7 +808,11 @@ def add_flag(case, text, position=None, author='agent', panel='model', stage=Non
         if v is not None:
             c[k] = _jsonable(v)
     c.update(_jsonable(extra))
-    _edit_flags(case, lambda d: d['flags'].append(c))
+
+    def fn(d):
+        c['n'] = 1 + max([f['n'] for f in d['flags'] if isinstance(f, dict) and _is_number(f.get('n'))] or [0])
+        d['flags'].append(c)
+    _edit_flags(case, fn)
     return c
 
 
@@ -790,12 +838,12 @@ def _main(argv=None):
     a.add_argument('--notes')
     a = sub.add_parser('flags', help='print the flags as JSON (default: open ones)')
     a.add_argument('case')
-    a.add_argument('--status', default='open', help='open | addressed | wontfix | resolved | all')
-    a = sub.add_parser('reply', help='reply to a flag and mark it addressed')
+    a.add_argument('--status', default='open', help='open | needs_you | resolved | all')
+    a = sub.add_parser('reply', help='reply to a flag: it needs the human ("Needs you") unless --status resolved')
     a.add_argument('case')
-    a.add_argument('id')
+    a.add_argument('id', help='the flag number (12) or id')
     a.add_argument('text')
-    a.add_argument('--status', default='addressed', choices=FLAG_STATUSES)
+    a.add_argument('--status', default='addressed', choices=FLAG_STATUSES + tuple(_STATUS_ALIASES))
     a = sub.add_parser('surface', help='mask .npy/.tif -> reference surface STL')
     a.add_argument('case')
     a.add_argument('volume', help='.npy (axes slice,row,col) or multi-page .tif')
@@ -814,7 +862,7 @@ def _main(argv=None):
         print(json.dumps(set_stage(args.case, args.id, title=args.title, kind=args.kind, status=args.status,
                                    notes=args.notes), indent=1))
     elif args.cmd == 'flags':
-        found = read_flags(args.case, None if args.status == 'all' else args.status)
+        found = read_flags(args.case, None if args.status == 'all' else _status(args.status))
         mark_seen(args.case, found)
         print(json.dumps(found, indent=1))
     elif args.cmd == 'reply':

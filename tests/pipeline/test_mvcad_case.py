@@ -174,6 +174,21 @@ class CaseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             mc.set_flag_status(self.case, c['id'], 'maybe')
 
+    def test_flag_numbers(self):
+        p = Path(self.case) / 'review' / 'flags.json'
+        p.parent.mkdir(parents=True, exist_ok=True)
+        # a file from before numbers
+        p.write_text(json.dumps({'flags': [{'id': 'f_a', 'status': 'open', 'text': 'x'}, {'id': 'f_b', 'status': 'open', 'text': 'same as #1'}]}))
+        self.assertEqual([f['n'] for f in mc.read_flags(self.case)], [1, 2])
+        c = mc.add_flag(self.case, 'new')
+        self.assertEqual(c['n'], 3)
+        r = mc.reply(self.case, '#2', 'fixed it like #1', status='resolved')
+        self.assertEqual((r['id'], r['status'], r['resolved_by']), ('f_b', 'resolved', 'agent'))
+        r = mc.reply(self.case, 1, 'which vessel do you mean?', status='needs_you')
+        self.assertEqual(r['status'], 'addressed')
+        self.assertEqual([f['id'] for f in mc.read_flags(self.case, 'needs_you')], ['f_a'])
+        self.assertEqual([f['n'] for f in json.loads(p.read_text())['flags']], [1, 2, 3])
+
     def test_tubes_mesh(self):
         d = mc.centerlines_from_polylines([[[0, 0, 0], [10, 0, 0]], [[10, 0, 0], [10, 10, 0]]], diameters=[4, 2])
         V, F = mc.tubes_mesh(d['points'], d['segments'], sides=6)
