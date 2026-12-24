@@ -28,7 +28,7 @@ from scipy.spatial import cKDTree
 
 from .. import geometry_core as gc
 from ..common import Case, Log, arc, load, mc, njit, save, step_main
-from ..geometry_core import Geo
+from ..geometry_core import Geo, near_pairs
 from ..loops import without_hole
 from ..segnet import SegNet
 from ..stageio import model_polylines
@@ -399,29 +399,6 @@ def export(g, sn, DM, fr, drop_pts, log, drop=()):
 
 
 # ----------------------------------------------------------------------------------------------- smooth
-def near_pairs(X, r, room):
-    """(I, K, distance) of all points I < K closer than r + r + room. Searched by classes of radius: few vessels are wide, and
-    one search with the widest radius would list hundreds of neighbours of every capillary point"""
-    edges = [0., 3., 5., 8., 12., 20., np.inf]
-    cls = [k for k in (np.nonzero((r >= a) & (r < b))[0] for a, b in zip(edges[:-1], edges[1:])) if len(k)]
-    trees = [cKDTree(X[k]) for k in cls]
-    out = []
-    for a in range(len(cls)):
-        i, k = cls[a][trees[a].query_pairs(2 * r[cls[a]].max() + room, output_type='ndarray')].T
-        d = np.linalg.norm(X[i] - X[k], axis=1)
-        on = d < r[i] + r[k] + room
-        out.append((np.minimum(i, k)[on], np.maximum(i, k)[on], d[on]))
-        for b in range(a + 1, len(cls)):
-            m = trees[a].sparse_distance_matrix(trees[b], r[cls[a]].max() + r[cls[b]].max() + room, output_type='ndarray')
-            i, k, d = cls[a][m['i']], cls[b][m['j']], m['v']
-            on = d < r[i] + r[k] + room
-            i, k = i[on], k[on]
-            out.append((np.minimum(i, k), np.maximum(i, k), d[on]))
-    I, K, d = (np.concatenate(z) for z in zip(*out))
-    o = np.lexsort((K, I))
-    return I[o].astype(np.int64), K[o].astype(np.int64), d[o]
-
-
 def smooth(A, ITER, ANCHOR, log):
     P, P0, off, runs, D, J, oe = (A[k] for k in ('P', 'P0', 'off', 'runs', 'D', 'J', 'open'))
     LOm, HIm = A['box_min'], A['box_max']

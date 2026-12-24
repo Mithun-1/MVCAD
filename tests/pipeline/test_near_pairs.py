@@ -1,4 +1,4 @@
-"""pipeline/steps/s09_centerlines.py: the search by classes of radius finds the same pairs as comparing all points."""
+"""pipeline/geometry_core.py near_pairs: the search by classes of radius finds the same pairs as comparing all points."""
 import sys
 import unittest
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from pipeline.steps.s09_centerlines import near_pairs  # noqa: E402
+from pipeline.geometry_core import near_pairs  # noqa: E402
 
 
 class NearPairs(unittest.TestCase):

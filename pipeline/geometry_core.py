@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-import itertools
 
 import numpy as np
 from scipy import ndimage as ndi
@@ -169,6 +168,29 @@ def sections(edt, P, reach=55, every=3., plane=False):
     r = tuple(np.interp(np.arange(len(P)), k[ok], out[ok, c]) for c in (0, 1))
     near = np.nonzero(ok)[0][np.abs(np.arange(len(P))[:, None] - k[ok][None]).argmin(1)] if plane else None
     return r + ((thin[near, 0], thin[near, 1:]) if plane else ())
+
+
+def near_pairs(X, r, room):
+    """(I, K, distance) of all points I < K closer than r + r + room. Searched by classes of radius: few vessels are wide, and
+    one search with the widest radius would list hundreds of neighbours of every capillary point"""
+    edges = [0., 3., 5., 8., 12., 20., np.inf]
+    cls = [k for k in (np.nonzero((r >= a) & (r < b))[0] for a, b in zip(edges[:-1], edges[1:])) if len(k)]
+    trees = [cKDTree(X[k]) for k in cls]
+    out = []
+    for a in range(len(cls)):
+        i, k = cls[a][trees[a].query_pairs(2 * r[cls[a]].max() + room, output_type='ndarray')].T
+        d = np.linalg.norm(X[i] - X[k], axis=1)
+        on = d < r[i] + r[k] + room
+        out.append((np.minimum(i, k)[on], np.maximum(i, k)[on], d[on]))
+        for b in range(a + 1, len(cls)):
+            m = trees[a].sparse_distance_matrix(trees[b], r[cls[a]].max() + r[cls[b]].max() + room, output_type='ndarray')
+            i, k, d = cls[a][m['i']], cls[b][m['j']], m['v']
+            on = d < r[i] + r[k] + room
+            i, k = i[on], k[on]
+            out.append((np.minimum(i, k), np.maximum(i, k), d[on]))
+    I, K, d = (np.concatenate(z) for z in zip(*out))
+    o = np.lexsort((K, I))
+    return I[o].astype(np.int64), K[o].astype(np.int64), d[o]
 
 
 OWN_LINE = 12         # um along the line of a wide vessel, from which on it is the vessel's own
@@ -344,27 +366,10 @@ class Geo:
         """points of different vessel stretches whose tubes come closer than gap"""
         s.csr()
         X, R = s.X, s.R
-        out = []
-        for lo, hi in ((0, 4), (4, 9), (9, 99)):
-            big = np.where((R >= lo) & (R < hi))[0]
-            if not len(big):
-                continue
-            sm = np.where(R < hi)[0]
-            t = cKDTree(X[sm])
-            for c in range(0, len(big), 4000):
-                q = big[c:c + 4000]
-                L = t.query_ball_point(X[q], R[q] + min(hi, R[sm].max()) + gap + slack, workers=-1)
-                i = np.repeat(q, [len(l) for l in L])
-                j = sm[np.fromiter(itertools.chain.from_iterable(L), np.int64, len(i))] if len(i) else np.empty(0, int)
-                d = np.linalg.norm(X[i] - X[j], axis=1)
-                k = (d < R[i] + R[j] + gap + slack) & ((R[j] < R[i]) | ((R[j] == R[i]) & (j < i)) | ((R[j] >= lo) & (R[i] > R[j]))) & (i != j)
-                out.append(np.c_[i[k], j[k]])
-        if out:     # every pair is found once (from its thicker point), so sorting is enough: by i, then j
-            Q = np.vstack(out).astype(np.int64)
-            key = np.sort(Q[:, 0] * len(X) + Q[:, 1])
-            I, J = key // len(X), key % len(X)
-        else:
-            I = J = np.empty(0, np.int64)
+        a, b, _ = near_pairs(X, R, gap + slack)
+        up = (R[b] < R[a])                                   # the thicker point first, of two alike the later one
+        key = np.sort(np.where(up, a, b) * len(X) + np.where(up, b, a))
+        I, J = key // len(X), key % len(X)
         if not len(I):
             return I, J
         lim = GEO * (R[I] + R[J] + max(0., gap - 1.3)) + 2.0
@@ -597,7 +602,13 @@ def straight(g):
         c = c if x['end'] == -1 else c[::-1]
         r = g.R[c[-1]]
         need = (r + 2.0 if r < 6 else max(5.0, 8 - .25 * (r - 6)))
-        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(g.X[c[::-1]], axis=0), axis=1))]
+        k = 40
+        while True:                              # the length from the end on, as far as it is needed
+            q = g.X[c[::-1][:k]]
+            s = np.r_[0, np.cumsum(np.sqrt((np.diff(q, axis=0) ** 2).sum(1)))]
+            if s[-1] > need or k >= len(c):
+                break
+            k *= 4
         m = min(int(np.searchsorted(s, need)) + 1, len(c) - 2)
         L = c[::-1][:max(3, m)]
         ax = x['axis']
