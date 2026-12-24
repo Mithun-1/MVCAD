@@ -169,12 +169,17 @@ depth, then threshold at two levels (Otsu and half of it). Close 1 µm gaps, fil
 1,000 µm³. Do not trust the diameters of this mask; step 08 measures them on the image. Mask mode: the vessel is
 at half of full scale; holes are filled and pieces under 200 µm³ dropped (a thin slab cuts real capillary stubs).
 
+`--axial-peak S` (raw mode, off by default) also drops mask voxels below the share S of the brightest value along
+depth within `--axial-window` µm (default 6). It trims the blur that stretches vessels along depth. It was added for
+retina no. 2: look at the slices before you use it on another stack.
+
 Step 01 also writes the left panel: a marching-cubes surface of the mask, coarsened to a triangle budget
 (`--max-triangles`), and the slices as PNG for the slider.
 
 ### 2. Make the centerline graph (`02_skeleton`, `03_graph`)
 
-The mask is upsampled twice, smoothed and thinned, so one lumen gives one path. Thinning can delete a whole branch
+The mask is upsampled twice, smoothed by 1.0 µm (`--smooth`, sigma; 0.7 µm left hundreds of branches at wall
+bumps on retina no. 2) and thinned, so one lumen gives one path. Thinning can delete a whole branch
 of constant cross-section; step 02 checks that every thick part of the mask lies near the skeleton and retries
 when it does not (stat `lost_mask_parts`).
 
@@ -275,6 +280,10 @@ Step 07 finds these shapes, each of two straight vessels at different depths:
 - Depth is the least certain direction. A + junction or a blob is treated as a crossing even when both vessels seem
   to sit at the same depth (rule 11).
 - Parting a vessel must not leave a dead end. Compare the dead ends of step 03 before and after.
+- **Depth link without signal.** A short link between two junctions that runs mostly along depth (under 2 D + 6
+  image steps) needs a vessel ridge in the raw image along its own stretch, past both end radii. With a ridge on
+  less than 60 % of it, it is two vessels at different depths joined through the blur: the audit proposes a `cut`.
+  The 60 % was set on one in vivo scan, so on another kind of stack look at the proposed cuts before `--accept`.
 - Reported without an edit: depth bridges and steep branches, junctions of 4 or more vessels, and every split,
   merge, split along the first flow (rule 2). Explain each one that stays.
 - Look at every flagged place in its view, with the side view, before you trust a rule on a new network.
@@ -284,7 +293,9 @@ the trunks.
 
 ### 4. Place the openings and a first centerline (`04_geometry`)
 
-This gives a first radius, smooths the paths, keeps walls apart and turns open ends square to their face. Wide
+This gives a first radius (the width at half the peak, read on the unsmoothed image from rays within 15° of the
+slice plane, since the microscope blurs along depth; the distance to the wall is taken within each slice, so flat
+trunks are not cut to their depth), smooths the paths, keeps walls apart and turns open ends square to their face. Wide
 vessels that meet a face at an angle get a short square section. It takes a few minutes on InVivo1.
 
 ### 5. Labels, first flow and one diameter per segment (`05_labels`, `06_flow`, `08_diameters`)
@@ -300,8 +311,11 @@ The diameter fit needs flow directions, so it needs a first 1D flow, which needs
 - **First flow.** Poiseuille flow in every segment, the Pries 1992 viscosity at 35% hematocrit, mass conserved at
   every junction, opening pressures fitted so that speeds approach size-based targets with arterioles feeding and
   venules draining. It is for directions only.
-- **Diameters.** Step 08 straightens every segment and reads its width at half brightness from rays that run
-  sideways, because the microscope blurs along depth. It then fits all segments at once: each reading weighed by how
+- **Diameters.** Step 08 straightens every segment and reads its width on the unsmoothed image, at half the peak
+  (the brightest place near the centerline, not its median), from rays within 15° of the slice plane, because the
+  microscope blurs along depth. Both sides are read and averaged, so a centerline a little off the middle does not
+  change it. On synthetic tubes of known width this reads true; the old reader was 0 to 11 % wide, and the retina
+  no. 2 model as a whole about 8 %. Widths in the slice plane suit a stack whose slice spacing is not measured. It then fits all segments at once: each reading weighed by how
   long and how steady it is, arteries never widening at a split and veins never narrowing at a merge, parent³ ≈ sum
   of children³. The smallest diameter allowed is 3.2 µm for capillaries and 4 µm for arteries and veins. The stage
   flags segments where the fit and the image differ by more than 30%: look at each (rule 3).
@@ -338,6 +352,12 @@ Step 10 then checks:
   junction side by side: look at the image and fix the
   graph (`uncross`, `cut` or `delete`). If both vessels are real, draw one of them a little to the side (`cut` it and add
   a `line`). Rerun from 03. `verify` measures the clearance again on the finished model.
+- **Free ends.** A vessel end inside the box that is no opening and meets no other vessel (a stub left by a
+  dropped link, for example) fails step 10: the Euler number cannot see one. Cases built before kit 0.5 that still
+  hold a dead end now stop here. Fix the graph and rerun from 03.
+- **Image review list.** Short face branches that the face rule of step 03 would not take as openings, two openings
+  on one vessel end, and depth links without signal, each with a view and a stage flag (`checks.json`, `review`). They
+  do not stop the run: look at each one on the slices.
 - **Room between openings** and the **Euler number** the mesh must have (below).
 
 ### 7. Give the openings room (`11_spread`)
