@@ -330,6 +330,13 @@ Step 10 then checks:
 - **Free ends.** A vessel end inside the box that is no opening and meets no other vessel (a stub left by a
   dropped link, for example) fails step 10: the Euler number cannot see one. Cases built before kit 0.5 that still
   hold a dead end now stop here. Fix the graph and rerun from 03.
+- **One lumen drawn twice.** Step 09 pushes vessels 3 µm apart, so two centerlines drawn in one lumen end up apart
+  and the clearance check no longer sees them. Step 10 cuts the mask square to every segment (junction ends left
+  out) and measures how far the centerline sits from the middle of its lumen. A segment more than a quarter of its
+  diameter off the middle, at half its stations or more, is listed (`checks.json`, `doubled`, with a view each) when a
+  second centerline runs through the same lumen on the other side, or when it is part of a small loop. Look at each
+  on the slices. If it is one vessel, delete one copy and rerun from 03. If it is two real vessels, keep them and say
+  so. The shares were set on retina no. 2. The list does not stop the run, and `verify` shows it as a LOOK.
 - **Image review list.** Short face branches that the face rule of step 03 would not take as openings, two openings
   on one vessel end, and depth links without signal, each with a view and a stage flag (`checks.json`, `review`). They
   do not stop the run: look at each one on the slices.
