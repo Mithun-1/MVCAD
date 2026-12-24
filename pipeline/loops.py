@@ -69,7 +69,35 @@ def hole(pts, radii):
     return 2 * best
 
 
-def without_hole(S, D, limit=110., min_hole=1.):
+def parted(P, r, min_gap):
+    """do the two sides of a closed line of tubes stay apart, in any direction? True when most of its points have at least
+    min_gap between walls to everything more than a quarter of the way round. A hairpin that comes back along itself does not"""
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    around = s[-1] + np.linalg.norm(P[0] - P[-1])
+    k = np.unique(np.searchsorted(s, np.arange(0, s[-1], max(1., around / 120))))
+    P, r, s = P[k], r[k], s[k]
+    way = np.abs(s[:, None] - s[None])
+    way = np.minimum(way, around - way)
+    gap = np.linalg.norm(P[:, None] - P[None], axis=2) - r[:, None] - r[None]
+    return bool((np.where(way > around / 4, gap, np.inf).min(1) > min_gap).mean() > .5)
+
+
+def _round(S, D, qs):
+    """points and radii of the segments qs of a loop, in order round it"""
+    left, q = set(qs), qs[0]
+    P, r, at = [], [], S[q]['a']
+    while True:
+        left.discard(q)
+        p = S[q]['P'] if S[q]['a'] == at else S[q]['P'][::-1]
+        at = S[q]['b'] if S[q]['a'] == at else S[q]['a']
+        P.append(p)
+        r.append(np.full(len(p), D[q] / 2))
+        q = next((k for k in sorted(left) if at in (S[k]['a'], S[k]['b'])), None)
+        if q is None:
+            return np.concatenate(P), np.concatenate(r)
+
+
+def without_hole(S, D, limit=110., min_hole=3.):
     """segments to leave out, because with their final diameters D the walls of a small loop close its hole: per loop the
     link that is long and thin. S: segments of a SegNet. Links that meet in a point where nothing else is left go together,
     so no vessel ends inside. Returns [(segments, length around, hole)]"""
@@ -97,10 +125,7 @@ def without_hole(S, D, limit=110., min_hole=1.):
                 h = holes[tuple(qs)] = hole([S[q]['P'] for q in qs], [np.full(len(S[q]['P']), D[q] / 2) for q in qs])
             if h < min_hole:
                 k = max(sorted(s), key=lambda k: L[k] ** 2 / sum(S[q]['L'] * D[q] for q in link[k][0]))
-                P, r = (np.concatenate(z) for z in zip(*[(S[q]['P'], np.full(len(S[q]['P']), D[q] / 2)) for q in link[k][0]]))
-                O, R = (np.concatenate(z) for z in zip(*[(S[q]['P'], np.full(len(S[q]['P']), D[q] / 2)) for q in qs if q not in link[k][0]] or [(P, r)]))
-                room = (np.linalg.norm(P[:, None] - O[None], axis=2) - R).min(1) - r
-                if room.max() > min_hole + 1:                # a bent loop seen from its edge: the walls do part
+                if parted(*_round(S, D, qs), min_hole):      # a bent loop seen from its edge: the walls do part
                     holes[tuple(qs)] = 99.
                     continue
                 out.append((link.pop(k)[0], around, h))

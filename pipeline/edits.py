@@ -114,13 +114,16 @@ def nearest(G, p):
 
 
 def attach(G, p, edt):
-    """node id at p: an existing node, a new node splitting the nearest vessel, or a new free node"""
+    """node id at p: an existing node, a new node splitting the nearest vessel, or a new free node. At the border of the image a
+    vessel that is drawn up to it leaves there: it goes on from a free end but does not join a vessel that passes by"""
     SHAPE = ng.SHAPE
-    p = np.array(p, float)
+    p = np.clip(np.array(p, float), 0, np.array(SHAPE) - 1)      # the model box reaches a little past the image
     d, e, i = nearest(G, p)
     tol = max(8., 1.3 * float(edt[tuple(np.clip(np.round(p).astype(int), 0, SHAPE - 1))]))
     new = max(G.N) + 1
-    if d > tol:
+    passing = i is not None and d > 3 and min(ng.faces(p).values()) <= 4 and not any(
+        G.deg(n) == 1 and np.linalg.norm(G.N[n] - p) <= tol for n in G.E[e][:2])
+    if d > tol or passing:
         G.N[new] = p
         return new, p
     return _split(G, e, i)
@@ -496,5 +499,6 @@ def apply(G, edits, edt, image_vol, log=print):
             G.reindex()        # it may have stopped halfway
             failed.append((src, E))
     join_loose(G, dict.fromkeys(traced), log)
+    G.drawn = {n for n in traced if n in G.N and G.deg(n) == 1 and min(ng.faces(G.N[n]).values()) <= 4}     # openings drawn by hand
     log('edits applied', n, 'of', len(edits))
     return G, n, failed

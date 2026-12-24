@@ -34,6 +34,17 @@ class TraceEnds(unittest.TestCase):
         G = self.run_line([(30, 20, 50), (1, 20, 50)], [(30, 20, 20), (30, 60, 20)], [(30, 62, 20), (30, 62, 60), (30, 70, 60)])
         self.assertEqual(sum(G.deg(n) == 1 for n in G.N), 5)
 
+    def test_a_vessel_drawn_to_the_border_past_another_is_an_opening(self):
+        G = self.run_line([(30, 70, 50), (20, 26, 50), (20, 26, 2)])
+        self.assertEqual(sum(G.deg(n) == 1 for n in G.N), 5)
+        self.assertEqual(len(G.drawn), 1)
+        G, ex, _ = ng.prune(G, np.full((60, 100, 100), 2., np.float32), lambda *a: None, drawn=G.drawn)
+        self.assertEqual(len(ex), 5)
+
+    def test_a_vessel_drawn_on_from_an_open_end_goes_on_there(self):
+        G = self.run_line([(30, 23, 99), (30, 45, 60), (30, 70, 50)])
+        self.assertEqual(sorted(G.deg(n) for n in G.N), [1, 1, 1, 2, 3])
+
 
 if __name__ == '__main__':
     unittest.main()

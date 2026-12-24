@@ -193,16 +193,20 @@ def near_pairs(X, r, room):
     return I[o].astype(np.int64), K[o].astype(np.int64), d[o]
 
 
-def in_trunk(I, K, d, r, stretches):
-    """which points of the vessels lie inside the wider vessel they start from: the first and last points of a stretch (point
-    numbers from joint to joint) whose tube is within the tube of another point. Nothing of the vessel shows there, so its
+def in_trunk(I, K, d, r, vessels):
+    """which points of the vessels lie inside the wider vessel they start from: the first and last points of a vessel (its point
+    numbers from end to end) whose tube is within the tube of another point. Nothing of the vessel shows there, so its
     bends and its room to the next branch do not count. A vessel that is inside a wider one from end to end is a mistake and is
-    left in. I, K, d: near_pairs of all points with radii r"""
+    left in. Where a vessel runs on from a wide stretch into a narrow one nothing is hidden: that is its own wall.
+    I, K, d: near_pairs of all points with radii r"""
+    own = np.full(len(r), -1, np.int64)
+    for v, i in enumerate(vessels):
+        own[i[1:-1]] = v
     deep = np.zeros(len(r), bool)
     for i, k in ((I, K), (K, I)):
-        deep[i[d + r[i] <= r[k] + .5]] = True
+        deep[i[(d + r[i] <= r[k] + .5) & (own[i] != own[k])]] = True
     out = np.zeros(len(r), bool)
-    for i in stretches:
+    for i in vessels:
         m = deep[i]
         m[0] |= m[1:2].any()                                     # a joint carries the radius of the widest vessel there
         m[-1] |= m[-2:-1].any()
@@ -211,6 +215,28 @@ def in_trunk(I, K, d, r, stretches):
         a, b = int(np.argmin(m)), int(np.argmin(m[::-1]))
         out[i[1:a]] = True
         out[i[len(i) - b:-1]] = True
+    return out
+
+
+def wall_radius(s, ends, r):
+    """radius of the wall at each point of a vessel, as the surface kernel makes it (load() in engine/network.cpp): one radius per
+    stretch, with a smooth change centred on the joint between two stretches. The change takes up to 9 times the step, so a narrow
+    stretch is still wide some way on. s: position of the points along the vessel; ends: first point of each stretch and the last
+    point of all; r: radius of each stretch"""
+    ends = np.asarray(ends)
+    r = np.asarray(r, float)
+    k = np.clip(np.searchsorted(ends, np.arange(len(s)), 'left') - 1, 0, len(r) - 1)
+    out = r[k]
+    z = np.asarray(s)[ends]
+    for j in range(1, len(r)):
+        a, c = r[j - 1], r[j]
+        if abs(a - c) < 1e-9:
+            continue
+        want = max(1.6 * (a + c), 9 * abs(a - c)) / 2
+        ha, hb = min(want, .48 * (z[j] - z[j - 1])), min(want, .48 * (z[j + 1] - z[j]))
+        i = np.nonzero((s > z[j] - ha) & (s < z[j] + hb))[0]
+        t = np.clip((s[i] - z[j] + ha) / (ha + hb), 0, 1)
+        out[i] += (c - a) * (t ** 3 * (t * (6 * t - 15) + 10) - (i > ends[j]))
     return out
 
 

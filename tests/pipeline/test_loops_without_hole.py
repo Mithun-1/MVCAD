@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from pipeline.loops import without_hole  # noqa: E402
+from pipeline.loops import parted, without_hole  # noqa: E402
 
 
 def seg(a, b, *pts):
@@ -47,6 +47,12 @@ class WithoutHole(unittest.TestCase):
         S = [seg(0, 1, (-40, 0, 0), (0, 0, 0)), seg(1, 2, (0, 0, 0), (15, 0, 15), (30, 0, 0)), seg(1, 2, (0, 0, 0), (15, 0, -15), (30, 0, 0)),
              seg(2, 3, (30, 0, 0), (70, 0, 0))]
         self.assertEqual(without_hole(S, np.full(4, 6.)), [])
+
+    def test_a_hairpin_back_along_itself_is_no_loop(self):
+        t = np.linspace(0, 2 * np.pi, 80)
+        ring = np.c_[15 * np.cos(t), 15 * np.sin(t), 6 * np.sin(2 * t)]
+        self.assertTrue(parted(ring, np.full(80, 3.), 3.))
+        self.assertFalse(parted(ring * [1, .3, .3], np.full(80, 3.), 3.))
 
 
 if __name__ == '__main__':

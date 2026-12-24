@@ -18,7 +18,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..common import Case, Log, load, mc, plen, step_main
-from ..geometry_core import geo_filter, in_trunk, near_pairs
+from ..geometry_core import geo_filter, in_trunk, near_pairs, wall_radius
 from ..loops import hole, small_loops
 from ..segnet import SegNet
 from ..stageio import model_polylines
@@ -54,19 +54,35 @@ def inside_trunk(M):
     r = np.zeros(len(P))
     for c, a, b, q in runs:
         r[off[c] + a:off[c] + b + 1] = np.maximum(r[off[c] + a:off[c] + b + 1], D[q] / 2)
-    return in_trunk(*near_pairs(P, r, 0.), r, [np.arange(off[c] + a, off[c] + b + 1) for c, a, b, _ in runs])
+    return in_trunk(*near_pairs(P, r, 0.), r, [np.arange(a, b) for a, b in zip(off[:-1], off[1:])])
+
+
+def walls(M):
+    """radius of the wall at each point of the model"""
+    P, off, D = M['P'], M['off'], M['D']
+    on = {}
+    for c, a, b, q in M['runs'].tolist():
+        on.setdefault(c, []).append((a, b, q))
+    out = np.zeros(len(P))
+    for c, R in on.items():
+        R.sort()
+        out[off[c]:off[c + 1]] = wall_radius(curv(P[off[c]:off[c + 1]])[0], [a for a, _, _ in R] + [R[-1][1]], [D[q] / 2 for *_, q in R])
+    return out
 
 
 def bends(M, hidden=None):
     P, off, runs, D = M['P'], M['off'], M['runs'], M['D']
     hidden = inside_trunk(M) if hidden is None else hidden
+    r = walls(M)
+    k = np.concatenate([curv(P[a:b])[1] for a, b in zip(off[:-1], off[1:])])       # of the whole vessel, junctions on it included
     out = []
     for c, a, b, q in runs.tolist():
-        p = P[off[c] + a:off[c] + b + 1]
+        i = slice(off[c] + a, off[c] + b + 1)
+        p = P[i]
         if len(p) < 3:
             continue
-        s, k = curv(p)
-        f = np.where(hidden[off[c] + a:off[c] + b + 1], 0, k * D[q] / 2)
+        s = curv(p)[0]
+        f = np.where(hidden[i], 0, k[i] * r[i])
         i = int(f.argmax())
         out.append(dict(seg=int(q), ratio=round(float(1 / max(f[i], 1e-9)), 3), D=round(float(D[q]), 2), at=p[i].round(1).tolist(),
                         from_end=round(float(min(s[i], s[-1] - s[i])), 1)))

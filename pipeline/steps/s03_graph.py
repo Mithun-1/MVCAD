@@ -87,8 +87,9 @@ def run(case: Case, args=None):
         E = [(f.name, e) for f in files for e in ed.load_file(f, fr)]
         log('edit files', [f.name for f in files], 'edits', len(E))
         G, napplied, failed = ed.apply(G, E, edt, image, log)
+        drawn = getattr(G, 'drawn', ())
         G = ng.simplify(G, edt, log)
-        G, ex, cuts = ng.prune(G, edt, log, axis=axis)
+        G, ex, cuts = ng.prune(G, edt, log, axis=axis, drawn=drawn)
         lost = wide_lost(cuts, axis, image)
         if lost:
             log('LOOK: bright wide vessels among the removed dead ends (um, from, to):', [(L, *fr.to_model(np.array(e)).round(0).tolist()) for L, e in lost])

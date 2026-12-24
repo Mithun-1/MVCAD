@@ -231,11 +231,11 @@ def reaches(Q, face, edt):
     return best >= .8
 
 
-def prune(G, edt, log=print, min_piece_um=60.0, axis=None):
+def prune(G, edt, log=print, min_piece_um=60.0, axis=None, drawn=()):
     """Remove dead ends (free ends that do not leave through a face) until none is left, then pieces with fewer
     than 2 openings or under min_piece_um. A bump in the wall of a vessel gets a little branch when the mask is thinned, and near the
     border such a branch is no opening. axis: lines of the wide vessels (wide.py); one that reaches the border inside a dead end
-    ends there, and what hangs on behind goes. Returns G, exits {node: face}, removed polylines."""
+    ends there, and what hangs on behind goes. drawn: nodes at the border that a reviewer drew a vessel to, openings in any case. Returns G, exits {node: face}, removed polylines."""
     R = lambda p: float(edt[tuple(np.clip(np.round(p).astype(int), 0, SHAPE - 1))])
     cut = 0.
     cuts = []
@@ -270,7 +270,7 @@ def prune(G, edt, log=print, min_piece_um=60.0, axis=None):
         G.E[e] = [a, b, W if a == n else W[::-1]]
         cuts.append(Q[:i + 1])
         return f
-    kept = {}                                            # wide vessels cut back to the border
+    kept = {n: min(faces(G.N[n]), key=faces(G.N[n]).get) for n in drawn if n in G.N}   # and wide vessels cut back to the border
     while True:
         kill = []
         bump = {}

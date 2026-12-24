@@ -28,7 +28,7 @@ from scipy.spatial import cKDTree
 
 from .. import geometry_core as gc
 from ..common import Case, Log, arc, load, mc, njit, save, step_main
-from ..geometry_core import Geo, in_trunk, near_pairs
+from ..geometry_core import Geo, in_trunk, near_pairs, wall_radius
 from ..loops import without_hole
 from ..segnet import SegNet
 from ..stageio import model_polylines
@@ -399,6 +399,56 @@ def export(g, sn, DM, fr, drop_pts, log, drop=()):
 
 
 # ----------------------------------------------------------------------------------------------- smooth
+def unkink(X, i, r, ends, limit=1 / 1.4):
+    """redraw the short pieces of a vessel (points i of X, wall radii r) that bend more tightly than the wall allows: the shortest
+    piece round the kink that an even curve between its two ends can replace. Junctions and ends (ends: their places in i)
+    stay. Changes X; returns (kinks found, kinks redrawn)"""
+    def fold(p, r):
+        a, b, c = p[:-2], p[1:-1], p[2:]
+        u, v, w = (np.linalg.norm(z, axis=1) for z in (b - a, c - b, c - a))
+        return 2 * np.linalg.norm(np.cross(b - a, c - a), axis=1) / np.maximum(u * v * w, 1e-12) * r[1:-1]
+    found = done = 0
+    stuck = np.zeros(len(i), bool)
+    while True:
+        p = X[i]
+        f = np.r_[0, fold(p, r), 0]
+        f[stuck] = 0
+        m = int(f.argmax())
+        if f[m] <= limit:
+            return found, done
+        found += 1
+        lo, hi = max([e for e in ends if e < m], default=0), min([e for e in ends if e > m], default=len(i) - 1)
+        best = None
+        for w in range(3, 40):
+            a, b = max(lo, m - w), min(hi, m + w)
+            if m in ends or b - a < 4:
+                break
+            A, B = p[a], p[b]
+            ta = p[a + 1] - p[max(a - 1, 0)]
+            tb = p[min(b + 1, len(p) - 1)] - p[b - 1]
+            L = np.linalg.norm(B - A)
+            ta, tb = (z / max(np.linalg.norm(z), 1e-9) * L for z in (ta, tb))
+            t = np.linspace(0, 1, 8 * (b - a) + 1)[:, None]
+            q = A * (2 * t ** 3 - 3 * t ** 2 + 1) + ta * (t ** 3 - 2 * t ** 2 + t) + B * (3 * t ** 2 - 2 * t ** 3) + tb * (t ** 3 - t ** 2)
+            s = arc(q)
+            q = np.c_[[np.interp(np.linspace(0, s[-1], b - a + 1), s, q[:, k]) for k in range(3)]].T
+            z = slice(max(a - 1, 0), min(b + 2, len(p)))
+            g = fold(np.vstack([p[max(a - 1, 0):a], q, p[b + 1:b + 2]]), r[z]).max()
+            if best is None or g < best[3]:
+                best = a, b, q, g
+            if g <= limit:
+                break
+            if a == lo and b == hi:
+                break
+        if best is None or best[3] > limit:              # beside a junction that is bent itself: as good as it gets
+            stuck[max(0, m - 3):m + 4] = True
+            if best is None or best[3] > .7 * f[m]:
+                continue
+            stuck[best[0]:best[1] + 1] = True
+        X[i[best[0]:best[1] + 1]] = best[2]
+        done += 1
+
+
 def smooth(A, ITER, ANCHOR, log):
     P, P0, off, runs, D, J, oe = (A[k] for k in ('P', 'P0', 'off', 'runs', 'D', 'J', 'open'))
     LOm, HIm = A['box_min'], A['box_max']
@@ -471,8 +521,19 @@ def smooth(A, ITER, ANCHOR, log):
         segN[i[1:-1]] = q
         ends_[i[1:-1]] = [v if v < nj else -1 for v in (i[0], i[-1])]
     nseg = 1 + max(q for *_, q in nruns)
-    stretch = [node[c][a:b + 1] for c, a, b, _ in nruns]
     hidden = np.zeros(N, bool)
+    parts = [([], []) for _ in range(nc)]      # per vessel: where its stretches start, and their radii
+    for c, a, b, q in nruns:
+        parts[c][0].append(a)
+        parts[c][1].append(D[q] / 2)
+
+    def wall():     # radius of the wall at each triple's middle point, and at each point
+        w = [wall_radius(arc(X[i]), a + [len(i) - 1], q) for i, (a, q) in zip(node, parts)]
+        out = np.zeros(N)
+        for i, v in zip(node, w):
+            out[i] = np.maximum(out[i], v)
+        return np.concatenate([v[1:-1] for v in w]), out
+    rw, rn = wall()
 
     def siblings(I, K):
         a, b = ends_[I], ends_[K]
@@ -482,7 +543,7 @@ def smooth(A, ITER, ANCHOR, log):
 
     def pairs(slack=1.):
         I, K, d = near_pairs(X, r, GAP + slack)
-        hidden[:] = in_trunk(I, K, d, r, stretch)
+        hidden[:] = in_trunk(I, K, d, r, node)
         # joined vessels are close by nature near the junction. 10_checks looks from a path of 3 x (r + r + 3) on, so the
         # room must be there already, a little earlier. Measured along the points as they are now: they do not stay even
         lim = 3 * (r[I] + r[K] + 3.) - 1.5
@@ -537,7 +598,8 @@ def smooth(A, ITER, ANCHOR, log):
         JP[j] += P0[off[c] + e]
         cn[j] += 1
     JP /= np.maximum(cn, 1)[:, None]
-    JW = np.full(nj, 6.)
+    hold = np.interp(r, [4, 10], [1, 10])
+    JW = 6. * hold[:nj]
 
     def match(c):   # closest place on the image axis near the last one, so the legs of a hairpin do not swap
         k = np.clip(np.round(PL[c]).astype(int)[:, None] + WIN, 1, max(1, len(REF[c]) - 2))
@@ -558,7 +620,7 @@ def smooth(A, ITER, ANCHOR, log):
         a, b, c = X[trip].transpose(1, 0, 2)
         A2 = np.linalg.norm(np.cross(b - a, c - a), axis=1)
         k = 2 * A2 / np.maximum(np.linalg.norm(b - a, axis=1) * np.linalg.norm(c - b, axis=1) * np.linalg.norm(c - a, axis=1), 1e-12)
-        return np.where(hidden[trip[:, 1]], 0, k * r[trip[:, 1]])
+        return np.where(hidden[trip[:, 1]], 0, k * rw)
     stiff = np.ones(len(trip))
     t0 = time.time()
     gap = {}
@@ -574,7 +636,7 @@ def smooth(A, ITER, ANCHOR, log):
             co.append(np.ravel(j))
             va.append(np.ravel(v))
         # bending
-        rt = r[trip[:, 1]]
+        rt = rw
         al = np.maximum(2., .9 * rt) ** 4 * stiff / H ** 4
         c3 = np.array([1., -2., 1.])
         for p in range(3):
@@ -601,7 +663,8 @@ def smooth(A, ITER, ANCHOR, log):
             t = REF[c][np.minimum(m + 7, len(REF[c]) - 1)] - REF[c][np.maximum(m - 7, 0)]
             t /= np.maximum(np.linalg.norm(t, axis=1), 1e-9)[:, None]
             w = np.clip((dE[i] - 2 * r[i]) / (5 * r[i] + 6), .03, 1)
-            w = w / np.sqrt(1 + (d / 8) ** 2)
+            # a wide vessel is the sure thing in the image: it stays, and the small ones around it give way
+            w = w * hold[i] / np.sqrt(1 + (d / np.where(r[i] < 6, 8, 1e9)) ** 2)
             for a in range(3):
                 for b in range(3):
                     mm = w * ((a == b) - .8 * t[:, a] * t[:, b])
@@ -639,13 +702,13 @@ def smooth(A, ITER, ANCHOR, log):
             np.add.at(rhs, 3 * I + a, lam * u[:, a] * need)
             np.add.at(rhs, 3 * K + a, -lam * u[:, a] * need)
         for k in range(3):   # walls inside the box
-            fr_ = (dE > 4 * r) | (aE != k)
-            lo = LOm[k] + r + 1.
-            hi = HIm[k] - r - 1.
+            fr_ = (dE > 4 * rn) | (aE != k)
+            lo = LOm[k] + rn + 1.
+            hi = HIm[k] - rn - 1.
             for msk, w in ((fr_ & (dE > 0) & (X[:, k] < lo), lo), (fr_ & (dE > 0) & (X[:, k] > hi), hi)):
                 z = np.where(msk)[0]
-                row(3 * z + k, 3 * z + k, np.full(len(z), 40.))
-                rhs[3 * z + k] += 40 * w[z]
+                row(3 * z + k, 3 * z + k, 200 * hold[z])
+                rhs[3 * z + k] += 200 * hold[z] * w[z]
         z = np.arange(3 * N)
         row(z, z, np.full(3 * N, .02))
         rhs += .02 * X.ravel()
@@ -660,8 +723,9 @@ def smooth(A, ITER, ANCHOR, log):
                 u_ = np.linspace(0, s[-1], len(i))
                 X[i] = np.c_[[np.interp(u_, s, X[i][:, k]) for k in range(3)]].T
                 PL[c][a:b + 1] = np.interp(u_, s, PL[c][a:b + 1])
+        rw, rn = wall()
         f = fold()
-        LM = np.where((dE[trip[:, 1]] < 9 * rt) & (rt > 5), 1.55, LIMIT)
+        LM = np.interp(rt, [3, 6], [LIMIT, 1.5])      # a wide vein would cut its corners by tens of um for a bend that is wide enough
         fl = f * LM
         hot = max(.3, 1 - it / (.7 * ITER))
         g_ = np.clip(fl, .5, 2) ** (1.5 * hot)
@@ -675,6 +739,8 @@ def smooth(A, ITER, ANCHOR, log):
         if it % 10 == 9 or it == ITER - 1:
             log('%3d %4.0fs moved %.3f | fold max %.2f over limit/.6/.8: %d %d %d | contacts %d worst %.2f' % (
                 it + 1, time.time() - t0, mv.max(), f.max(), (fl > 1).sum(), (f > .6).sum(), (f > .8).sum(), (vio > .02).sum(), vio.max() if len(vio) else 0))
+    n = [unkink(X, i, wall_radius(arc(X[i]), a + [len(i) - 1], q), a + [len(i) - 1]) for i, (a, q) in zip(node, parts)]
+    log('kinks left by the smoothing: %d, redrawn as an even bend: %d' % tuple(np.sum(n, 0)))
     for v, (ax, w, low) in face.items():
         X[v, ax] = w
     PN = np.concatenate([X[i] for i in node])
