@@ -528,7 +528,8 @@ static inline int prevc(int c) { return c % 3 ? c - 1 : c + 2; }
 static inline bool dead(int c) { return T[c] < 0; }
 
 // Loops of crossed edges for each sign pattern of a cube; inside corners stay apart on ambiguous faces,
-// so neighbouring cubes always agree.
+// so neighbouring cubes always agree. A loop is cut into a fan of triangles, from a corner where no cut runs along a
+// cube face: on a face that two walls cross the neighbour could draw the same cut, and four triangles would meet there.
 static vector<vector<int>> cubeTable() {
   static const int E[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
   static const int Q[6][4] = {{0, 4, 6, 2}, {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 2, 3, 1}, {4, 5, 7, 6}};
@@ -555,6 +556,23 @@ static vector<vector<int>> cubeTable() {
       if (to[e] < 0 || seen[e]) continue;
       vector<int> loop;
       for (int c = e; !seen[c]; c = to[c]) seen[c] = true, loop.push_back(c);
+      auto onFace = [&](int a, int b) {
+        for (auto &q : Q) {
+          int hits = 0;
+          for (int i = 0; i < 4; i++) {
+            int f = edge(q[i], q[(i + 1) % 4]);
+            hits += (f == a) + (f == b);
+          }
+          if (hits == 2) return true;
+        }
+        return false;
+      };
+      auto clean = [&] {
+        for (size_t i = 2; i + 1 < loop.size(); i++)
+          if (onFace(loop[0], loop[i])) return false;
+        return true;
+      };
+      for (size_t turn = 0; turn < loop.size() && !clean(); turn++) std::rotate(loop.begin(), loop.begin() + 1, loop.end());
       for (size_t i = 1; i + 1 < loop.size(); i++) {
         out[m].push_back(loop[0]);
         out[m].push_back(loop[i]);
@@ -650,17 +668,21 @@ static void link() {  // opposite corners
     auto at = start;
     for (size_t c = 0; c < n; c++) list[at[low((int)c)]++] = (int)c;
   }
-  std::atomic<int64_t> bad{0};
+  std::atomic<int64_t> bad{0}, where{-1};
   parallel((int64_t)X.size(), 65536, [&](int64_t a, int64_t b, int) {
     for (int64_t v = a; v < b; v++)
       for (int64_t i = start[v]; i < start[v + 1]; i++) {
         int c = list[i], w = high(c), hits = 0;
         for (int64_t j = start[v]; j < start[v + 1]; j++)
           if (j != i && high(list[j]) == w) hits++, O[c] = list[j];
-        if (hits > 1 || (hits && T[nextc(c)] != T[prevc(O[c])])) bad++;
+        if (hits > 1 || (hits && T[nextc(c)] != T[prevc(O[c])])) bad++, where = v;
       }
   });
-  if (bad) fail("the surface is not a clean sheet; use a smaller size");
+  if (bad) {
+    V3 x = X[where];
+    say("%lld edges do not join two triangles, one of them at %.1f %.1f %.1f", (long long)bad, x.x, x.y, x.z);
+    fail("the surface is not a clean sheet; use a smaller size");
+  }
   corner.assign(X.size(), -1);
   for (size_t c = 0; c < n; c++) corner[T[c]] = (int)c;
 }
