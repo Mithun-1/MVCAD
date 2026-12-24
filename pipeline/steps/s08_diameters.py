@@ -49,6 +49,31 @@ def percentile35(W):
     return (a + (b - a) * (at - i))[:, 0]
 
 
+def unseen(sn, M, log, longest=60.):
+    """a width that no cut confirms (cuts: their median radius, or None) may be the trunk's: the branch lies in it from end to end, a
+    traced line of the trunk runs on into it, or the profile shows the big vessel beside it. What runs through a vessel also runs
+    through the vessels at each of its ends, so such a short one is hardly wider than those together (cubes add up). From the
+    thin ends inwards. Where step 03 traced a wide vessel, whose width it read, only a gross mismatch counts. Changes the readings M"""
+    was = {}
+    doubt = [q for q, m in enumerate(M) if not m['sure'] and np.isfinite(m['r']) and sn.S[q]['L'] < longest]
+    for _ in range(4):
+        n = 0
+        for q in doubt:
+            r = M[q]['r']
+            for e in 'ab':
+                o = [M[j]['r'] for j in sn.at[sn.S[q][e]] if j != q]
+                if o and np.isfinite(o).all():               # an open end tells nothing
+                    r = min(r, max(1.25 * np.cbrt(np.sum(np.power(o, 3))), M[q]['cut'] or 0.))
+            if r < (.48 if M[q]['wide'] else .8) * M[q]['r']:
+                was.setdefault(q, round(float(2 * M[q]['r']), 1))
+                M[q].update(r=r, flat=True)
+                n += 1
+        if not n:
+            break
+    log('widths that no cut confirms:', len(doubt), '| wider than what they lead to, taken back (segment: from, to):',
+        {q: (d, round(float(2 * M[q]['r']), 1)) for q, d in was.items()})
+
+
 def measure(V, trunks, g, sn, log):
     S = sn.S
     SH = np.array(V.shape)
@@ -112,21 +137,24 @@ def measure(V, trunks, g, sn, log):
         flat = s['D'] / 2 if hidden else max(wide, np.nan_to_num(r_all)) if wide else None
         if not hidden:
             sites.append((q, Q, np.nonzero(m)[0][::max(1 if wide else 3, min(5, m.sum() // 5))], 2 * wide if wide else max(2 * np.nan_to_num(r_all, nan=RG), s['D']), wide))
-        out.append(dict(r=flat or r_all, flat=bool(flat), n=int(m.sum()), core=core, bg=bg, st=np.nanpercentile(st, [10, 25, 50, 75, 90]) if ok.sum() > 1 else np.full(5, r_all),
+        out.append(dict(r=flat or r_all, flat=bool(flat), wide=bool(wide), sure=False, cut=None, n=int(m.sum()), core=core, bg=bg, st=np.nanpercentile(st, [10, 25, 50, 75, 90]) if ok.sum() > 1 else np.full(5, r_all),
                         inside=float(ina.mean()), snr=(core - bg) / max(zz, 1e-3)))
     with ThreadPoolExecutor(4) as ex:
         C = list(ex.map(lambda x: lumen.cuts(V, *x[1:4]), sites))
     smear = lumen.blur([c for c in C if len(c)])
     ratio = []
     for (q, _, at, _, wide), c in zip(sites, C):
+        r0, r = out[q]['r'], float(np.median(lumen.diameters(c, smear))) / 2 if len(c) else None
+        out[q]['cut'] = r
         if len(c) < max(2 if wide else 3, .3 * len(at)):     # two cuts of a short vessel may show the junction beside it
             continue
-        r0, r = out[q]['r'], float(np.median(lumen.diameters(c, smear))) / 2
+        out[q]['sure'] = True
         k = 1. if out[q]['flat'] else np.clip((2 * r - AREA[0]) / (AREA[1] - AREA[0]), 0, 1)
         if k > 0:
             r = min(r if not np.isfinite(r0) else r0 * (r / r0) ** k, RMAX)
             ratio.append(r / r0)
             out[q].update(r=r, flat=True)
+    unseen(sn, out, log)
     if ratio:
         log('smear along depth %.1f um; area of the cross-section / width sideways, pct 5/50/95' % smear, np.nanpercentile(ratio, [5, 50, 95]).round(2).tolist())
     Dm = 2 * np.array([o['r'] for o in out])
