@@ -20,7 +20,7 @@ from . import netgraph as ng
 from .common import plen, resample
 from .geometry_core import sections
 
-VERSION = 7         # of the lines this makes; step 03 keeps its start graph until it changes
+VERSION = 8         # of the lines this makes; step 03 keeps its start graph until it changes
 CORE = 3.5          # um, wall distance: vessels over about 7 um across. At 5 the ladders of thinner ones all ran into one point
 LOW = 2.5           # um, down to this wall distance the lumen of such a vessel is followed, so its line does not stop short
 MIN_CORE = 200      # voxels; a smaller core is a junction blob, not a vessel
@@ -147,16 +147,19 @@ def trace_core(V, r, I, J, L, edt):
         if covered[tip]:                  # a corner of a lumen that has its line
             covered[T.query_ball_point(V[i], 3.)] = True
             continue
-        p = [tip]
+        p, lead = [tip], 0
         while not on[p[-1]] and pred[p[-1]] >= 0:
             p.append(int(pred[p[-1]]))
             if inner[p[-1]] >= 0:         # inside the vessel it joins: straight to the line, not beside it to the root
                 q = int(inner[p[-1]])
-                m = int(np.ceil(np.linalg.norm(V[q] - V[p[-1]])))
+                lead = -len(p)
+                m = int(np.ceil(np.linalg.norm(X[q] - V[p[-1]])))
                 if m > 1:
-                    row = T.query(V[p[-1]] + (V[q] - V[p[-1]]) * (np.arange(1, m) / m)[:, None])[1]
+                    row = T.query(V[p[-1]] + (X[q] - V[p[-1]]) * (np.arange(1, m) / m)[:, None])[1]
                     p += [int(x) for x in dict.fromkeys(row.tolist()) if x != p[-1] and x != q]
-                p.append(q)
+                if p[-1] != q:
+                    p.append(q)
+                lead += len(p)            # so many voxels of the path lie inside the other vessel
                 break
         p = np.array(p[::-1])
         long = np.linalg.norm(np.diff(V[p], axis=0), axis=1).sum() if len(p) > 1 else 0
@@ -181,6 +184,8 @@ def trace_core(V, r, I, J, L, edt):
             mid = V[p] + step - (step * t).sum(1)[:, None] * t
         first = 1 if paths else 0          # a branch starts where its parent runs
         X[p[first:]] = mid[first:]
+        if lead > 1:
+            X[p[1:lead]] = X[p[0]] + (X[p[lead]] - X[p[0]]) * (np.arange(1, lead) / lead)[:, None]
         on[p] = True
         paths.append(p)
         line = cKDTree(X[p])
@@ -258,6 +263,7 @@ def retrace(G, edt, log=print):
     Tl = cKDTree(line)
     top = np.array(edt.shape) - 1
     rl = np.asarray(edt[tuple(np.clip(np.round(line).astype(int), 0, top).T)])
+    to_side = np.maximum(reach(rl), np.minimum(1.1 * np.concatenate([half_width(edt, P) for *_, P in E]) + 4, BROAD))
     old_mm = 0.
     base = len(N)
     ids = {}
@@ -273,7 +279,7 @@ def retrace(G, edt, log=print):
         d = T.query(P, distance_upper_bound=LOW + 4)[0]
         inside = d <= LOW + WALL
         dl, k = Tl.query(P)
-        near = np.nonzero(~inside & (dl <= reach(rl[k])))[0]
+        near = np.nonzero(~inside & (dl <= to_side[k]))[0]
         inside[near] = sees(P[near], line[k[near]], edt)
         if not inside.any():
             E.append((keep(a), keep(b), P))
@@ -308,10 +314,19 @@ def retrace(G, edt, log=print):
     C = cKDTree(np.vstack([P for _, P in pts]))
     pieces = {}
     for e, side in loose:
-        p = H.E[e][2][side]
-        k = int(C.query(p)[1])
+        P = H.E[e][2] if side == -1 else H.E[e][2][::-1]
+        p = P[-1]
+        d, k = C.query(p)
         turn = np.zeros((0, 3))
-        if not sees(p[None], C.data[k][None], edt)[0]:     # the nearest line is another vessel's: go through the lumen
+        near = np.array(C.query_ball_point(p, min(1.6 * d + 10, max(d, BROAD)) + .1))
+        near = near[sees(C.data[near], np.repeat(p[None], len(near), 0), edt)]
+        if len(near):                      # the nearest place on a line in sight, rather ahead than back beside itself
+            ahead = p - P[max(len(P) - 9, 0)]
+            v = C.data[near] - p
+            d = np.linalg.norm(v, axis=1)
+            cos = (v @ ahead) / np.maximum(d * np.linalg.norm(ahead), 1e-9)
+            k = int(near[np.argmin(d * (1 + 1.5 * (1 - cos)))])
+        else:                              # the nearest line is another vessel's: go through the lumen
             v = [int(T.query(p)[1])]
             while nxt[v[-1]] >= 0:
                 v.append(int(nxt[v[-1]]))
