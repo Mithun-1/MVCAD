@@ -15,6 +15,16 @@ survive a rebuild of the graph, tree numbers do not. A label then runs on along 
 opening within 40 um, so that each tree has its own opening. Rules of thumb (InVivo1): the widest trunk with many
 tributaries and trunks that rise from the deep face are venules; trunks that enter from the pial side and taper
 with depth are arterioles. Ported from flow_1d/label_new.py.
+
+Trees depend on the diameters: when the diameter method or dmin changes, a tree can split or grow, and the same
+points then label other vessels. Once the labels are right, pin them:
+
+    python -m pipeline.steps.s05_labels CASE --pin
+
+writes edits/labels_pinned.json: every labelled segment as points 2 um apart in the model frame. While that file
+exists, step 05 labels by position only: a segment takes the label whose pinned line it follows (PIN_SHARE of its
+points within max(3 um, 0.75 D)), whatever its diameter; points and tree calls are not used. --repin labels from the
+points and trees again and writes the file anew; delete it to go back to points and trees.
 """
 from __future__ import annotations
 
@@ -22,16 +32,59 @@ import json
 
 import networkx as nx
 import numpy as np
+from scipy.spatial import cKDTree
 
 from ..common import Case, Log, mc, step_main
 from ..segnet import SegNet
 from ..stageio import seg_polylines
 
 ID, TITLE = '05_labels', 'Arteriole / venule labels'
+PIN_STEP_UM = 2.0
+PIN_SHARE = 0.6
 
 
 def add_args(ap):
     ap.add_argument('--dmin', type=float, default=None, help='tree diameter threshold, um (default 7.5 or labels.json)')
+    ap.add_argument('--pin', action='store_true', help='write edits/labels_pinned.json from the labels of this run')
+    ap.add_argument('--repin', action='store_true', help='ignore edits/labels_pinned.json, label from points and trees, '
+                    'and pin the result')
+
+
+def _along(P, step=PIN_STEP_UM):
+    s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+    u = np.arange(0, s[-1] + 1e-9, step) if s[-1] > 0 else np.zeros(1)
+    return np.c_[tuple(np.interp(u, s, P[:, k]) for k in range(3))]
+
+
+def pin(S, cls, fr):
+    """{"frame": "model", "lines": [{"label", "d", "pts"}]} for every labelled segment"""
+    lines = []
+    for q, s in enumerate(S):
+        if cls[q] in ('A', 'V'):
+            lines.append({'label': str(cls[q]), 'd': round(float(s['D']), 2),
+                          'pts': np.round(fr.to_model(_along(s['P'])), 2).tolist()})
+    return {'frame': 'model', 'lines': lines}
+
+
+def by_pins(S, pinned, fr):
+    """labels from pinned lines: (cls array, number of segments labelled)"""
+    cls = np.array(['-'] * len(S), dtype='<U1')
+    trees = {}
+    for L in pinned.get('lines', []):
+        trees.setdefault(L['label'], []).extend(L['pts'])
+    trees = {c: cKDTree(np.array(v, float)) for c, v in trees.items() if v}
+    for q, s in enumerate(S):
+        X = fr.to_model(_along(s['P']))
+        tol = max(3.0, .75 * float(s['D']))
+        best, share = None, 0.0
+        for c, T in trees.items():
+            d, _ = T.query(X)
+            f = float((d <= tol).mean())
+            if f > share:
+                best, share = c, f
+        if best is not None and share >= PIN_SHARE:
+            cls[q] = best
+    return cls, int((cls != '-').sum())
 
 
 def trees(sn, dmin):
@@ -52,6 +105,10 @@ def run(case: Case, args=None):
         S, op = sn.S, sn.open
         cfg_path = case.edits / 'labels.json'
         cfg = json.loads(cfg_path.read_text(encoding='utf-8')) if cfg_path.exists() else {}
+        pin_path = case.edits / 'labels_pinned.json'
+        pinned = None
+        if pin_path.exists() and not getattr(args, 'repin', False):
+            pinned = json.loads(pin_path.read_text(encoding='utf-8'))
         dmin = getattr(args, 'dmin', None) or cfg.get('dmin', 7.5)
         TE, TN = trees(sn, dmin)
         tree_of = {q: k for k, E in enumerate(TE) for q in E}
@@ -104,6 +161,16 @@ def run(case: Case, args=None):
             log('tree', k, c, 'segments', int((cls == c).sum()))
         for q, c in single:
             cls[q] = c
+        if pinned is not None:
+            by_tree = cls
+            cls, n = by_pins(S, pinned, fr)
+            moved = int((by_tree != cls).sum())
+            log('labels by position from edits/labels_pinned.json: %d segments; points and trees would give %d '
+                'segments another label' % (n, moved))
+        if getattr(args, 'pin', False) or getattr(args, 'repin', False):
+            case.edits.mkdir(exist_ok=True)
+            pin_path.write_text(json.dumps(pin(S, cls, fr), separators=(',', ':')), encoding='utf-8')
+            log('pinned the labels of %d segments to edits/labels_pinned.json' % int((cls != '-').sum()))
         for q in range(len(S)):
             S[q]['lab'] = '' if cls[q] == '-' else cls[q]
         sn.cls = cls
@@ -113,8 +180,12 @@ def run(case: Case, args=None):
         log('labels', dict(cnt), '(from edits/labels.json)' if cfg else '(no edits/labels.json: everything is capillary)')
         flags = {q: 'tree %d' % k for q, k in tree_of.items()}
         st.centerlines(seg_polylines(sn, fr, flags=flags), trees=len(TE), arterioles=cnt.get('A', 0), venules=cnt.get('V', 0),
-                       capillaries=cnt.get('-', 0), dmin=dmin)
-        if not cfg:
+                       capillaries=cnt.get('-', 0), dmin=dmin, pinned=pinned is not None)
+        if pinned is not None:
+            st.notes('Labels by position (edits/labels_pinned.json); %d segments differ from the points and trees: '
+                     'check them, and rerun with --repin to label from points and trees again' % moved
+                     if moved else 'Labels by position (edits/labels_pinned.json)')
+        elif not cfg:
             st.notes('No edits/labels.json yet: look at the trees (flag "tree k", work/trees.json) and write the A/V calls.')
     log.close()
 
