@@ -274,6 +274,13 @@ The diameter fit needs flow directions, so it needs a first 1D flow, which needs
   (BG1-2: the authors' Fig 1e). Without one, use size and connections, and mark the labels as your own call: the
   widest trunk with many tributaries and trunks that rise from the deep face are venules; trunks that enter from the
   pial side and taper with depth are arterioles.
+- **Pin the labels.** A point labels a whole tree of vessels at least `dmin` wide, so when the diameters change
+  (a new width method, another `dmin`), a tree can split or grow and the same points label other vessels. Once the
+  labels are right, run `python -m pipeline.steps.s05_labels CASE --pin`: it writes `edits/labels_pinned.json`, every
+  labelled segment as points 2 µm apart. From then on step 05 labels by position only, whatever the diameters: a
+  segment takes the label whose pinned line it follows (60 % of its points within 3 µm, or 0.75 D). The stage notes
+  say how many segments the points and trees would label differently; check those. `--repin` labels from points and
+  trees again and pins the result. Delete the file to go back.
 - **First flow.** Poiseuille flow in every segment, the Pries 1992 viscosity at 35% hematocrit, mass conserved at
   every junction, opening pressures fitted so that speeds approach size-based targets with arterioles feeding and
   venules draining. It is for directions only.
