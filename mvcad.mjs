@@ -19,13 +19,17 @@ usage: node mvcad.mjs <command> ...
   status <case> [--json]
         Where the case stands and what to do next. Start here when you pick up a case.
   flags <case> [--all] [--json] [--wait [--timeout SEC]]
-        The flags the human planted in the viewer (review/flags.json): the open ones, with the point,
-        the segment and the note. --wait returns when there is an open flag. The human sees that
-        they were seen.
+        The flags the human planted in the viewer (review/flags.json): the open ones, with their
+        number, the point, the segment, the note and the flags they refer to (#12). --wait returns
+        when there is an open flag. The human sees that they were seen.
   flags <case> --working ID
-        Say that you start on a flag, so that the human sees it.
-  flags <case> --reply ID "text" [--status addressed|wontfix|open]
-        Answer a flag. It becomes "addressed" unless you say otherwise; only the human resolves it.
+        Say that you start on a flag, so that the human sees it. ID is its number (12) or its id.
+  flags <case> --resolve ID "text"
+        A simple, clear fix that is done: say what you changed, and the flag is resolved. The human
+        can reopen it.
+  flags <case> --reply ID "text" [--status needs_you|open|resolved]
+        Answer a flag that needs the human: a question, or a change they should judge. It goes to
+        their "Needs you" list unless you say otherwise.
   say <case> "text"
         Put a short text on the agent's message board in the viewer (review/board.json): what you are
         doing now, at most 200 characters. It replaces the last one; "" clears the board.

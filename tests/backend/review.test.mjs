@@ -29,7 +29,7 @@ async function withFolder(fn) {
 const flag = (id, more = {}) => ({ id, created: '2026-12-23T05:00:00Z', author: 'human', status: 'open', text: '', replies: [], ...more });
 const next = (dir) => JSON.parse(run('status', dir, '--json').stdout).next.join('\n');
 
-test('flags: the agent sees what is at each open flag, answers it, and cannot resolve it', () =>
+test('flags: the agent sees what is at each open flag and answers it', () =>
   withFolder(async (_, dir) => {
     assert.equal(run('init', dir).status, 0);
     assert.match(run('flags', dir).stdout, /No open flags/);
@@ -61,7 +61,7 @@ test('flags: the agent sees what is at each open flag, answers it, and cannot re
     assert.equal(run('flags', dir, '--working', 'f_1').status, 0);
     assert.ok(json(file).flags[0].working);
     assert.match(run('flags', dir).stdout, /an agent started on it/);
-    assert.equal(run('flags', dir, '--working', 'f_3').status, 1, 'resolved by the human');
+    assert.equal(run('flags', dir, '--working', 'f_3').status, 1, 'already resolved');
 
     assert.equal(run('flags', dir, '--reply', 'f_1', 'cut it in edits/25_review.json').status, 0);
     assert.equal(run('flags', dir, '--reply', 'f_2', 'both lumens join', '--status', 'wontfix').status, 0);
@@ -70,9 +70,78 @@ test('flags: the agent sees what is at each open flag, answers it, and cannot re
     assert.deepEqual(data.flags.map((f) => f.status), ['addressed', 'wontfix', 'resolved']);
     assert.equal(data.flags[0].replies[0].author, 'agent');
     assert.ok(data.flags[0].seen && !data.flags[0].working);
-    assert.equal(run('flags', dir, '--reply', 'f_1', 'done', '--status', 'resolved').status, 1);
+    assert.equal(run('flags', dir, '--reply', 'f_1', 'done', '--status', 'maybe').status, 1);
     assert.equal(run('flags', dir, '--reply', 'f_9', 'done').status, 1);
     assert.equal(run('flags', dir, '--reply', 'f_1').status, 1);
+    assert.equal(run('check', dir).status, 0);
+  }));
+
+test('status asks for the slice review until every vessel of the latest stage is decided', () =>
+  withFolder(async (_, dir) => {
+    assert.equal(run('init', dir).status, 0);
+    assert.doesNotMatch(next(dir), /raw slices/, 'nothing to review yet');
+    await mkdir(join(dir, 'reference', 'stack'), { recursive: true });
+    await save(join(dir, 'reference', 'stack', 'stack.json'), { count: 1, files: [] });
+    const stage = { id: '09_centerlines', title: 'C', kind: 'centerlines', file: '09_centerlines.json', status: 'done', updated: '2026-12-24T06:00:00Z' };
+    await save(join(dir, 'stages', 'stages.json'), { stages: [stage] });
+    assert.match(next(dir), /Check every vessel on its raw slices \(not done on 09_centerlines\)/);
+    const progress = { stage: '09_centerlines', stage_updated: stage.updated, vessels: 5, decided: 3, doubtful_open: 1 };
+    await save(join(dir, 'review', 'slice_review.json'), { decisions: [], progress });
+    assert.match(next(dir), /3 of 5 vessels of 09_centerlines decided, 1 doubtful ones open/);
+    assert.match(run('status', dir).stdout, /slice review 3 of 5 vessels/);
+    await save(join(dir, 'review', 'slice_review.json'), { decisions: [], progress: { ...progress, decided: 5, doubtful_open: 0 } });
+    assert.doesNotMatch(next(dir), /raw slices/);
+    // a rebuild of the stage makes the count old
+    await save(join(dir, 'stages', 'stages.json'), { stages: [{ ...stage, updated: '2026-12-24T07:00:00Z' }] });
+    assert.match(next(dir), /not done on 09_centerlines/);
+  }));
+
+test('flags: numbers, references, the agent resolves simple fixes and asks the human for the rest', () =>
+  withFolder(async (_, dir) => {
+    assert.equal(run('init', dir).status, 0);
+    const file = join(dir, 'review', 'flags.json');
+    // a file from before numbers: they come in file order, after a number already in use
+    await save(file, {
+      flags: [
+        flag('f_a', { text: 'tiny sprout' }),
+        flag('f_b', { text: 'same as #8, not #1' }),
+        flag('f_c', { status: 'addressed', text: 'crossing?', replies: [{ author: 'agent', created: '2026-12-23T06:00:00Z', text: 'kept it' }] }),
+        flag('f_d', { n: 7, status: 'resolved', text: 'too wide' }),
+      ],
+    });
+    const out = run('flags', dir).stdout;
+    assert.match(out, /^#8 {2}f_a {2}open/m);
+    assert.match(out, /^#9 {2}f_b/m);
+    assert.match(out, /refers to #8 \(open\): tiny sprout/);
+    assert.doesNotMatch(out, /refers to #1\b/, 'there is no #1: the numbers are 8, 9, 10, 7');
+    assert.match(out, /referred to by #9/);
+    assert.deepEqual(json(file).flags.map((f) => f.n), [8, 9, 10, 7], 'the numbers are written with the first change');
+    assert.equal(json(file).flags[3].n, 7);
+
+    // by number: resolve a simple one, ask about another
+    assert.equal(run('flags', dir, '--working', '#8').status, 0);
+    let r = run('flags', dir, '--resolve', '8', 'removed the stub in edits/30_review.json');
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /#8 is resolved/);
+    r = run('flags', dir, '--reply', '9', 'Same cause as #8? The slice is unclear.');
+    assert.match(r.stdout, /#9 needs the human/);
+    assert.equal(run('flags', dir, '--reply', 'f_c', 'cut it', '--status', 'needs_you').status, 0);
+    assert.equal(run('flags', dir, '--resolve', '8').status, 1, 'a resolve needs a text');
+    assert.equal(run('flags', dir, '--working', '7').status, 1, 'resolved');
+    assert.equal(run('flags', dir, '--resolve', '42', 'x').status, 1);
+    let data = json(file).flags;
+    assert.deepEqual(data.map((f) => f.status), ['resolved', 'addressed', 'addressed', 'resolved']);
+    assert.equal(data[0].resolved_by, 'agent');
+    assert.ok(data[0].resolved && !data[0].working);
+    assert.equal(data[1].resolved_by, undefined);
+    assert.match(next(dir), /2 flag\(s\) need the human/);
+    assert.match(run('status', dir).stdout, /0 open, 2 need the human, 2 resolved/);
+    assert.match(run('flags', dir, '--all').stdout, /resolved by an agent; the human can reopen it/);
+    // an agent can put a flag back to open; that drops the resolution
+    assert.equal(run('flags', dir, '--reply', '8', 'reopening: the stub came back', '--status', 'open').status, 0);
+    data = json(file).flags;
+    assert.equal(data[0].status, 'open');
+    assert.equal(data[0].resolved_by, undefined);
     assert.equal(run('check', dir).status, 0);
   }));
 

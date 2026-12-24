@@ -173,12 +173,12 @@ A view the agent made for the human to look at, for example one per suspicious s
 
 ## review/flags.json
 
-Written by the viewer when the human plants a flag; read and answered by the agent, with `node mvcad.mjs flags <case>`
-and `flags <case> --reply ID "text"` (or `tools/mvcad_case.py flags` and `reply`).
+Written by the viewer when the human plants a flag; read and answered by the agent, with `node mvcad.mjs flags <case>`,
+`flags <case> --resolve ID "text"` and `flags <case> --reply ID "text"` (or `tools/mvcad_case.py flags` and `reply`).
 
 ```json
 { "flags": [
-  { "id": "f_20261219T231500_ab12", "created": "ISO time", "author": "human",
+  { "id": "f_20261219T231500_ab12", "n": 7, "created": "ISO time", "author": "human",
     "status": "open",
     "position": [x, y, z], "panel": "model", "stage": "03_crossfix", "view": "overview", "segment": 17, "camera": {},
     "text": "this junction looks like a crossing",
@@ -186,9 +186,15 @@ and `flags <case> --reply ID "text"` (or `tools/mvcad_case.py flags` and `reply`
 ] }
 ```
 
-- `status`: `open` | `addressed` | `wontfix` | `resolved`.
-- The agent works on `open` flags, then adds a reply and sets `addressed` (or `wontfix`, with the reason).
-  Only the human sets `resolved`, in the viewer.
+- `n`: the flag's number, 1, 2, 3, ... in the order the flags were made, shared by flags and edits. `#7` in a `text` or a
+  reply refers to flag 7; the viewer links it and `flags <case>` prints what it says. Files from before kit 0.5 have no
+  numbers: they are given in file order when the file is read, and kept with the next write.
+- `status`: `open` | `addressed` | `wontfix` | `resolved`. `addressed` is the viewer's **Needs you**: the agent answered
+  and waits for the human (the CLI also takes `needs_you` for it). `wontfix` ("kept as is") counts as resolved.
+- The agent works on `open` flags. When the fix was simple and clear it adds a reply and sets `resolved` itself
+  (`--resolve`); when it needs the human, it adds a reply with the question and sets `addressed` (`--reply`). The human
+  resolves those, or replies, which makes the flag `open` again. Either side can reopen a resolved flag.
+- `resolved` (ISO time) and `resolved_by` (`human` or `agent`) say who closed it; both go when the flag is reopened.
 - `seen` and `working` (ISO times, both optional) show the human how far the agent is. `flags <case>` sets `seen` on the
   open flags it prints, `flags <case> --working ID` sets `working`, and a reply from the agent removes `working`. The
   viewer removes `seen` when the human replies or reopens the flag.
@@ -201,6 +207,25 @@ and `flags <case> --reply ID "text"` (or `tools/mvcad_case.py flags` and `reply`
   flag tells the agent. `undone` (ISO time) means that the human took it back.
 - Cases made before kit 0.3 have the same list in `review/comments.json` as `{"comments": [...]}`. It is read when
   there is no `flags.json`, and moves there with the first change.
+
+## review/slice_review.json
+
+Written by `tools/slice_review.py`: the agent's decision on each vessel after looking at it on the raw slices.
+
+```json
+{ "decisions": [
+    { "stage": "09_centerlines", "segment": 220, "decision": "remove", "note": "no lumen reaches the face",
+      "by": "agent", "at": "ISO time", "mid": [x, y, z], "length_um": 14.2, "d_um": 3.1,
+      "edit": "edits/31_slice_review.json" } ],
+  "progress": { "stage": "12_model", "stage_updated": "ISO time", "checked": "ISO time", "vessels": 77, "decided": 70,
+                "keep": 64, "correct": 3, "remove": 3, "doubtful_open": 2 } }
+```
+
+- `decision`: `keep` | `correct` | `remove`. `remove` also writes a whole-vessel `delete` at `mid` into `edit`.
+- A decision applies to the vessel of any stage whose middle (`mid`, half its length along the line) lies within 3 µm
+  and whose length differs by at most 20 % (3 µm for short ones). The newest one wins.
+- `progress` is the count for the stage the tool last looked at; `status` and `verify` read it, and treat it as out of
+  date when that stage has changed since (`stage_updated`).
 
 ## review/board.json
 
