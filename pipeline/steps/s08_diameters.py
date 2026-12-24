@@ -3,8 +3,9 @@
     python -m pipeline.steps.s08_diameters CASE [--cap 6]
 
 measure: straighten each segment along its image axis and read the width at half brightness from rays that run
-sideways (the microscope blurs along depth), station by station; keep the spread. Vessels over about 7 um that are wider than
-that reading (surface veins lie pressed flat in the block) get the diameter of the circle with the same cross-section area.
+sideways (the microscope blurs along depth), station by station; keep the spread. A width read sideways makes every vessel too
+thin that is deeper than wide: surface veins, which lie pressed flat in the block, and many diving vessels. So vessels over
+about 5 um get the diameter of the circle with the area of their cross-section, without the smear along depth (lumen.py).
 fit: one diameter per segment, closest to the readings (weighted by length, steadiness and agreement with the first
 radius), where along the flow an arteriole never widens at a split and a venule never narrows at a merge, and
 parent^3 ~ sum of children^3 (soft). Smallest diameter 3.2 um for capillaries, 4 um for arterioles and venules.
@@ -16,7 +17,7 @@ Ported from v2/measure.py and v2/diam.py.
 from __future__ import annotations
 
 import json
-from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from scipy import ndimage as ndi
@@ -24,11 +25,13 @@ from scipy.optimize import minimize
 from scipy.spatial import cKDTree
 
 from ..common import Case, Log, load, load_volume, mc, save, step_main
-from ..geometry_core import Geo, Trunks, flat_r, frame, tang
+from .. import lumen
+from ..geometry_core import RMAX, Geo, Trunks, frame, tang
 from ..segnet import SegNet
 from ..stageio import seg_polylines
 
 ID, TITLE = '08_diameters', 'Diameters (measured and fitted)'
+AREA = 4.5, 6.       # um, diameter by the area of the cross-section: from the first on it counts, from the second on it alone
 A24 = np.linspace(0, 2 * np.pi, 24, endpoint=False)
 
 
@@ -36,12 +39,22 @@ def add_args(ap):
     ap.add_argument('--cap', type=float, default=6., help='weight cap of the flow-tree rule on capillaries (default 6)')
 
 
-def measure(V, edt, trunks, g, sn, log):
+def percentile35(W):
+    """np.nanpercentile(W, 35, axis=1), 50 times faster"""
+    n = np.isfinite(W).sum(1, keepdims=True)
+    W = np.sort(W, axis=1)                                # nan last
+    at = .35 * np.maximum(n - 1, 0)
+    i = np.floor(at).astype(int)
+    a, b = np.take_along_axis(W, i, 1), np.take_along_axis(W, np.minimum(i + 1, np.maximum(n - 1, 0)), 1)
+    return (a + (b - a) * (at - i))[:, 0]
+
+
+def measure(V, trunks, g, sn, log):
     S = sn.S
     SH = np.array(V.shape)
     XI = g.X0
     tree = cKDTree(g.X)
-    out = []
+    out, sites = [], []
     for q, s in enumerate(S):
         i = tree.query(s['P'])[1]
         P = XI[i]
@@ -80,17 +93,31 @@ def measure(V, edt, trunks, g, sn, log):
         lat = np.abs(d[m][:, :, 0]) < .5
         W = np.where(lat[..., None], pr, np.nan)
         with np.errstate(all='ignore'):
-            ray = np.nanpercentile(W, 35, axis=1)     # neighbours brighten some rays: lower side of the rays
+            ray = percentile35(W)                     # neighbours brighten some rays: lower side of the rays
             r_all, core, bg = fw(np.nanmedian(ray, 0), R)
             st = np.array([fw(ndi.uniform_filter1d(ray, min(5, len(ray)), axis=0)[k], R)[0] for k in range(len(ray))])
         ok = np.isfinite(st)
         zz = np.nanstd(V[tuple(np.clip(Q[m] + d[m][:, 0] * R[-1], 0, SH - 1).astype(int).T)])
-        if hidden or wide:
-            flat = s['D'] / 2 if hidden else max(wide, r_all) if np.isfinite(r_all) else wide
-        else:
-            flat = flat_r(edt, Q[m], np.ones(m.sum(), bool), r_all) if m.sum() > 3 else None
+        flat = s['D'] / 2 if hidden else max(wide, np.nan_to_num(r_all)) if wide else None
+        if not hidden:
+            sites.append((q, Q, np.nonzero(m)[0][::5], 2 * wide if wide else 2 * np.nan_to_num(r_all, nan=RG)))
         out.append(dict(r=flat or r_all, flat=bool(flat), n=int(m.sum()), core=core, bg=bg, st=np.nanpercentile(st, [10, 25, 50, 75, 90]) if ok.sum() > 1 else np.full(5, r_all),
                         inside=float(ina.mean()), snr=(core - bg) / max(zz, 1e-3)))
+    with ThreadPoolExecutor(4) as ex:
+        C = list(ex.map(lambda x: lumen.cuts(V, *x[1:]), sites))
+    smear = lumen.blur([c for c in C if len(c)])
+    ratio = []
+    for (q, _, at, _), c in zip(sites, C):
+        if len(c) < max(2, .3 * len(at)):
+            continue
+        r0, r = out[q]['r'], float(np.median(lumen.diameters(c, smear))) / 2
+        k = 1. if out[q]['flat'] else np.clip((2 * r - AREA[0]) / (AREA[1] - AREA[0]), 0, 1)
+        if k > 0:
+            r = min(r if not np.isfinite(r0) else r0 * (r / r0) ** k, RMAX)
+            ratio.append(r / r0)
+            out[q].update(r=r, flat=True)
+    if ratio:
+        log('smear along depth %.1f um; area of the cross-section / width sideways, pct 5/50/95' % smear, np.nanpercentile(ratio, [5, 50, 95]).round(2).tolist())
     Dm = 2 * np.array([o['r'] for o in out])
     D = np.array([s['D'] for s in S])
     ok = np.isfinite(Dm)
@@ -278,7 +305,7 @@ def run(case: Case, args=None):
         V = ndi.gaussian_filter(image, .6)
         g = Geo.from_dict(load(case.w('geom.npz')))
         sn = SegNet.load(case.w('seg.npz'))
-        M = measure(V, np.load(case.w('edt.npy'), mmap_mode='r'), Trunks(load(case.w('net.npz')).get('axis')), g, sn, log)
+        M = measure(V, Trunks(load(case.w('net.npz')).get('axis')), g, sn, log)
         save(case.w('meas.npz'), dict(r=np.array([m['r'] for m in M]), n=np.array([m['n'] for m in M]), st=np.array([m['st'] for m in M]),
                                       inside=np.array([m['inside'] for m in M]), snr=np.array([m['snr'] for m in M])))
         F = load(case.w('flow.npz')) if case.w('flow.npz').exists() else None

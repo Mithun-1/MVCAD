@@ -44,17 +44,19 @@ def start_graph(case, edt, image, joining, log):
             log('start graph from work/net_start.npz')
             return ng.Net.from_dict(d), d['joins'], d['axis']
     G = ng.simplify(ng.Net.from_dict(load(raw)), edt, log)
-    joins, axis = [], np.zeros((0, 6))
+    joins, nwide, axis = [], 0, np.zeros((0, 6))
     if joining:
         G = wide.retrace(G, edt, log)
         axis = getattr(G, 'axis', axis)
         G = ng.simplify(G, edt, log)
+        G.axis = axis
+        nwide = wide.join_ends(G, edt, image, log)
         joins = br.bridge(G, edt, image, np.load(case.w('mask.npy'), mmap_mode='r'), log)
         save(case.w('joins.npz'), dict(paths=[P for P, _ in joins] or [np.zeros((0, 3))], signal=np.array([s for _, s in joins])))
         G = ng.simplify(G, edt, log)
-    d = dict(G.to_dict(), key=key, joins=len(joins), axis=axis)
+    d = dict(G.to_dict(), key=key, joins=len(joins) + nwide, axis=axis)
     save(kept, d)
-    return ng.Net.from_dict(d), len(joins), axis
+    return ng.Net.from_dict(d), d['joins'], axis
 
 
 def run(case: Case, args=None):

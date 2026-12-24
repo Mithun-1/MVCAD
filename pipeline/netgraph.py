@@ -139,7 +139,7 @@ NEAR_Z, FAR_Z, NEAR_S, FAR_S = 5, 8, 10, 18     # how near an image face a free 
 
 def exit_face(P, r):
     """P starts at the free end. Face the vessel leaves through, or None."""
-    t = endtan(resample(P, 1.0))
+    t = endtan(resample(P, 1.0), max(8, int(2 * r)))
     best = None
     for f, d in faces(P[0]).items():
         if f[0] == 'z':

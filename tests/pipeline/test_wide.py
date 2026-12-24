@@ -53,6 +53,40 @@ class WideTest(unittest.TestCase):
             if P[:, 0].max() < 130:                                       # the vein: in the middle of its wide side
                 self.assertLess(np.abs(P[:, 0] - 60).max(), 20)
 
+    def slipped(self, dim=1.):
+        """a 24 um vein along depth, whose second half lies 22 um to the side; (graph with its lines, wall distance, image)"""
+        z, y, x = np.mgrid[:140, :60, :120]
+        a = (z < 70) & ((y - 30) ** 2 + (x - 45) ** 2 <= 100)
+        b = (z >= 71) & ((y - 30) ** 2 + (x - 69) ** 2 <= 100)
+        ng.configure(a.shape)
+        edt = ndi.distance_transform_edt(np.pad(a | b, 1, mode='edge'))[1:-1, 1:-1, 1:-1].astype(np.float32)
+        N = {0: (0, 30, 45), 1: (69, 30, 45), 2: (72, 30, 69), 3: (139, 30, 69)}
+        G = wide.retrace(ng.Net(N, [(0, 1, line(N[0], N[1])), (2, 3, line(N[2], N[3]))]), edt, lambda *a: None)
+        return G, edt, a + dim * b
+
+    def test_a_vein_that_goes_on_beside_its_end_in_the_next_section_is_one_vein(self):
+        G, edt, image = self.slipped()
+        before = [len(G.E), sorted(G.deg(n) for n in G.N)]
+        self.assertEqual(before, [2, [1, 1, 1, 1]])
+        self.assertEqual(wide.join_ends(G, edt, image, lambda *a: None), 1)
+        self.assertEqual([len(G.E), sorted(G.deg(n) for n in G.N)], [1, [1, 1]])
+        P = next(iter(G.E.values()))[2]
+        self.assertGreater(np.ptp(P[:, 0]), 130)
+
+    def test_the_glow_of_a_vein_in_the_next_section_is_not_joined_to_it(self):
+        G, edt, image = self.slipped(.15)
+        self.assertEqual(wide.join_ends(G, edt, image, lambda *a: None), 0)
+
+    def test_a_corner_of_the_lumen_behind_a_slit_gets_no_line(self):
+        """beside the end of the line such a line would bend it back, and the vein would be taken for a dead end"""
+        z, y, x = np.mgrid[:60, :60, :160]
+        vein = ((z - 30) / 20) ** 2 + ((y - 30) / 9) ** 2 <= 1
+        vein &= ~((np.abs(z - 38) < 1) & (x < 14))
+        ng.configure(vein.shape)
+        edt = ndi.distance_transform_edt(np.pad(vein, 1, mode='edge'))[1:-1, 1:-1, 1:-1].astype(np.float32)
+        G = wide.retrace(ng.Net({0: (30, 30, 0), 1: (30, 30, 159)}, [(0, 1, line((30, 30, 0), (30, 30, 159)))]), edt, lambda *a: None)
+        self.assertEqual(sorted(G.deg(n) for n in G.N), [1, 1])
+
     def test_a_graph_without_wide_vessels_is_not_changed(self):
         edt = np.minimum(self.edt, 3)
         G = ng.Net({0: (35, 20, 0), 1: (35, 20, 159)}, [(0, 1, line((35, 20, 0), (35, 20, 159)))])

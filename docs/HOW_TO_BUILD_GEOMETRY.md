@@ -293,8 +293,11 @@ The diameter fit needs flow directions, so it needs a first 1D flow, which needs
   long and how steady it is, arteries never widening at a split and veins never narrowing at a merge, parent³ ≈ sum
   of children³. The smallest diameter allowed is 3.2 µm for capillaries and 4 µm for arteries and veins. The stage
   flags segments where the fit and the image differ by more than 30%: look at each (rule 3).
-   Vessels over about 7 µm that are clearly wider than thick (surface veins lie pressed flat, up to 100 × 15 µm) get the diameter
-   of the circle with the same cross-section area (steps 04 and 08).
+   A width read from one side makes every vessel too thin that is deeper than wide: surface veins, pressed flat to
+   100 × 15 µm, and many diving vessels. So vessels over about 5 µm get the diameter of the circle with the area of their
+   whole cross-section, without the smear along the depth of the stack (step 08, `pipeline/lumen.py`).
+   `python tools/diameters.py CASE --stack TIFFS` compares the finished model with the raw images, by kind and size of vessel.
+   A wide vessel that stops where two sections of the block do not line up is joined to the one that it faces (step 03).
 
 ### 6. Final centerlines and their checks (`09_centerlines`, `10_checks`)
 

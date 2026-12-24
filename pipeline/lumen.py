@@ -2,9 +2,10 @@
 
 A cut square to the vessel shows its lumen as the spot around the axis that is brighter than halfway between the vessel and
 its surroundings. Volumes are indexed (depth, row, col), 1 um. The microscope smears along depth only: a 4 um capillary within
-a slice looks 4 um wide and 8 to 12 um deep. The second moments of a spot add up under a smear, so the smear, read from exactly
-those capillaries, comes off the moments of every spot, in whatever direction the vessel runs. What is left is an ellipse, and
-the diameter is that of the circle with the same area. This keeps vessels that are truly wider one way, which a width read
+a slice looks 4 um wide and 8 to 12 um deep. The smear, read from exactly those capillaries, comes off the depth of every spot, in
+whatever direction the vessel runs. At half brightness a smear widens a thin vessel a lot and one much wider than itself not at
+all, so the cubes of the widths are taken as the sum (within 10% for ellipses of 4 to 60 um). What is left is an ellipse, and the
+diameter is that of the circle with the same area. This keeps vessels that are truly wider one way, which a width read
 sideways makes too thin.
 """
 from __future__ import annotations
@@ -32,8 +33,8 @@ def cuts(V, X, at, d, contrast=0.):
     for n, p in enumerate(X[at]):
         Q = p + a[..., None] * u[n] + b[..., None] * v[n]
         lo = np.maximum(np.floor(Q.reshape(-1, 3).min(0)).astype(int), 0)
-        hi = np.minimum(np.ceil(Q.reshape(-1, 3).max(0)).astype(int) + 1, V.shape)
-        if (hi - lo < 2).any():
+        hi = np.minimum(np.floor(Q.reshape(-1, 3).max(0)).astype(int) + 2, V.shape)
+        if (hi - lo < 1).any():
             continue
         I = ndi.map_coordinates(np.asarray(V[tuple(slice(*k) for k in zip(lo, hi))], np.float32), np.moveaxis(Q - lo, -1, 0), order=1, cval=np.nan)
         ok = np.isfinite(I)
@@ -72,14 +73,16 @@ def blur(groups):
         if np.median(c[:, 6]) > .95:
             s, d = np.median(widths(c), 0)
             if s < 5 and d > s:
-                x.append(d * d - s * s)
-    return float(np.sqrt(np.median(x))) if len(x) >= 20 else SMEAR
+                x.append(d ** 3 - s ** 3)
+    return float(np.cbrt(np.median(x))) if len(x) >= 20 else SMEAR
 
 
 def diameters(c, smear):
     """diameter of the circle with the area of each cut, without the smear; at least the narrowest width that the cut shows"""
     aa, ab, bb = c[:, 1:4].T
-    across = widths(c)[:, 0] ** 2
-    det = aa * bb - ab ** 2                               # (width x width)^2; falls in proportion to what comes off along depth
-    least = (aa + bb) / 2 - np.sqrt((aa - bb) ** 2 / 4 + ab ** 2)
-    return np.maximum(det - (smear * c[:, 6]) ** 2 * across, least ** 2) ** .25
+    least = np.sqrt(np.maximum((aa + bb) / 2 - np.sqrt((aa - bb) ** 2 / 4 + ab ** 2), 0))
+    area = np.sqrt(np.maximum(aa * bb - ab ** 2, 0))      # width x width
+    across = np.maximum(widths(c)[:, 0], 1e-6)
+    m = c[:, 6]
+    deep = np.cbrt(np.maximum((area / across) ** 3 - (smear * m) ** 3, 0))
+    return np.where(m > .1, np.sqrt(np.maximum(across * deep, least ** 2)), np.sqrt(area))

@@ -20,11 +20,14 @@ from . import netgraph as ng
 from .common import plen, resample
 from .geometry_core import sections
 
-VERSION = 11         # of the lines this makes; step 03 keeps its start graph until it changes
+VERSION = 15         # of the lines this makes; step 03 keeps its start graph until it changes
 CORE = 3.5          # um, wall distance: vessels over about 7 um across. At 5 the ladders of thinner ones all ran into one point
 LOW = 2.5           # um, down to this wall distance the lumen of such a vessel is followed, so its line does not stop short
 MIN_CORE = 200      # voxels; a smaller core is a junction blob, not a vessel
 BROAD = 60.         # um to the side that one line can stand for, in a vessel that is pressed flat (up to 100 um wide)
+OWN = 6             # um that a branch must run outside the vessel it leaves, or it is a corner of that vessel's lumen
+SLIP, DIM = 25., .35  # um that wide vessels may shift between two sections; brightness of an end against what it is joined to
+WIDE_END = 4.       # um, radius from which on a loose end counts as that of a wide vessel
 RIM = 12.           # um from the middle part of a flat vessel within which old lines in its plane are part of its rim
 WALL = 1.5          # um outside the lumen that still count as inside
 OFF = [(a, b, c) for a in (-1, 0, 1) for b in (-1, 0, 1) for c in (-1, 0, 1) if (a, b, c) > (0, 0, 0)]
@@ -118,7 +121,7 @@ def trace_core(V, r, I, J, L, edt):
     inner = np.full(n, -1)                # in the cross-section of a path: its voxel there
     on = np.zeros(n, bool)
     on[root] = True
-    paths = []
+    paths, lines, halves = [], [], []
     X = V.astype(float)
 
     def around(P):
@@ -184,6 +187,10 @@ def trace_core(V, r, I, J, L, edt):
             step = mid - V[p]
             mid = V[p] + step - (step * t).sum(1)[:, None] * t
         first = 1 if paths else 0          # a branch starts where its parent runs
+        if paths:                          # a corner of the parent's lumen, such as the slanted end of a wide vessel at the image border
+            d, k = cKDTree(np.vstack(lines)).query(mid)
+            if (d > np.concatenate(halves)[k] + 1).sum() < OWN:
+                continue
         X[p[first:]] = mid[first:]
         if lead > 1:
             X[p[1:lead]] = X[p[0]] + (X[p[lead]] - X[p[0]]) * (np.arange(1, lead) / lead)[:, None]
@@ -195,6 +202,8 @@ def trace_core(V, r, I, J, L, edt):
         ok = np.isfinite(d)
         full = ndi.maximum_filter1d(r[p], 31)      # the lumen tapers at its ends: a corner there is no vessel of its own
         half = half_width(edt, X[p])
+        lines.append(X[p])
+        halves.append(half)
         ok[ok] = d[ok] <= np.maximum(reach(full), np.minimum(1.1 * half + 4, BROAD))[k[ok]]
         todo, k = todo[ok], k[ok]
         covered[todo[sees(V[todo].astype(float), X[p[k]], edt)]] = True
@@ -381,3 +390,81 @@ def retrace(G, edt, log=print):
     log('wide vessels traced again: %d pieces, %.2f mm of centerline (%.2f mm before), %d branches joined to them'
         % (len(kept), wide_mm, old_mm / 1000, len(loose)))
     return H
+
+
+def join_ends(G, edt, image, log=print):
+    """join the loose end of a wide vessel to the wide vessel that it runs at. The block was cut into 50 um sections before it was
+    imaged, and near the pia the tissue shifts a little from one section to the next: there a vein stops, and goes on some 20 um
+    to the side. No capillary-sized path through the image shows that, but two wide ends that face each other do, or an end in
+    front of a wide line. The glow of a bright vessel in the next section is wide too, but much dimmer than any vessel it could
+    join. Changes G; returns the number of joins"""
+    from .bridge import _attach
+    A = np.asarray(getattr(G, 'axis', np.zeros((0, 6))), float)
+    if not len(A):
+        return 0
+    TA = cKDTree(A[:, :3])
+    top = np.array(edt.shape) - 1
+
+    def bright(P):
+        return float(np.median(np.asarray(image[tuple(np.clip(np.round(P).astype(int), 0, top).T)], np.float32)))
+    rows, own = [], []                                # points of the wide lines as they are in G now
+    for e, (_, _, P) in G.E.items():
+        d, k = TA.query(P)
+        on = np.nonzero((d < 2.5) & (A[k, 3] > WIDE_END))[0]
+        rows.append(np.c_[P[on], A[k[on], 4]])
+        own += [e] * len(on)
+    rows, own = np.vstack(rows), np.array(own)
+    if not len(rows):
+        return 0
+    TL = cKDTree(rows[:, :3])
+    ends = {}
+    for n in G.N:
+        if G.deg(n) != 1:
+            continue
+        e = G.adj[n][0]
+        a, _, P = G.E[e]
+        Q = P if a == n else P[::-1]
+        d, k = TA.query(resample(Q, 1.)[:25])             # a wide vessel tapers where the section cuts it
+        k = k[d < 3]
+        if len(k) and d[0] < 3 and A[k, 3].max() > WIDE_END and not ng.exit_face(Q, float(A[k, 3].max())):
+            ends[n] = Q[0], ng.endtan(resample(Q, 1.), 15), A[k, 4].max(), e, bright(Q[:30])
+    found = []
+    for n, (p, t, h, e, b) in ends.items():
+        for m, (q, u, g, f, c) in ends.items():
+            v = q - p
+            d = np.linalg.norm(v)
+            if n < m and e != f and 0 < d <= SLIP + .5 * (h + g) and min(v @ t, -v @ u) > .15 * d and min(b, c) > DIM * max(b, c):
+                found.append((d - .5 * (h + g), n, m, None))
+        k = np.array(TL.query_ball_point(p, SLIP + rows[:, 3].max()), int)
+        k = k[own[k] != e]
+        if len(k):
+            v = rows[k, :3] - p
+            d = np.linalg.norm(v, axis=1)
+            gap = d - rows[k, 3]
+            ok = (gap <= .6 * SLIP) & (v @ t > .5 * d)
+            if ok.any():
+                i = np.nonzero(ok)[0][np.argmin((d * (2 - v @ t / np.maximum(d, 1e-9)))[ok])]
+                q = rows[k[i], :3]
+                c = bright(rows[k[i]:k[i] + 1, :3])
+                if min(b, c) > DIM * max(b, c):
+                    found.append((max(gap[i], 0) + 5, n, None, q))
+    used, joins = set(), []
+    pieces = {}
+    for _, n, m, q in sorted(found, key=lambda x: x[:2]):
+        if n in used or m in used:
+            continue
+        used |= {n, m} - {None}
+        if m is None:                                 # the piece of the line that holds q by now
+            k = int(TL.query(q)[1])
+            m, q = _attach(G, pieces.setdefault(int(own[k]), [int(own[k])]), q)
+        P = np.vstack([G.N[n], G.N[m]])
+        if plen(P) > 1e-6:
+            e = max(G.E) + 1
+            G.E[e] = [n, m, resample(P, 1.)]
+            G.adj[n].append(e)
+            G.adj[m].append(e)
+            joins.append(plen(P))
+    G.reindex()
+    G.merge2()
+    log('ends of wide vessels %d, joined to the wide vessel ahead %d%s' % (len(ends), len(joins), ' (up to %.0f um)' % max(joins) if joins else ''))
+    return len(joins)
