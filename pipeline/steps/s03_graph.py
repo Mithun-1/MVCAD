@@ -36,7 +36,7 @@ def start_graph(case, edt, image, joining, log):
     """the simplified raw graph with one line per wide vessel and its gaps joined -> (graph, number of joins). It does
     not depend on the edits, so it is kept in work/net_start.npz for the next audit round"""
     raw, kept = case.w('skel_raw.npz'), case.w('net_start.npz')
-    key = [br.VERSION, bool(joining)] + [case.w(f).stat().st_mtime_ns for f in ('skel_raw.npz', 'image.npy', 'mask.npy', 'edt.npy')]
+    key = [br.VERSION, wide.VERSION, bool(joining)] + [case.w(f).stat().st_mtime_ns for f in ('skel_raw.npz', 'image.npy', 'mask.npy', 'edt.npy')]
     if kept.exists():
         d = load(kept)
         if d.get('key') == key:

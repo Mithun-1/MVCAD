@@ -186,23 +186,28 @@ def dissolve(G, E, log):
     at = np.array(E['at'], float)
     r = E.get('r', 8.)
     lmax = E.get('lmax', 11.)
-    J = [k for k in G.N if G.deg(k) >= 3 and np.linalg.norm(G.N[k] - at) < r]
+    for grown in (1., 1.4, 1.9):   # the audit saw the graph after step 04, where the links are shorter than here
+        J = [k for k in G.N if G.deg(k) >= 3 and np.linalg.norm(G.N[k] - at) < r * grown]
+        if not J:
+            continue
+        c = {min(J, key=lambda k: np.linalg.norm(G.N[k] - at))}
+        grow = True
+        while grow:
+            grow = False
+            for n in list(c):
+                for e in G.adj[n]:
+                    a, b, P = G.E[e]
+                    o = b if a == n else a
+                    if o not in c and o in J and plen(P) < lmax * grown:
+                        c.add(o)
+                        grow = True
+        inner = [e for e in G.E if G.E[e][0] in c and G.E[e][1] in c and plen(G.E[e][2]) < lmax * grown]
+        arms = [(e, n) for n in c for e in G.adj[n] if e not in inner]
+        if len(arms) >= 4:
+            break
     if not J:
         log('  dissolve: no junction near', E['at'])
         return False
-    c = {min(J, key=lambda k: np.linalg.norm(G.N[k] - at))}
-    grow = True
-    while grow:
-        grow = False
-        for n in list(c):
-            for e in G.adj[n]:
-                a, b, P = G.E[e]
-                o = b if a == n else a
-                if o not in c and o in J and plen(P) < lmax:
-                    c.add(o)
-                    grow = True
-    inner = [e for e in G.E if G.E[e][0] in c and G.E[e][1] in c and plen(G.E[e][2]) < lmax]
-    arms = [(e, n) for n in c for e in G.adj[n] if e not in inner]
     if len({e for e, _ in arms}) != len(arms) or len(arms) < 4:
         log('  dissolve: odd cluster at', E['at'], len(arms))
         return False
