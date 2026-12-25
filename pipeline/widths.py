@@ -138,3 +138,30 @@ def traced(V, lines, smear, axis_of, M, log):
     log('  not read:', [n for (n, *_), x in zip(lines, R) if x is None])
     log('  LOOK: the image shows them wider there than nearer the surface (vessel, place z y x in the volume, um long, read, taken):', beads)
     return new
+
+
+def widen(D, wish, lines, axis_of, log):
+    """edits/widen.json: arterioles and venules made wider than the image shows them, because the tissue shrank in the preparation or lost
+    its blood pressure. {"curve": {"A": {"f": 1.9, "knee": 8, "g": 1.2}, "V": {...}}, "unlabelled": [6.5, 8.5]}: a vessel of that type
+    in trunks.json gets f x its diameter up to the knee, and g for every um above it. Any other vessel keeps its width up to the first
+    number of `unlabelled` and has the mean of the curves from the second one on. Changes the diameters D; returns the segments it changed"""
+    def bent(d, c):
+        return c['f'] * np.minimum(d, c['knee']) + c['g'] * np.maximum(d - c['knee'], 0)
+    curve, was = wish['curve'], np.array(D, float)
+    kind = np.full(len(D), '-')
+    for q, (k, *_) in (segments(lines, axis_of, len(D)) if lines else {}).items():
+        kind[q] = lines[k][3] if lines[k][3] in curve else '-'
+    D[:] = was
+    for c in curve:
+        D[kind == c] = bent(was[kind == c], curve[c])
+    lo, hi = wish.get('unlabelled', [np.inf, np.inf])
+    if np.isfinite(lo):
+        k = kind == '-'
+        part = np.clip((was[k] - lo) / (hi - lo), 0, 1)
+        D[k] = (1 - part) * was[k] + part * np.mean([bent(was[k], c) for c in curve.values()], 0)
+    log('widened on purpose (edits/widen.json), segments and their diameter before -> after, pct 5/50/95:')
+    for c in np.unique(kind):
+        k = (kind == c) & (np.abs(D - was) > .01)
+        if k.any():
+            log('  ', c, int(k.sum()), *(np.percentile(x[k], [5, 50, 95]).round(1).tolist() for x in (was, D)))
+    return set(np.nonzero(np.abs(D - was) > .01)[0].tolist())

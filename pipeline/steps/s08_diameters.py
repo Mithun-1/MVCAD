@@ -7,7 +7,7 @@ sideways (the microscope blurs along depth), station by station; keep the spread
 thin that is deeper than wide: surface veins, which lie pressed flat in the block, and many diving vessels. So vessels over
 about 5 um get the diameter of the circle with the area of their cross-section, without the smear along depth, which adds the same
 length at every size (lumen.py). A vessel of edits/trunks.json is read as a whole: from the surface to its far end it only gets
-narrower (widths.py).
+narrower (widths.py). edits/widen.json then makes arterioles and venules wider on purpose, for tissue that shrank.
 fit: one diameter per segment, closest to the readings (weighted by length, steadiness and agreement with the first
 radius), where along the flow an arteriole never widens at a split and a venule never narrows at a merge, and
 parent^3 ~ sum of children^3 (soft). Smallest diameter 3.2 um for capillaries, 4 um for arterioles and venules.
@@ -383,6 +383,15 @@ def set_by_hand(case, sn, fr, D, log):
     return done, failed
 
 
+def widen(case, sn, g, lines, D, log):
+    """edits/widen.json: arterioles and venules get another width than the image shows (widths.widen), last of all. Returns the segments"""
+    path = case.edits / 'widen.json'
+    if not path.exists():
+        return set()
+    tree = cKDTree(g.X)
+    return widths.widen(D, json.loads(path.read_text(encoding='utf-8')), lines, lambda q: resample(g.X0[tree.query(sn.S[q]['P'])[1]], 1.), log)
+
+
 def run(case: Case, args=None):
     log = Log(case, ID)
     fr = case.frame()
@@ -401,6 +410,7 @@ def run(case: Case, args=None):
             log('no first flow (labels missing): fitting the readings only, without the flow-tree rules')
         R = fit(sn, M, F, getattr(args, 'cap', 6.), log)
         hand, lost = set_by_hand(case, sn, fr, R['D'], log)
+        hand |= widen(case, sn, g, lines, R['D'], log)
         save(case.w('diam.npz'), R)
         D, Dm = R['D'], R['Dm']
         flags = {q: 'D %.1f vs image %.1f' % (D[q], Dm[q]) for q in range(len(D))

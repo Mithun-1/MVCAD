@@ -273,6 +273,22 @@ where a wide vessel gets rings and second lines in its blur and capillaries that
 - A path that stops in the tissue, neither at the image border nor on another vessel, leaves a dead end after its last branch,
   and the clean-up takes that piece out again. The log names these ("stop in the tissue"): lead the path on to the next junction.
 
+## edits/widen.json
+
+Makes arterioles and venules wider than the image shows them, for tissue that shrank or lost its blood pressure before it was imaged.
+Only when the human asks for it; say in `why` what was asked and which published widths were aimed at. Optional; the last thing
+step 08 does with the diameters, after `edits/diameters.json`.
+
+```json
+{ "why": "...", "curve": { "A": { "f": 1.97, "knee": 8, "g": 1.2 }, "V": { "f": 1.771, "knee": 8, "g": 1.0 } }, "unlabelled": [6.5, 8.5] }
+```
+
+- `curve`: per `type` of `edits/trunks.json`: `f` times the diameter up to `knee` µm, and `g` µm for every µm above it. With both
+  above 0 a wider vessel stays wider, so a vessel that narrows on its way down still does.
+- `unlabelled` (optional): all other vessels keep their width up to the first number, get the mean of the curves from the second
+  one on, and something between in between. Capillaries stay as they are.
+- Run steps 09 to 12 in full afterwards: the vessels beside a wider one move out of its way.
+
 ## model/full/build_status.json
 
 Written by `node mvcad.mjs build <case>` at every step; the viewer polls it.
