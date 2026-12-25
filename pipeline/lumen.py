@@ -1,13 +1,14 @@
 """Cross-section of a vessel read from the raw brightness, with the smear along the depth of the stack taken off.
 
 A cut square to the vessel shows its lumen as the spot around the axis that is brighter than halfway between the vessel and
-its surroundings. Volumes are indexed (depth, row, col), 1 um. The microscope smears along depth only: a 4 um capillary within
-a slice looks 4 um wide and 8 to 12 um deep. The smear, read from exactly those capillaries, comes off the depth of every spot, in
-whatever direction the vessel runs. At half brightness a smear widens a thin vessel a lot and one much wider than itself not at
-all, so the cubes of the widths are taken as the sum (within 10% for ellipses of 4 to 60 um). What is left is an ellipse, and the
-diameter is that of the circle with the same area. This keeps vessels that are truly wider one way, which a width read
-sideways makes too thin. Where a second vessel runs right beside the first, only the part of the spot on its own side of the
-dark line between them counts.
+its surroundings. Volumes are indexed (depth, row, col), 1 um. The microscope smears along depth only: a 4 um capillary
+within a slice looks 4 um wide and 8 to 14 um deep. The smear, read from exactly those capillaries, comes off the depth of
+every spot, in whatever direction the vessel runs. It adds the same length at every size: over 600 diving vessels of 3 to 25
+um in the raw Kim lab stack, whose depth and width must be spread alike, the depth is 10 um more at every quantile. The depth
+that is left is only sure to about 2 um, so for a thin vessel the width read sideways counts more, and for a wide one the
+depth does. The diameter is that of the circle with the area of the ellipse of these two. This keeps vessels that are truly
+wider one way, such as flat surface veins, which a width read sideways makes too thin. Where a second vessel runs right
+beside the first, only the part of the spot on its own side of the dark line between them counts.
 """
 from __future__ import annotations
 
@@ -20,6 +21,8 @@ from .geometry_core import frame, tang
 
 PIX = .5             # um, raster of a cut
 SMEAR = 7.           # um, when no capillary tells
+ERR = 2.             # um, error of a depth without its smear
+SPREAD = .4          # how far the depth of a real vessel is from its width, as a part of it (surface veins 1.7 times, deep vessels 1.2)
 
 
 def alone(I, M, i, dip=.8):
@@ -100,23 +103,31 @@ def widths(c):
     return np.c_[tuple(np.sqrt(np.maximum(c[:, 1] * e[:, 0] ** 2 + 2 * c[:, 2] * e[:, 0] * e[:, 1] + c[:, 3] * e[:, 1] ** 2, 0)) for e in (n, w))]
 
 
+def swept(c, smear):
+    """(across the depth axis, along it) of the lumen in every cut, um, without the smear along depth. A lumen that is swept over the
+    smear makes a spot with straight sides, whose moments read it up to 15% too wide"""
+    across = np.maximum(widths(c)[:, 0], 1e-6)
+    deep = np.sqrt(np.maximum(c[:, 1] * c[:, 3] - c[:, 2] ** 2, 0)) / across
+    e, a = smear * c[:, 6], across
+    for _ in range(3):
+        a = across * np.sqrt((np.pi / 4 * a + e) / (np.pi / 4 * a + e * 4 / 3))
+    return a, deep - e
+
+
 def blur(groups):
     """smear along depth, um: how much deeper than wide the capillaries within the slices look"""
-    x = []
-    for c in groups:
-        if np.median(c[:, 6]) > .95:
-            s, d = np.median(widths(c), 0)
-            if s < 5 and d > s:
-                x.append(d ** 3 - s ** 3)
-    return float(np.cbrt(np.median(x))) if len(x) >= 20 else SMEAR
+    x = [c for c in groups if np.median(c[:, 6]) > .95 and np.median(widths(c)[:, 0]) < 5]
+    if len(x) < 20:
+        return SMEAR
+    s = SMEAR
+    for _ in range(4):
+        s += float(np.median([np.median(np.subtract(*swept(c, s)[::-1])) for c in x]))
+    return s
 
 
 def diameters(c, smear):
-    """diameter of the circle with the area of each cut, without the smear; at least the narrowest width that the cut shows"""
+    """diameter of the circle with the area of each cut, without the smear"""
     aa, ab, bb = c[:, 1:4].T
-    least = np.sqrt(np.maximum((aa + bb) / 2 - np.sqrt((aa - bb) ** 2 / 4 + ab ** 2), 0))
-    area = np.sqrt(np.maximum(aa * bb - ab ** 2, 0))      # width x width
-    across = np.maximum(widths(c)[:, 0], 1e-6)
-    m = c[:, 6]
-    deep = np.cbrt(np.maximum((area / across) ** 3 - (smear * m) ** 3, 0))
-    return np.where(m > .1, np.sqrt(np.maximum(across * deep, least ** 2)), np.sqrt(area))
+    a, b = swept(c, smear)
+    k = (SPREAD * a) ** 2 / ((SPREAD * a) ** 2 + ERR ** 2)
+    return np.where(c[:, 6] > .1, np.sqrt(a * np.maximum(a + k * (b - a), .5 * a)), np.sqrt(np.sqrt(np.maximum(aa * bb - ab ** 2, 0))))

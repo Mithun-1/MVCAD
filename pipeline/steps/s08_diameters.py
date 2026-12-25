@@ -5,7 +5,8 @@
 measure: straighten each segment along its image axis and read the width at half brightness from rays that run
 sideways (the microscope blurs along depth), station by station; keep the spread. A width read sideways makes every vessel too
 thin that is deeper than wide: surface veins, which lie pressed flat in the block, and many diving vessels. So vessels over
-about 5 um get the diameter of the circle with the area of their cross-section, without the smear along depth (lumen.py).
+about 5 um get the diameter of the circle with the area of their cross-section, without the smear along depth, which adds the same
+length at every size (lumen.py).
 fit: one diameter per segment, closest to the readings (weighted by length, steadiness and agreement with the first
 radius), where along the flow an arteriole never widens at a split and a venule never narrows at a merge, and
 parent^3 ~ sum of children^3 (soft). Smallest diameter 3.2 um for capillaries, 4 um for arterioles and venules.
