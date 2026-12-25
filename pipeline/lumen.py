@@ -22,6 +22,7 @@ from .geometry_core import frame, tang
 PIX = .5             # um, raster of a cut
 SMEAR = 7.           # um, when no capillary tells
 ERR = 2.             # um, error of a depth without its smear
+TILT = 1.5           # a vessel tilted out of the slices shows (part of the depth axis in its cut) ^ this of the smear
 SPREAD = .4          # how far the depth of a real vessel is from its width, as a part of it (surface veins 1.7 times, deep vessels 1.2)
 
 
@@ -108,7 +109,7 @@ def swept(c, smear):
     smear makes a spot with straight sides, whose moments read it up to 15% too wide"""
     across = np.maximum(widths(c)[:, 0], 1e-6)
     deep = np.sqrt(np.maximum(c[:, 1] * c[:, 3] - c[:, 2] ** 2, 0)) / across
-    e, a = smear * c[:, 6], across
+    e, a = smear * c[:, 6] ** TILT, across
     for _ in range(3):
         a = across * np.sqrt((np.pi / 4 * a + e) / (np.pi / 4 * a + e * 4 / 3))
     return a, deep - e
