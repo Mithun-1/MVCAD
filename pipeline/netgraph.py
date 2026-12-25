@@ -158,8 +158,8 @@ def exit_face(P, r):
     return best and best[1]
 
 
-def simplify(G, edt, log=print):
-    """contract tiny links, drop duplicate paths, small triangles and short spurs (repeat until stable)"""
+def simplify(G, edt, log=print, keep=()):
+    """contract tiny links, drop duplicate paths, small triangles and short spurs (repeat until stable); free ends in `keep` are no spurs"""
     R = lambda p: float(edt[tuple(np.clip(np.round(p).astype(int), 0, SHAPE - 1))])
     Re = lambda P: float(np.median([R(q) for q in P[::2]]))
     for rnd in range(12):
@@ -203,7 +203,7 @@ def simplify(G, edt, log=print):
         kill = []
         for e, (a, b, P) in G.E.items():
             for n, m in ((a, b), (b, a)):
-                if G.deg(n) == 1 and G.deg(m) > 2 and plen(P) < 1.4 * R(G.N[m]) + 5:
+                if G.deg(n) == 1 and n not in keep and G.deg(m) > 2 and plen(P) < 1.4 * R(G.N[m]) + 5:
                     Q = P if a == n else P[::-1]
                     if not (exit_face(Q, R(Q[len(Q) // 2])) and plen(P) > R(G.N[m]) + 4):
                         kill.append(e)

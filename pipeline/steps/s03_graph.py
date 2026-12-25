@@ -5,8 +5,9 @@
 Merges duplicate junctions and paths, drops small triangles and spurs. In a raw stack, traces every wide vessel again as
 one line (pipeline/wide.py) and joins loose ends across short gaps where the image shows vessel all the way
 (pipeline/bridge.py; the paths are kept in work/joins.npz). Then applies every edits/NN_*.json in name order (see
-pipeline/edits.py for the edit kinds), cleans again, then removes dead ends (free ends that do not leave through a face)
-until none is left and drops pieces with fewer than two openings or under 60 um.
+pipeline/edits.py for the edit kinds), draws the wide vessels of edits/trunks.json as one line each (pipeline/trunks.py),
+cleans again, then removes dead ends (free ends that do not leave through a face) until none is left and drops pieces with
+fewer than two openings or under 60 um.
 Writes work/net.npz and stage 03_graph; removed dead ends are shown flagged ("removed: dead end").
 Ported from cfd_model/scripts/s3_graph.py.
 """
@@ -21,6 +22,7 @@ from scipy.spatial import cKDTree
 from .. import bridge as br
 from .. import edits as ed
 from .. import netgraph as ng
+from .. import trunks
 from .. import wide
 from ..common import Case, Log, load, load_volume, mc, plen, save, step_main, volume_info
 
@@ -87,9 +89,15 @@ def run(case: Case, args=None):
         E = [(f.name, e) for f in files for e in ed.load_file(f, fr)]
         log('edit files', [f.name for f in files], 'edits', len(E))
         G, napplied, failed = ed.apply(G, E, edt, image, log)
-        drawn = getattr(G, 'drawn', ())
-        G = ng.simplify(G, edt, log)
-        G, ex, cuts = ng.prune(G, edt, log, axis=axis, drawn=drawn)
+        drawn = set(getattr(G, 'drawn', ()))
+        hand = case.edits / 'trunks.json'
+        ends = set()
+        if hand.exists() and not getattr(args, 'no_edits', False):
+            G.axis = axis
+            G = trunks.draw(G, trunks.read(hand, fr), edt, image, log)
+            axis, ends = G.axis, set(G.drawn)
+        G = ng.simplify(G, edt, log, keep=ends)
+        G, ex, cuts = ng.prune(G, edt, log, axis=axis, drawn=drawn | ends)
         lost = wide_lost(cuts, axis, image)
         if lost:
             log('LOOK: bright wide vessels among the removed dead ends (um, from, to):', [(L, *fr.to_model(np.array(e)).round(0).tolist()) for L, e in lost])

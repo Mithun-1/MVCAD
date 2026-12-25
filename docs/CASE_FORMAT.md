@@ -244,6 +244,27 @@ agent, optional. The viewer shows them with *Color* set to *Diving vessels (othe
   it closes a gap between two such pieces. Branches that only start there stay out. The legend names the vessels that
   are not found.
 
+## edits/trunks.json
+
+Middle lines of wide vessels that a reviewer traced in the images, from the surface vessels to the ones that dive from them.
+Optional; read by step 03 after all `NN_*.json` edits (`pipeline/trunks.py`). Useful for stacks that are blurred along depth,
+where a wide vessel gets rings and second lines in its blur and capillaries that only pass behind it are wired to it.
+
+```json
+{ "frame": "model", "vessels": [
+  { "name": "sV2", "type": "V", "path": [[986, 96, 898], [975, 77, 903], [960, 60, 905]] },
+  { "name": "V3", "type": "V", "path": [[984, 96, 898], [984, 105, 893], [978, 119, 884]] }
+] }
+```
+
+- Order: a vessel comes after the one it branches from. A path that starts inside an earlier vessel hangs on it, also when
+  one of the two has no type; an artery (`"A"`) and a vein (`"V"`) are never joined. `type` may be `null`.
+- `path`: points on the middle line, µm, model frame, up to 20 µm apart. The step moves the line to the middle of the lumen.
+  A path that ends within 8 µm of the image border is led on to it and becomes an opening.
+- What the graph has inside the lumen of such a vessel, or in its blur, is taken out. Side branches are hung on the new line at
+  least 8 µm apart. A link that the image does not show goes, unless a vessel would end there. The log line
+  "vessels drawn by hand" counts all of it.
+
 ## model/full/build_status.json
 
 Written by `node mvcad.mjs build <case>` at every step; the viewer polls it.
