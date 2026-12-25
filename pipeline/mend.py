@@ -165,11 +165,12 @@ def astray(A, B):
     step beyond what is allowed (under 0: all right), and the sum over the vessels of what is more than before and more than 2 um"""
     now, ref = ({q: p for R in unpack(M)[0] for q, p in R} for M in (B, dict(A, P=A['P0'])))
     was = {q: p for R in unpack(A)[0] for q, p in R}
+    more = max([0., *(A['grown'][q] for q in now)]) if 'grown' in A else 0.      # beside a vessel that was widened on purpose there is less room
     over, total = -9., 0.
     for q, p in now.items():
         t = cKDTree(np.concatenate([a + (b - a) * np.linspace(0, 1, 5)[:, None] for a, b in zip(ref[q][:-1], ref[q][1:])]))
         d, d0, r = t.query(p)[0].max(), t.query(was[q])[0].max(), A['D'][q] / 2
-        over = max(over, d - max(4., d0) - ASTRAY - (r if r > 6 else r / 2))
+        over = max(over, d - max(4., d0) - ASTRAY - (r if r > 6 else r / 2) - more)
         total += max(0., d - max(2., d0, r if r > 6 else 0))
     return over, total
 

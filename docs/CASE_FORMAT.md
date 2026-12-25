@@ -280,15 +280,17 @@ Only when the human asks for it; say in `why` what was asked and which published
 step 08 does with the diameters, after `edits/diameters.json`.
 
 ```json
-{ "why": "...", "curve": { "A": [[0, 0], [8, 15.86]], "V": [[0, 0], [8, 13.73], [12, 20.93]] }, "unlabelled": [6.5, 8.5] }
+{ "why": "...", "curve": { "A": [[0, 0], [8, 15.86]], "V": [[0, 0], [8, 13.73], [12, 20.93]] }, "from_um": 6.5, "same": 0.7 }
 ```
 
 - `curve`: per `type` of `edits/trunks.json`, points [imaged diameter, new diameter] in µm, with straight lines between them; beyond
   the last point a vessel gains as many µm as there. Let the line rise everywhere, so that a vessel that narrows on its way
   down still does.
-- `unlabelled` (optional): all other vessels keep their width up to the first number, get the mean of the curves from the second
-  one on, and something between in between. Capillaries stay as they are.
-- Run steps 09 to 12 in full afterwards: the vessels beside a wider one move out of its way.
+- `from_um`, `same` (optional): a vessel that is not in `trunks.json` is widened too where it carries such a vessel on: it meets it and is
+  at least `from_um` µm and `same` times as wide in the image, and leads on to another such vessel or an opening. Side branches,
+  capillaries and wide pieces that end among capillaries stay as they are.
+- Afterwards run steps 09 to 12 in full, or `s09_centerlines CASE --mend` and 10 to 12 to keep the shapes that the vessels have:
+  the vessels beside a wider one move out of its way.
 
 ## model/full/build_status.json
 

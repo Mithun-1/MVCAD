@@ -140,11 +140,14 @@ def traced(V, lines, smear, axis_of, M, log):
     return new
 
 
-def widen(D, wish, lines, axis_of, log):
+def widen(D, wish, lines, axis_of, ends, log):
     """edits/widen.json: arterioles and venules made wider than the image shows them, because the tissue shrank in the preparation or lost
-    its blood pressure. {"curve": {"A": [[0, 0], [8, 15.9]], "V": [...]}, "unlabelled": [6.5, 8.5]}: a vessel of that type in trunks.json
-    gets the width that the line through these points (imaged, new) gives, and beyond the last point as many um more as there. Any
-    other vessel keeps its width up to the first number of `unlabelled` and has the mean of the curves from the second one on. Changes the diameters D; returns the segments it changed"""
+    its blood pressure. {"curve": {"A": [[0, 0], [8, 15.9]], "V": [...]}, "from_um": 6.5, "same": 0.7}: a vessel of that type in
+    trunks.json gets the width that the line through these points (imaged, new) gives, and beyond the last point as many um more as
+    there. A vessel that is not in trunks.json gets it too where it carries such a vessel on: it meets it, and is at least from_um wide
+    and `same` times as wide in the image; and so on from vessel to vessel, up to another one or an opening. Everything else keeps
+    its width: capillaries, side branches, and wide pieces that end among capillaries, where the wall would have to go from 20 to 4 um
+    in one joint. ends: the two nodes of every segment. Changes the diameters D; returns the segments it changed"""
     def bent(d, c):
         x, y = np.array(c, float).T
         return np.interp(d, x, y) + np.maximum(d - x[-1], 0)
@@ -152,17 +155,30 @@ def widen(D, wish, lines, axis_of, log):
     kind = np.full(len(D), '-')
     for q, (k, *_) in (segments(lines, axis_of, len(D)) if lines else {}).items():
         kind[q] = lines[k][3] if lines[k][3] in curve else '-'
-    D[:] = was
+    on, at = kind != '-', {}
+    for q, e in enumerate(ends):
+        for n in e:
+            at.setdefault(int(n), []).append(q)
+    todo = sorted(np.nonzero(on)[0].tolist(), key=lambda q: -was[q])
+    while todo:
+        q = todo.pop(0)
+        for n in ends[q]:
+            for j in at[int(n)]:
+                if kind[j] == '-' and was[j] >= max(wish.get('from_um', 6.5), wish.get('same', .7) * was[q]):
+                    kind[j] = kind[q]
+                    todo.append(j)
+    n = 1
+    while n:                                                 # what ends among vessels that stay as they are is no part of the way
+        tip = [q for q in np.nonzero(~on & (kind != '-'))[0]
+               if any(len(at[int(e)]) > 1 and all(kind[j] == '-' for j in at[int(e)] if j != q) for e in ends[q])]
+        kind[tip], n = '-', len(tip)
     for c in curve:
         D[kind == c] = bent(was[kind == c], curve[c])
-    lo, hi = wish.get('unlabelled', [np.inf, np.inf])
-    if np.isfinite(lo):
-        k = kind == '-'
-        part = np.clip((was[k] - lo) / (hi - lo), 0, 1)
-        D[k] = (1 - part) * was[k] + part * np.mean([bent(was[k], c) for c in curve.values()], 0)
     log('widened on purpose (edits/widen.json), segments and their diameter before -> after, pct 5/50/95:')
-    for c in np.unique(kind):
-        k = (kind == c) & (np.abs(D - was) > .01)
-        if k.any():
-            log('  ', c, int(k.sum()), *(np.percentile(x[k], [5, 50, 95]).round(1).tolist() for x in (was, D)))
+    for c in curve:
+        for name, k in ((c, on & (kind == c)), (c + ', not traced, carries one on', ~on & (kind == c))):
+            if k.any():
+                log('  ', name, int(k.sum()), *(np.percentile(x[k], [5, 50, 95]).round(1).tolist() for x in (was, D)))
+    k = (kind == '-') & (was >= wish.get('from_um', 6.5))
+    log('   other wide pieces, left as they are:', int(k.sum()), np.percentile(was[k], [50, 100]).round(1).tolist() if k.any() else '')
     return set(np.nonzero(np.abs(D - was) > .01)[0].tolist())

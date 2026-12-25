@@ -66,14 +66,13 @@ class Widths(unittest.TestCase):
         lines = [('A1', np.c_[np.zeros((100, 2)), np.arange(100.), np.full(100, 4.)], True, 'A'),
                  ('V1', np.c_[np.full((60, 2), 50.), np.arange(60.), np.full(60, 6.)], True, 'V')]
         axis = [np.c_[np.zeros((40, 2)), np.arange(40.)], np.c_[np.zeros((40, 2)), np.arange(50, 90.)], np.c_[np.full((30, 2), 50.), np.arange(10, 40.)]]
-        axis += [np.c_[np.arange(30.), np.zeros(30), np.full(30, 20. + k)] for k in range(3)]
-        D = np.array([10., 6, 12, 4, 7, 9])
-        wish = dict(curve=dict(A=[[0, 0], [8, 16]], V=[[0, 0], [8, 12], [12, 14]]), unlabelled=[6, 8])
-        on = widths.widen(D, wish, lines, axis.__getitem__, lambda *a: None)
+        axis += [np.c_[np.arange(30.), np.zeros(30), np.full(30, 20. + k)] for k in range(5)]
+        ends = [(0, 1), (1, 2), (3, 4), (8, 5), (4, 6), (6, 7), (8, 9), (4, 9)]
+        D = np.array([10., 6, 12, 4, 9, 7, 9, 6.8])
+        wish = dict(curve=dict(A=[[0, 0], [8, 16]], V=[[0, 0], [8, 12], [12, 14]]))
+        on = widths.widen(D, wish, lines, axis.__getitem__, ends, lambda *a: None)
+        self.assertEqual(D.tolist(), [18, 12, 14, 4, 12.5, 10.5, 9, 6.8])         # carried on to an opening, but not to a capillary
         self.assertEqual(on, {0, 1, 2, 4, 5})
-        self.assertEqual(D[:4].tolist(), [18, 12, 14, 4])                       # a capillary keeps its width
-        self.assertAlmostEqual(D[4], .5 * 7 + .5 * (14 + 10.5) / 2)
-        self.assertAlmostEqual(D[5], (17 + 12.5) / 2)
 
 
 if __name__ == '__main__':

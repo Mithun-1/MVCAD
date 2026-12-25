@@ -389,7 +389,8 @@ def widen(case, sn, g, lines, D, log):
     if not path.exists():
         return set()
     tree = cKDTree(g.X)
-    return widths.widen(D, json.loads(path.read_text(encoding='utf-8')), lines, lambda q: resample(g.X0[tree.query(sn.S[q]['P'])[1]], 1.), log)
+    return widths.widen(D, json.loads(path.read_text(encoding='utf-8')), lines, lambda q: resample(g.X0[tree.query(sn.S[q]['P'])[1]], 1.),
+                        [(s['a'], s['b']) for s in sn.S], log)
 
 
 def run(case: Case, args=None):
@@ -410,6 +411,7 @@ def run(case: Case, args=None):
             log('no first flow (labels missing): fitting the readings only, without the flow-tree rules')
         R = fit(sn, M, F, getattr(args, 'cap', 6.), log)
         hand, lost = set_by_hand(case, sn, fr, R['D'], log)
+        R['imaged'] = R['D'].copy()
         hand |= widen(case, sn, g, lines, R['D'], log)
         save(case.w('diam.npz'), R)
         D, Dm = R['D'], R['Dm']

@@ -435,6 +435,7 @@ def export(g, sn, DM, fr, drop_pts, log, drop=()):
     return dict(P0=np.concatenate(P0), drop=np.array(sorted(DROP), np.int64), P=P, off=off, runs=np.array(runs, np.int64).reshape(-1, 4), D=D, J=J,
                 jnode=np.array(sorted(jid), np.int64), open=oe, open_node=np.array([exits[k]['node'] for k in order], np.int64),
                 open_face=[F[k][1] for k in order], box_min=lo, box_max=hi, cls=np.array(DM['cls'], dtype='<U1'), Dm=DM['Dm'], D1=DM['D1'],
+                grown=(DM['D'] - DM.get('imaged', DM['D'])) / 2,       # um of radius that step 08 added on purpose
                 open_xyz=at[order])
 
 
