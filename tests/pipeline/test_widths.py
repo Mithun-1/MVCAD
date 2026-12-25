@@ -1,0 +1,55 @@
+"""The width of a traced vessel, read along its whole line."""
+import unittest
+
+import numpy as np
+from scipy import ndimage as ndi
+
+from pipeline import widths
+
+
+class Widths(unittest.TestCase):
+    def test_the_closest_falling_line(self):
+        y = np.array([10., 10, 9, 18, 18, 9, 9, 5, 5, 6, 5, 5])
+        f = widths.falling(y, np.ones(len(y)))
+        self.assertTrue((np.diff(f) <= 0).all())
+        self.assertLessEqual(f[4], 10)                                         # the bead does not pull
+        self.assertEqual(f[-1], 5)
+
+    def vessel(self, bead=True):
+        """goes down the rows of a stack that is smeared along depth: 14 um wide, 9 um after row 120, a second vessel right behind it at row 60"""
+        z, y, x = np.mgrid[:70, :200, :50].astype(np.float32)
+        half = np.where(y < 120, 7, 4.5)
+        I = (np.hypot(z - 35, x - 25) <= half).astype(np.float32)
+        if bead:
+            I = np.maximum(I, (np.hypot(z - 50, y - 60) <= 8) & (np.abs(x - 25) < 12))
+        I = ndi.gaussian_filter(ndi.maximum_filter1d(I, 11, axis=0), .6) + .05
+        V = (I + np.random.default_rng(0).normal(0, .01, I.shape)).astype(np.float32)
+        P = np.c_[np.full(200, 35.), np.arange(200.), np.full(200, 25.), np.where(np.arange(200) < 120, 7, 4.5)]
+        return V, P
+
+    def test_a_vessel_behind_makes_no_bead(self):
+        V, P = self.vessel()
+        (D, s, y), = widths.read(V, [('V1', P, True)], 10.)
+        self.assertTrue((np.diff(D) <= 1e-9).all())
+        self.assertAlmostEqual(D[60] / 14, 1, delta=.1)
+        self.assertAlmostEqual(D[20] / 14, 1, delta=.1)
+        self.assertAlmostEqual(D[170] / 9, 1, delta=.1)
+
+    def test_a_line_drawn_towards_the_surface(self):
+        V, P = self.vessel(False)
+        (D, *_), = widths.read(V[:, ::-1], [('sV1', np.c_[P[:, :3], P[::-1, 3]], False)], 10.)
+        self.assertGreater(D[190], 1.3 * D[10])
+
+    def test_segments_on_the_line_take_its_width(self):
+        V, P = self.vessel()
+        parts = [P[:50, :3], P[50:70, :3], P[70:130, :3], P[130:, :3], np.c_[np.full(20, 35.), np.full(20, 100.), np.arange(25., 45)]]
+        M = [dict(r=r) for r in (7., 13, 7, 4.5, 2)]
+        log = []
+        new = widths.traced(V, [('V1', P, True)], 10., lambda q: parts[q], M, lambda *a: log.append(a))
+        self.assertEqual(sorted(new), [0, 1, 2, 3])                            # not the branch
+        self.assertLess(new[1], 7.8)
+        self.assertGreater(new[2], new[3])
+
+
+if __name__ == '__main__':
+    unittest.main()

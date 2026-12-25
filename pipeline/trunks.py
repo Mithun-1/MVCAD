@@ -409,7 +409,8 @@ def draw(G, vessels, edt, image=None, log=print):
     """take out of G what lies inside the lumens of the vessels, draw their paths, hang the branches on them -> new graph.
     vessels: [{name, type, apart, P}], paths in the volume frame, type and apart optional. With the image also what is only their
     blur goes: lines that follow it, and links through it to capillaries that pass in front of or behind a vessel. The new graph
-    has .axis like wide.retrace and .drawn, the nodes where a vessel reaches the image border"""
+    has .axis like wide.retrace, .drawn, the nodes where a vessel reaches the image border, and .lines: (name, line at every um with
+    half the width as 4th column, does it start at another vessel) for step 08 (widths.py)"""
     light = Light(G, edt, image) if image is not None else None
     paths = [_to_border(np.asarray(v['P'], float), edt.shape) for v in vessels]
     L = [Lumen(P, edt, image) for P, _ in paths]
@@ -634,6 +635,7 @@ def draw(G, vessels, edt, image=None, log=print):
                 N[n] = G.N[n]
     H = ng.Net(N, E)
     H.drawn = sorted(joins[k][span[k][x]] for k, x in border)
+    H.lines = [(name[k], np.c_[s.P, s.true(np.arange(len(s.P)))][span[k][0]:span[k][1] + 1], (k, 0) in led) for k, s in enumerate(L) if k not in dead]
     H.axis = _axis(getattr(G, 'axis', None), L, [None if k in dead else span[k] for k in range(len(L))], edt)
     log('vessels drawn by hand: %d, %.2f mm; %.2f mm of old lines in their lumens taken out; %d branches hung on them; %d + %d vessels pass by; false links dropped: %d dim, %d through the blur, %d such kept '
         '(a vessel would end there); %d loops kept; %d joined end to side; artery and vein, or vessels to keep apart, parted at %d places' % (

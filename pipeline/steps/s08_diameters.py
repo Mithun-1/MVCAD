@@ -6,7 +6,8 @@ measure: straighten each segment along its image axis and read the width at half
 sideways (the microscope blurs along depth), station by station; keep the spread. A width read sideways makes every vessel too
 thin that is deeper than wide: surface veins, which lie pressed flat in the block, and many diving vessels. So vessels over
 about 5 um get the diameter of the circle with the area of their cross-section, without the smear along depth, which adds the same
-length at every size (lumen.py).
+length at every size (lumen.py). A vessel of edits/trunks.json is read as a whole: from the surface to its far end it only gets
+narrower (widths.py).
 fit: one diameter per segment, closest to the readings (weighted by length, steadiness and agreement with the first
 radius), where along the flow an arteriole never widens at a split and a venule never narrows at a merge, and
 parent^3 ~ sum of children^3 (soft). Smallest diameter 3.2 um for capillaries, 4 um for arterioles and venules.
@@ -26,7 +27,7 @@ from scipy.optimize import minimize
 from scipy.spatial import cKDTree
 
 from ..common import Case, Log, load, load_volume, mc, resample, save, step_main
-from .. import lumen
+from .. import lumen, widths
 from ..geometry_core import RMAX, Geo, Trunks, frame, tang
 from ..segnet import SegNet
 from ..stageio import seg_polylines
@@ -115,7 +116,7 @@ def bulges(sn, M, log):
     log('short pieces wider than the vessels at both ends, taken back (segment: from, to):', was)
 
 
-def measure(V, trunks, g, sn, log):
+def measure(V, trunks, g, sn, log, lines=()):
     S = sn.S
     SH = np.array(V.shape)
     XI = g.X0
@@ -195,9 +196,12 @@ def measure(V, trunks, g, sn, log):
             r = min(r if not np.isfinite(r0) else r0 * (r / r0) ** k, RMAX)
             ratio.append(r / r0)
             out[q].update(r=r, flat=True)
-    unseen(sn, out, log)
-    spurs(sn, out, log)
-    bulges(sn, out, log)
+    whole = widths.traced(V, lines, smear, lambda q: resample(XI[tree.query(S[q]['P'])[1]], 1.), out, log)
+    for clean in (unseen, spurs, bulges, None):               # what is beside a traced vessel is judged by its width
+        for q, r in whole.items():
+            out[q].update(r=min(r, RMAX), flat=True, sure=True, cut=r)
+        if clean:
+            clean(sn, out, log)
     if ratio:
         log('smear along depth %.1f um; area of the cross-section / width sideways, pct 5/50/95' % smear, np.nanpercentile(ratio, [5, 50, 95]).round(2).tolist())
     Dm = 2 * np.array([o['r'] for o in out])
@@ -387,7 +391,9 @@ def run(case: Case, args=None):
         V = ndi.gaussian_filter(image, .6)
         g = Geo.from_dict(load(case.w('geom.npz')))
         sn = SegNet.load(case.w('seg.npz'))
-        M = measure(V, Trunks(load(case.w('net.npz')).get('axis')), g, sn, log)
+        net = load(case.w('net.npz'))
+        lines = list(zip(net['traced_name'].tolist(), net['traced'], net['traced_root'].tolist())) if 'traced' in net else []
+        M = measure(V, Trunks(net.get('axis')), g, sn, log, lines)
         save(case.w('meas.npz'), dict(r=np.array([m['r'] for m in M]), n=np.array([m['n'] for m in M]), st=np.array([m['st'] for m in M]),
                                       inside=np.array([m['inside'] for m in M]), snr=np.array([m['snr'] for m in M])))
         F = load(case.w('flow.npz')) if case.w('flow.npz').exists() else None

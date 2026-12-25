@@ -91,11 +91,11 @@ def run(case: Case, args=None):
         G, napplied, failed = ed.apply(G, E, edt, image, log)
         drawn = set(getattr(G, 'drawn', ()))
         hand = case.edits / 'trunks.json'
-        ends = set()
+        ends, lines = set(), []
         if hand.exists() and not getattr(args, 'no_edits', False):
             G.axis = axis
             G = trunks.draw(G, trunks.read(hand, fr), edt, image, log)
-            axis, ends = G.axis, set(G.drawn)
+            axis, ends, lines = G.axis, set(G.drawn), G.lines
         G = ng.simplify(G, edt, log, keep=ends)
         G, ex, cuts = ng.prune(G, edt, log, axis=axis, drawn=drawn | ends)
         lost = wide_lost(cuts, axis, image)
@@ -109,6 +109,8 @@ def run(case: Case, args=None):
         d = G.to_dict()
         d.update(axis=axis, exit_node=np.array(sorted(ex), np.int64), exit_face=[ex[n] for n in sorted(ex)], cuts=cuts or [np.zeros((0, 3))],
                  failed_edits=[[s, e] for s, e in failed])
+        if lines:
+            d.update(traced=[P for _, P, _ in lines], traced_name=np.array([n for n, *_ in lines]), traced_root=np.array([r for *_, r in lines]))
         save(case.w('net.npz'), d)
         # stage: the graph plus the removed dead ends, flagged
         ids = sorted(G.E)

@@ -266,6 +266,10 @@ where a wide vessel gets rings and second lines in its blur and capillaries that
 - What the graph has inside the lumen of such a vessel, or in its blur, is taken out. Side branches are hung on the new line at
   least 8 µm apart. A link that the image does not show goes, unless a vessel would end there. The log line
   "vessels drawn by hand" counts all of it.
+- Step 08 reads the width of such a vessel along its whole line (`pipeline/widths.py`): from the first point of the path to the last
+  it only gets narrower, so draw a path from the surface outwards. A path that starts at no other vessel may also run the other
+  way. The log lists every vessel with its widths, and the places where the image shows it wider farther out ("LOOK"). An entry in
+  `edits/diameters.json` still wins on its one segment; do not put one on a traced vessel unless the human asks for it.
 - A path that stops in the tissue, neither at the image border nor on another vessel, leaves a dead end after its last branch,
   and the clean-up takes that piece out again. The log names these ("stop in the tissue"): lead the path on to the next junction.
 
