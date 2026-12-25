@@ -204,7 +204,7 @@ How the kernel reads a project (from the build guide):
 These apply to every network unless Mithun says otherwise. They come from the build guide.
 
 1. A vessel keeps one constant diameter between junctions. Diameter changes only at a split or a merge, with a smooth transition.
-2. Flow runs A5 to A1, then capillary, then V1 to V5: arterial inflow, splits at bifurcations down to the capillaries, then merge after merge into the venules. A path that splits, merges and splits again is usually a sign that two vessels crossing over each other were joined by mistake. Check every such place against the image (see Crossings in [the build guide](docs/HOW_TO_BUILD_GEOMETRY.md)).
+2. Flow runs A5 to A1, then capillary, then V1 to V5: arterial inflow, splits at bifurcations down to the capillaries, then merge after merge into the venules. A path that splits, merges and splits again is a hint to check the image there, not a proof of a false connection: 6 to 11% of the capillaries in published networks do it. Two vessels that crossed over each other may have been joined by mistake, so compare such places with the image (see Crossings in [the build guide](docs/HOW_TO_BUILD_GEOMETRY.md)).
 3. Question large diameter changes. They can be image artifacts, so a raw-stack reading is a reference and not the truth.
 4. Junctions are rounded by the geometry engine, nominally to a 3 µm radius.
 5. Every boundary vessel ends flush with a box face. The box may extend about 10 µm past the image to allow this.
