@@ -104,13 +104,27 @@ def trace(a, b):
 
 
 def nearest(G, p):
-    best = (1e9, None, None)
-    for e, (a, b, P) in G.E.items():
-        d = np.linalg.norm(P - p, axis=1)
+    """(distance, edge, point on it) nearest to p; of equal ones the first edge. Only edges whose box is near enough are looked at"""
+    if not G.E:
+        return 1e9, None, None
+    seen = G.__dict__.setdefault('boxes', {})                # edge -> its points, their box
+    box = []
+    for e, (_, _, P) in G.E.items():
+        b = seen.get(e)
+        if b is None or b[0] is not P:
+            seen[e] = b = P, (*P.min(0).tolist(), *P.max(0).tolist())
+        box.append(b[1])
+    box = np.array(box)
+    least = np.linalg.norm(np.maximum(np.maximum(box[:, :3] - p, p - box[:, 3:]), 0), axis=1)
+    ids, best = list(G.E), (1e9, None, None)
+    for k in np.argsort(least, kind='stable').tolist():
+        if least[k] > best[0]:
+            break
+        d = np.linalg.norm(G.E[ids[k]][2] - p, axis=1)
         i = int(d.argmin())
-        if d[i] < best[0]:
-            best = (d[i], e, i)
-    return best
+        if d[i] < best[0] or (d[i] == best[0] and k < best[1]):
+            best = d[i], k, i
+    return best[0], ids[best[1]], best[2]
 
 
 def attach(G, p, edt):
