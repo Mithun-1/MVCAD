@@ -142,11 +142,12 @@ def traced(V, lines, smear, axis_of, M, log):
 
 def widen(D, wish, lines, axis_of, log):
     """edits/widen.json: arterioles and venules made wider than the image shows them, because the tissue shrank in the preparation or lost
-    its blood pressure. {"curve": {"A": {"f": 1.9, "knee": 8, "g": 1.2}, "V": {...}}, "unlabelled": [6.5, 8.5]}: a vessel of that type
-    in trunks.json gets f x its diameter up to the knee, and g for every um above it. Any other vessel keeps its width up to the first
-    number of `unlabelled` and has the mean of the curves from the second one on. Changes the diameters D; returns the segments it changed"""
+    its blood pressure. {"curve": {"A": [[0, 0], [8, 15.9]], "V": [...]}, "unlabelled": [6.5, 8.5]}: a vessel of that type in trunks.json
+    gets the width that the line through these points (imaged, new) gives, and beyond the last point as many um more as there. Any
+    other vessel keeps its width up to the first number of `unlabelled` and has the mean of the curves from the second one on. Changes the diameters D; returns the segments it changed"""
     def bent(d, c):
-        return c['f'] * np.minimum(d, c['knee']) + c['g'] * np.maximum(d - c['knee'], 0)
+        x, y = np.array(c, float).T
+        return np.interp(d, x, y) + np.maximum(d - x[-1], 0)
     curve, was = wish['curve'], np.array(D, float)
     kind = np.full(len(D), '-')
     for q, (k, *_) in (segments(lines, axis_of, len(D)) if lines else {}).items():

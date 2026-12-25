@@ -280,11 +280,12 @@ Only when the human asks for it; say in `why` what was asked and which published
 step 08 does with the diameters, after `edits/diameters.json`.
 
 ```json
-{ "why": "...", "curve": { "A": { "f": 1.97, "knee": 8, "g": 1.2 }, "V": { "f": 1.771, "knee": 8, "g": 1.0 } }, "unlabelled": [6.5, 8.5] }
+{ "why": "...", "curve": { "A": [[0, 0], [8, 15.86]], "V": [[0, 0], [8, 13.73], [12, 20.93]] }, "unlabelled": [6.5, 8.5] }
 ```
 
-- `curve`: per `type` of `edits/trunks.json`: `f` times the diameter up to `knee` µm, and `g` µm for every µm above it. With both
-  above 0 a wider vessel stays wider, so a vessel that narrows on its way down still does.
+- `curve`: per `type` of `edits/trunks.json`, points [imaged diameter, new diameter] in µm, with straight lines between them; beyond
+  the last point a vessel gains as many µm as there. Let the line rise everywhere, so that a vessel that narrows on its way
+  down still does.
 - `unlabelled` (optional): all other vessels keep their width up to the first number, get the mean of the curves from the second
   one on, and something between in between. Capillaries stay as they are.
 - Run steps 09 to 12 in full afterwards: the vessels beside a wider one move out of its way.
