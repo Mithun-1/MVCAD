@@ -30,6 +30,7 @@ from it. Nothing else is shared, so any agent in any language can take part by r
     board.json          what the agent is doing now, shown in the viewer
   edits/                corrections by the agent and by the human (NN_human.json, diameters.json), read by the
                         pipeline (docs/HOW_TO_BUILD_GEOMETRY.md)
+    diving.json         the diving vessels, for the viewer
   work/                 the pipeline's own files
   model/
     <name>.mvcad        project the full build uses
@@ -221,6 +222,27 @@ and `flags <case> --reply ID "text"` (or `tools/mvcad_case.py flags` and `reply`
 `{ "text": "Rebuilding from step 03. About 8 minutes.", "updated": "ISO time" }`. The agent's message board: one short text
 (at most 200 characters) about what it is doing now, written with `node mvcad.mjs say <case> "text"`. The viewer shows it
 below Section view with its age. An empty text clears it.
+
+## edits/diving.json
+
+The diving vessels: the penetrating arterioles and ascending venules that run down from the brain surface. Written by the
+agent, optional. The viewer shows them with *Color* set to *Diving vessels (others faded)*; the pipeline does not use it.
+
+```json
+{ "frame": "model", "note": "free text", "vessels": [
+  { "name": "A1", "type": "A", "path": [[120, 80, 500], [121, 82, 488], [121, 85, 470]], "why": "leaves the pial arteriole" },
+  { "name": "V1", "type": "V", "path": [[210, 95, 498], [208, 96, 480]], "why": "drains into the pial vein" }
+] }
+```
+
+- `name`: short, drawn at the top end of the vessel. `why`: the evidence in a few words, shown for a clicked vessel.
+- `type`: `"A"` arteriole, `"V"` venule, or `null` when it is not decided yet.
+- `path`: points on the middle line of the vessel from the surface down, µm, in the model frame. Points up to 20 µm apart
+  follow the bends; at 30 µm a few short pieces can be missed.
+- Vessels are given by position because segment ids change at every rebuild. A segment belongs to a vessel when at least
+  70 % of its length lies near the path (within 5 µm, or 0.6 of its diameter if that is more) and runs along it, or when
+  it closes a gap between two such pieces. Branches that only start there stay out. The legend names the vessels that
+  are not found.
 
 ## model/full/build_status.json
 

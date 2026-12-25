@@ -305,3 +305,19 @@ test('build: a missing CLI is reported cleanly', async () => {
     await other.close();
   }
 });
+
+test('diving vessels: the file as it is, or an empty list while there is none', async () => {
+  const none = await request('/api/diving');
+  assert.equal(none.status, 200);
+  assert.deepEqual(none.json, { vessels: [], missing: true });
+  const file = join(caseDir, 'edits', 'diving.json');
+  const diving = { frame: 'model', vessels: [{ name: 'A1', type: 'A', path: [[0, 0, 9], [0, 0, 1]], why: 'w', custom_field: 1 }] };
+  await mkdir(join(caseDir, 'edits'), { recursive: true });
+  await writeFile(file, JSON.stringify(diving));
+  assert.deepEqual((await request('/api/diving')).json, diving);
+  await writeFile(file, '{ not json');
+  const broken = await request('/api/diving');
+  assert.equal(broken.status, 500);
+  assert.match(broken.json.error, /diving\.json is not valid JSON/);
+  assert.equal((await request('/api/diving', { method: 'POST', body: diving })).status, 405);
+});

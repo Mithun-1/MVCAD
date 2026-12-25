@@ -373,7 +373,7 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
     poller = setInterval(scan, 1000);
   }
   // backup poll of the files the viewer cares most about
-  const keyFiles = ['case.json', 'stages/stages.json', 'reference/references.json', FLAGS_FILE, BOARD_FILE, 'model/full/build_status.json'];
+  const keyFiles = ['case.json', 'stages/stages.json', 'reference/references.json', FLAGS_FILE, BOARD_FILE, 'edits/diving.json', 'model/full/build_status.json'];
   const keyState = new Map();
   const keyPoll = setInterval(async () => {
     for (const rel of keyFiles) {
@@ -555,6 +555,7 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
       return sendJson(res, 200, data);
     }
     if (path === '/api/board' && method === 'GET') return sendJson(res, 200, readBoard(caseDir));
+    if (path === '/api/diving' && method === 'GET') return sendJson(res, 200, await readJson(casePath('edits', 'diving.json'), { vessels: [], missing: true }));
     if (path === '/api/references' && method === 'GET') {
       const file = casePath('reference', 'references.json');
       if (!existsSync(file)) return sendJson(res, 200, { items: [], missing: true });
@@ -640,7 +641,7 @@ export async function startServer({ caseDir, port = 5180, open: openBrowser = tr
       if (method === 'GET') return sendJson(res, 200, await buildState());
       if (method === 'POST') return sendJson(res, 202, await startBuild());
     }
-    if (path.startsWith('/api/')) throw new HttpError(path.match(/^\/api\/(case|stages|references|flags|edits|board|views|build|events|info|folders)\b/) ? 405 : 404, `No ${method} ${path}.`);
+    if (path.startsWith('/api/')) throw new HttpError(path.match(/^\/api\/(case|stages|references|flags|edits|board|diving|views|build|events|info|folders)\b/) ? 405 : 404, `No ${method} ${path}.`);
 
     if (method !== 'GET' && method !== 'HEAD') throw new HttpError(405, 'Read-only.');
     if (path.startsWith('/case/'))

@@ -6,6 +6,7 @@ import {
   parseCenterlines,
   buildLines,
   buildBody,
+  pickSegments,
   segmentColorer,
   pickBody,
   pickNearestPoint,
@@ -19,8 +20,10 @@ import {
   FLAG_COLOR,
   HIGHLIGHT_COLOR,
 } from '../lib/centerlines.js';
+import { readDiving, matchDiving, fromTheTop } from '../lib/diving.js';
 import { FLAG_BOX, FLAG_CLOTH, flagCursor, flagIcon } from '../lib/flag.js';
-import { Viewport, linkCameras, mirrorCursor } from '../lib/viewport.js';
+import { Tags } from '../lib/tags.js';
+import { Viewport, FADED, linkCameras, mirrorCursor } from '../lib/viewport.js';
 import { SliceView, SLICE_COLORS } from '../lib/slice.js';
 import { $, $$, h, toast, fmt, emptyState, codeSplit, fill } from './dom.js';
 import * as pages from './pages.js';
@@ -50,6 +53,8 @@ const state = {
   views: [],
   viewErrors: [],
   comments: [],
+  diving: [], // the diving vessels of edits/diving.json (lib/diving.js)
+  divingError: null,
   build: null,
   stack: null, // stack frame (lib/case.js) of the first reference item of kind "stack"
   stackError: null,
@@ -111,6 +116,7 @@ app.left = left;
 app.right = right;
 for (const vp of viewports) {
   vp.visuals = new Map();
+  vp.tags = new Tags(vp);
   vp.on('render', () => updatePerfStatus());
   vp.on('render', () => placeNote());
   const bar = $(vp === left ? '#left-scale' : '#right-scale');
@@ -123,10 +129,11 @@ for (const vp of viewports) {
 }
 
 // ---------------------------------------------------------------- theme
-// The page colours are CSS tokens (styles.css); these are the colours inside the 3D views.
+// The page colours are CSS tokens (styles.css); these are the colours inside the 3D views. faded: opacity of the vessels
+// round the diving ones.
 const THEMES = {
-  light: { box: 0xb4babd, ground: 0x5a6468, hemisphere: 1.9, light: 1.9, fade: [0.25, 1.35], points: '#2f4b66', slice: 0x1b2a3a },
-  dark: { box: 0x4a5156, ground: 0x101416, hemisphere: 1.3, light: 2.3, fade: [0.05, 1.12], points: '#9fb4c8', slice: 0xdfe6ea },
+  light: { box: 0xb4babd, ground: 0x5a6468, hemisphere: 1.9, light: 1.9, fade: [0.25, 1.35], points: '#2f4b66', slice: 0x1b2a3a, faded: 0.32 },
+  dark: { box: 0x4a5156, ground: 0x101416, hemisphere: 1.3, light: 2.3, fade: [0.05, 1.12], points: '#9fb4c8', slice: 0xdfe6ea, faded: 0.25 },
 };
 const isDark = () => document.body.classList.contains('theme-dark');
 const theme = () => THEMES[isDark() ? 'dark' : 'light'];
@@ -337,6 +344,15 @@ async function reloadComments() {
   shownStages = now;
 }
 let shownStages = null;
+async function reloadDiving() {
+  try {
+    state.diving = readDiving(await C.getDiving());
+    state.divingError = null;
+  } catch (error) {
+    state.diving = [];
+    state.divingError = error.message;
+  }
+}
 // The agent's message board (node mvcad.mjs say <case> "text")
 let board = {};
 async function reloadBoard() {
@@ -416,17 +432,18 @@ async function buildVisual(vp, entry) {
   const { type, item } = entry;
   const data = type === 'stage' ? await loadStageData(item) : await loadRefData(item);
   const group = new THREE.Group();
-  const visual = { group, data, entry, kind: data.kind };
   const clip = vp.clipPlanes;
+  const visual = { group, data, entry, kind: data.kind, clippingPlanes: clip };
   if (data.kind === 'centerlines') {
     const t0 = performance.now();
-    const options = { clippingPlanes: clip, ...colorOptions() };
+    const options = { clippingPlanes: clip, ...colorOptions(visual) };
     visual.lines = buildLines(data.cl, options);
     const t1 = performance.now();
     visual.body = buildBody(data.cl, options);
     const t2 = performance.now();
     visual.colorKey = colorKey();
     group.add(visual.lines.object, visual.body.object);
+    updateFront(visual, options);
     // big networks draw simplified lines while the camera moves
     visual.heavy = visual.body.stats.triangles > 1.5e6 || data.cl.stats.spans > 300000;
     visual.box = data.cl.box.clone();
@@ -583,23 +600,91 @@ async function updateSlicePlane(mesh, index) {
   for (const vp of viewports) vp.requestRender();
 }
 
-function colorOptions() {
-  return { mode: state.display.color, highlight: marked(), showFlags: state.display.flags };
+function colorOptions(visual) {
+  return { mode: state.display.color, highlight: marked(), showFlags: state.display.flags, diving: divingOf(visual) };
 }
 const colorKey = () => `${isDark()}|${state.display.color}|${state.display.flags}|${[...marked()].join(',')}`;
 function applyDisplay(visual) {
   if (visual.kind !== 'centerlines') return;
   const d = state.display;
-  visual.lines.object.visible = d.lines;
-  visual.lines.setRim(!d.body);
-  visual.body.object.visible = d.body;
-  const key = colorKey();
-  if (visual.colorKey !== key) {
-    const colorer = segmentColorer(visual.data.cl, colorOptions());
+  const key = colorKey(),
+    options = colorOptions(visual);
+  if (visual.colorKey !== key || visual.diving !== options.diving) {
+    const colorer = segmentColorer(visual.data.cl, options);
     visual.lines.colorize(colorer);
     visual.body.colorize(colorer);
+    updateFront(visual, options);
     visual.colorKey = key;
   }
+  for (const { lines, body } of visual.front ? [visual, visual.front] : [visual]) {
+    lines.object.visible = d.lines;
+    lines.setRim(!d.body);
+    body.object.visible = d.body;
+  }
+}
+
+const DIVING_TYPES = { A: 'arteriole', V: 'venule', undecided: 'not decided' }; // by the key of their colour
+const typeOf = (vessel) => vessel.type ?? 'undecided';
+// With Color set to the diving vessels: their segments in a network, as Map of segment id -> vessel. null when none is
+// labelled, or none of them is in this network; it keeps the label colours then (noDiving says so).
+function divingOf({ kind, data }) {
+  if (state.display.color !== 'diving' || kind !== 'centerlines') return null;
+  if (data.diving?.vessels !== state.diving) {
+    const segments = new Map();
+    matchDiving(data.cl, state.diving).forEach((v, i) => v >= 0 && segments.set(data.cl.segments[i].id, state.diving[v]));
+    data.diving = { vessels: state.diving, segments: segments.size ? segments : null };
+  }
+  return data.diving.segments;
+}
+// They get a drawing of their own, in front and at full strength, with the marked segments and a name tag each. The
+// network itself is drawn as ever, before them, and fades (updateView).
+function updateFront(visual, options) {
+  dropFront(visual);
+  visual.diving = options.diving;
+  for (const part of [visual.lines, visual.body]) part.object.renderOrder = options.diving ? FADED : 0;
+  if (!options.diving) return;
+  const { cl } = visual.data;
+  const front = pickSegments(cl, cl.segments.filter((s) => options.diving.has(s.id) || options.highlight.has(s.id)));
+  options = { ...options, clippingPlanes: visual.clippingPlanes };
+  const tags = divingIn(visual).map((vessel) => {
+    const own = front.segments.filter((s) => options.diving.get(s.id) === vessel);
+    return { text: vessel.name, color: LABEL_COLORS[typeOf(vessel)], points: fromTheTop(front, own, vessel) };
+  });
+  visual.front = { cl: front, lines: buildLines(front, options), body: buildBody(front, options), tags };
+  visual.group.add(visual.front.lines.object, visual.front.body.object);
+}
+// The diving vessels that a visual shows, in the order of the file
+function divingIn(visual) {
+  const found = new Set(visual.diving?.values());
+  return state.diving.filter((v) => found.has(v));
+}
+// The one that a probed segment belongs to
+function divingAt({ panel, segment }) {
+  const visual = (panel === 'reference' && currentModel(left)) || currentModel(right);
+  return visual?.diving?.get(segment) ?? null;
+}
+// Why there are none to show, when they were asked for
+function noDiving(visual) {
+  if (state.display.color !== 'diving' || visual?.front) return '';
+  if (state.divingError) return state.divingError;
+  if (!state.diving.length) return 'No diving vessels are labelled in this case yet.';
+  return visual ? `None of the labelled diving vessels (${state.diving.length}) is in this stage.` : '';
+}
+function dropFront(visual) {
+  for (const part of visual.front ? [visual.front.lines, visual.front.body] : []) {
+    visual.group.remove(part.object);
+    part.dispose();
+  }
+  visual.front = null;
+}
+// What a whole view follows: the depth fade (the diameter, segment and diving colours must read true), the faded network
+// and the name tags
+function updateView(vp) {
+  const { color, lines, body } = state.display;
+  const fronts = [...vp.visuals.values()].filter((v) => v.group.visible && v.front).map((v) => v.front);
+  vp.depthFade = ['label', 'diving'].includes(color) && !fronts.length;
+  vp.setFaded(fronts.length ? theme().faded : null);
+  vp.tags.set(lines || body ? fronts.flatMap((front) => front.tags) : []);
 }
 
 // Show a source in a viewport: build missing visuals, hide the rest. Returns the shown visuals.
@@ -654,6 +739,7 @@ async function showSource(vp, source, panelEl) {
     }
   }
   for (const v of shown) if (v.group) applyDisplay(v);
+  updateView(vp);
   vp.shown = shown;
   vp.errors = errors;
   vp.requestRender();
@@ -663,6 +749,7 @@ function isCurrentKey(key) {
   return state.stages.some((s) => stageKey(s) === key) || state.references.some((r) => refKey(r) === key);
 }
 function disposeVisual(visual) {
+  dropFront(visual);
   visual.lines?.dispose();
   visual.body?.dispose();
   visual.group?.traverse((o) => {
@@ -911,7 +998,9 @@ function legendFor(visual, slice = false) {
   if (!visual) return [];
   const out = [];
   const palette = slice ? SLICE_COLORS : LABEL_COLORS;
-  if (state.display.color === 'label' || slice) {
+  const note = slice ? '' : noDiving(visual);
+  if (note) out.push(h('span', {}, note));
+  if (state.display.color === 'label' || slice || note) {
     const labels = visual.data.cl.stats.labels;
     for (const [key, name] of [
       ['A', 'arteriole'],
@@ -923,6 +1012,15 @@ function legendFor(visual, slice = false) {
   } else if (state.display.color === 'diameter') {
     const r = visual.data.cl.diameterRange;
     out.push(h('span', {}, `${fmt.n(r?.[0])} µm`, h('i', { class: 'ramp' }), `${fmt.n(r?.[1])} µm`));
+  } else if (visual.front) {
+    const found = divingIn(visual);
+    for (const [type, name] of Object.entries(DIVING_TYPES)) {
+      const count = found.filter((v) => typeOf(v) === type).length;
+      if (count || type !== 'undecided') out.push(h('span', {}, h('i', { style: { background: LABEL_COLORS[type] } }), `${name} (${count})`));
+    }
+    out.push(h('span', {}, h('i', { style: { background: LABEL_COLORS.C, opacity: theme().faded } }), 'other vessels faded'));
+    const lost = state.diving.filter((v) => !found.includes(v)).map((v) => v.name);
+    if (lost.length) out.push(h('span', {}, `not found here: ${lost.slice(0, 6).join(', ')}${lost.length > 6 ? ` and ${lost.length - 6} more` : ''}`));
   } else out.push(h('span', {}, 'one colour per segment'));
   if (state.display.flags && visual.flagged.length) out.push(h('span', {}, h('i', { style: { background: FLAG_COLOR } }), `agent marks (${visual.flagged.length})`));
   if (marked().size) out.push(h('span', {}, h('i', { style: { background: slice ? SLICE_COLORS.highlight : HIGHLIGHT_COLOR } }), 'highlighted'));
@@ -1058,7 +1156,8 @@ function probeModel(event) {
   probeModelNow(event);
   state.perf.pickMs = performance.now() - t0;
 }
-function probeModelNow({ x, y, ray, viewport }) {
+function probeModelNow(event) {
+  const { x, y, ray, viewport } = event;
   const k = 22 / FLAG_BOX;
   const marker = viewport.pickMarker(viewport.pins, x, y, 9, FLAG_CLOTH.map((v) => v * k));
   if (marker?.draft) return;
@@ -1069,20 +1168,12 @@ function probeModelNow({ x, y, ray, viewport }) {
   let result = null;
   if (visual) {
     const cl = visual.data.cl;
-    const bodyOn = state.display.body,
-      linesOn = state.display.lines;
-    if (bodyOn) {
-      const hit = pickBody(cl, visual.body, ray.origin, ray.direction, clip);
-      if (hit) {
-        const seg = cl.segments[hit.seg];
-        const near = nearestInSegment(cl, seg, hit.point);
-        result = { position: hit.point.toArray(), seg, index: near.index, centerline: near.point };
-      }
-    }
-    if (!result && linesOn) {
-      const pick = pickNearestPoint(cl, viewport.camera, x, y, viewport.size.width, viewport.size.height, 9, clip);
-      if (pick) result = { position: pick.point.toArray(), seg: cl.segments[cl.pointSeg[pick.index]], index: pick.index, centerline: pick.point.toArray() };
-    }
+    // the diving vessels stand in front of the faded network
+    const front = visual.front && vesselAt(visual.front, event, 6);
+    if (front) {
+      const seg = cl.byId.get(front.seg.id);
+      result = { ...front, seg, index: nearestInSegment(cl, seg, new THREE.Vector3(...front.centerline)).index };
+    } else result = vesselAt({ cl, body: visual.body }, event, 9);
     if (!result && flag) {
       const seg = cl.byId.get(flag.seg);
       const mid = segmentMidpoint(cl, seg);
@@ -1107,6 +1198,23 @@ function probeModelNow({ x, y, ray, viewport }) {
   // meshes / points (mesh stages, references shown in this panel)
   const hit = raycastContent(viewport, ray, clip);
   pointPicked(hit ? describeHit(viewport, hit) : null);
+}
+// The vessel of a network under the mouse: its body, or its centerline within tolerance px
+function vesselAt({ cl, body }, { x, y, ray, viewport }, tolerance) {
+  const clip = viewport.clipRange();
+  if (state.display.body) {
+    const hit = pickBody(cl, body, ray.origin, ray.direction, clip);
+    if (hit) {
+      const seg = cl.segments[hit.seg];
+      const near = nearestInSegment(cl, seg, hit.point);
+      return { position: hit.point.toArray(), seg, index: near.index, centerline: near.point };
+    }
+  }
+  if (state.display.lines) {
+    const pick = pickNearestPoint(cl, viewport.camera, x, y, viewport.size.width, viewport.size.height, tolerance, clip);
+    if (pick) return { position: pick.point.toArray(), seg: cl.segments[cl.pointSeg[pick.index]], index: pick.index, centerline: pick.point.toArray() };
+  }
+  return null;
 }
 function stageOf(vp) {
   const v = vp.shown?.find((x) => x.entry?.type === 'stage');
@@ -1257,6 +1365,9 @@ function renderProbe() {
     rows.push(['Diameter', p.diameter !== null && p.diameter !== undefined ? `${fmt.n(p.diameter, 2)} µm` : 'not set']);
     if (p.distance !== undefined) rows.push(['From centerline', `${fmt.n(p.distance, 2)} µm`]);
     if (p.junction) rows.push(['Junction', 'yes']);
+    const diving = divingAt(p);
+    if (diving) rows.push(['Diving vessel', `${diving.name} · ${DIVING_TYPES[typeOf(diving)]}`]);
+    if (diving?.why) rows.push(['Why', diving.why]);
   }
   if (p.flag) rows.push(['Agent mark', p.flag]);
   if (p.image) rows.push(['Image px', `col ${p.image.col}, row ${p.image.row}, slice ${p.image.slice}${p.image.intensity !== null && p.image.intensity !== undefined ? ` · I ${p.image.intensity}` : ''}`]);
@@ -1914,8 +2025,8 @@ function bindSegmented(id, get, set) {
 }
 function refreshDisplay() {
   for (const vp of viewports) {
-    vp.depthFade = state.display.color === 'label'; // diameter and segment colours must read true
     for (const v of vp.visuals.values()) if (v.group.visible) applyDisplay(v);
+    updateView(vp);
     vp.requestRender();
   }
   renderPanelChrome();
@@ -1994,7 +2105,13 @@ $('#ref-opacity').addEventListener('input', (e) => {
     vp.requestRender();
   }
 });
-$('#color-select').addEventListener('change', (e) => ((state.display.color = e.target.value), refreshDisplay()));
+$('#color-select').addEventListener('change', (e) => {
+  state.display.color = e.target.value;
+  refreshDisplay();
+  if (state.probe) renderProbe(); // names the diving vessel
+  const note = noDiving(currentModel(right));
+  if (note) toast(note);
+});
 $('#view-select').addEventListener('change', (e) => setLayout(e.target.value));
 // which views are shown: the in vivo reference, the model, or both side by side
 function setLayout(layout) {
@@ -2282,6 +2399,7 @@ function onChange(paths) {
       }
     }
     if (p === '*' || p.startsWith('views')) jobs.add('views');
+    if (p === '*' || p === 'edits/diving.json') jobs.add('diving');
     if (p === '*' || p === 'review/board.json') jobs.add('board');
     if (p === '*' || (p.startsWith('review') && p !== 'review/board.json')) jobs.add('flags');
     if (p === '*' || p.startsWith('model')) jobs.add('build');
@@ -2307,13 +2425,15 @@ function onChange(paths) {
       renderStageList();
     }
     if (jobs.has('views')) await reloadViews();
+    if (jobs.has('diving')) await reloadDiving();
     if (jobs.has('board')) await reloadBoard();
     if (jobs.has('flags')) await reloadComments();
     if (jobs.has('build')) await reloadBuild();
     if (jobs.has('stages') || jobs.has('references') || jobs.has('case')) {
       updateSectionRange();
       await renderPanels();
-    }
+    } else if (jobs.has('diving')) refreshDisplay();
+    if (jobs.has('diving') && state.probe) renderProbe();
   })().catch((error) => console.warn('reload failed', error));
 }
 
@@ -2352,7 +2472,7 @@ async function start() {
     toast(`Viewer server not reachable: ${error.message}`, { error: true, ms: 10000 });
   }
   await reloadCase();
-  await Promise.all([reloadStages(), reloadReferences(), reloadViews(), reloadComments(), reloadBuild(), reloadBoard()]);
+  await Promise.all([reloadStages(), reloadReferences(), reloadViews(), reloadComments(), reloadBuild(), reloadBoard(), reloadDiving()]);
   C.onCaseChange(onChange, {
     onStatus: (s) => {
       const el = $('#live-status');

@@ -11,10 +11,11 @@
 import * as THREE from '../vendor/three.module.min.js';
 
 const LABEL_THEMES = {
-  light: { A: '#d5362c', V: '#1f62c8', C: '#8f979c', null: '#5d6a74' },
-  dark: { A: '#ff4d42', V: '#3f8cff', C: '#cfd3d6', null: '#8fa3b5' },
+  light: { A: '#d5362c', V: '#1f62c8', C: '#8f979c', null: '#5d6a74', undecided: '#b8860b' },
+  dark: { A: '#ff4d42', V: '#3f8cff', C: '#cfd3d6', null: '#8fa3b5', undecided: '#ffcf33' },
 };
-// arteriole, venule, capillary, unlabelled. setLabelTheme swaps the values; recolour what is already built.
+// arteriole, venule, capillary, unlabelled; undecided: a diving vessel that is not called yet. setLabelTheme swaps the
+// values; recolour what is already built.
 export const LABEL_COLORS = { ...LABEL_THEMES.light };
 export function setLabelTheme(dark) {
   Object.assign(LABEL_COLORS, dark ? LABEL_THEMES.dark : LABEL_THEMES.light);
@@ -106,6 +107,18 @@ export function parseCenterlines(json, { name = 'centerlines' } = {}) {
   return cl;
 }
 
+// Some segments of a network as a network of its own, to draw them apart from the rest.
+export function pickSegments(cl, segments) {
+  const points = [],
+    taken = new Map(); // point of cl -> its number here
+  const take = (i) => {
+    if (!taken.has(i)) taken.set(i, points.push(cl.points[3 * i], cl.points[3 * i + 1], cl.points[3 * i + 2]) / 3 - 1);
+    return taken.get(i);
+  };
+  const picked = segments.map((s) => ({ id: s.id, p: Array.from(s.p, take), d: s.d, dp: s.dp && Array.from(s.dp), label: s.label, flag: s.flag }));
+  return parseCenterlines({ points, segments: picked, junctions: [...taken.keys()].filter((i) => cl.junction[i]).map(take) });
+}
+
 export const radiusAt = (seg, k) => (seg.dp ? seg.dp[k] / 2 : seg.d !== null ? seg.d / 2 : DEFAULT_RADIUS);
 export function diameterAtPoint(cl, pointIndex, segIndex = cl.pointSeg[pointIndex]) {
   const seg = cl.segments[segIndex];
@@ -148,8 +161,10 @@ function hashColor(id, out) {
   for (const ch of String(id)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
   return out.setHSL(((h >>> 0) % 360) / 360, 0.62, 0.48);
 }
-// mode: 'label' | 'diameter' | 'segment'. highlight: Set of segment ids. Returns a function seg -> THREE.Color.
-export function segmentColorer(cl, { mode = 'label', highlight = null, showFlags = true } = {}) {
+// mode: 'label' | 'diameter' | 'segment'. highlight: Set of segment ids. diving: Map of segment id -> { type } of the
+// diving vessel it belongs to; with it these take the colour of their type and all others are grey, whatever the mode.
+// Returns a function seg -> THREE.Color.
+export function segmentColorer(cl, { mode = 'label', highlight = null, showFlags = true, diving = null } = {}) {
   const range = cl.diameterRange ?? [0, 1];
   const span = range[1] - range[0] || 1;
   const labelColors = Object.fromEntries(Object.entries(LABEL_COLORS).map(([k, v]) => [k, new THREE.Color(v)]));
@@ -157,6 +172,7 @@ export function segmentColorer(cl, { mode = 'label', highlight = null, showFlags
     hi = new THREE.Color(HIGHLIGHT_COLOR);
   return (seg, k = 0, out = tmpColor) => {
     if (highlight?.size && highlight.has(seg.id)) return out.copy(hi);
+    if (diving) return out.copy(labelColors[diving.has(seg.id) ? (diving.get(seg.id).type ?? 'undecided') : 'C']);
     if (showFlags && seg.flag) return out.copy(flag);
     if (mode === 'diameter') {
       const d = seg.dp ? seg.dp[k] : seg.d;

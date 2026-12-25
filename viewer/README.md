@@ -29,7 +29,8 @@ up live: the page listens for file changes and reloads only the piece that chang
     sets its opacity), or both.
     *MyModel*: Centerlines, Body, Flags (the human's flags and the orange marks on segments the agent flagged), and
     *Color* by label (A red, V blue, C grey, unlabelled slate), by diameter (viridis) or one colour per segment
-    (good for seeing wrong connections).
+    (good for seeing wrong connections). *Diving vessels* draws the vessels listed in `edits/diving.json` in their
+    colour (A red, V blue, not decided yellow) with their names, in front of all others, which are faded.
   - *Section view*: clips all panels to an axis-aligned slab; sliders set its position and width, and
     along the stack axis it also moves the TIFF slice.
   - Every slider has step buttons on both sides: ‹ › move it one step (one slice, 1 µm of section position, 1 µm
@@ -44,8 +45,8 @@ up live: the page listens for file changes and reloads only the piece that chang
   scale bar.
 - **Colours**: dark unless light is picked (the button at the right end of the status bar; kept in this browser).
   References are green unless `references.json` gives a `color`. With *Color* set to label, far vessels fade
-  into the background so depth can be read. The fade goes away when zoomed in, in a section slab, and for the
-  diameter and segment colours, which carry a value.
+  into the background so depth can be read. The fade goes away when zoomed in, in a section slab, for the
+  diameter and segment colours, which carry a value, and with the diving vessels.
 
 | Section | What it shows |
 | --- | --- |
@@ -62,7 +63,8 @@ other sections a click on the model does nothing, and a click on a planted flag 
 Keys: ← → (or ↑ ↓) move the slice / section, Shift for 5 steps, `f` fits, Esc leaves a text box, lets go of an unsaved flag, then closes the right panel.
 
 **Reading a point.** Open *Flags* and click the model: the body is hit-tested analytically (or, with the body hidden, the nearest
-centerline point within 9 px), giving the point, segment id, label, local diameter, junction, flag.
+centerline point within 9 px), giving the point, segment id, label, local diameter, junction, flag. With *Color* set to
+the diving vessels these are hit first, and their name, type and evidence are shown too.
 Click the reference: the surface or the stack plane (with pixel and intensity) and the nearest model
 segment within 25 µm. Click a slice: the image pixel, intensity and nearest segment. A typed point gives the
 nearest segment at any distance and the image pixel when the point is inside the stack.
@@ -97,7 +99,7 @@ capillaries vanish from it. Step 01 therefore also writes the full surface in ti
 
 The contract is in `AGENTS.md` / the kit spec: `case.json`, `reference/references.json`,
 `reference/stack/stack.json`, `stages/stages.json` + stage files, `views/<id>.json`,
-`views/<id>/index.html`, `review/flags.json`, `model/full/build_status.json`. The viewer never writes
+`views/<id>/index.html`, `review/flags.json`, `edits/diving.json`, `model/full/build_status.json`. The viewer never writes
 anything but `case.json` (Domain panel), `review/flags.json` (flags) and the human's edits in `edits/`, all atomically (temp file
 + rename) and without dropping fields it does not know.
 
@@ -136,6 +138,7 @@ All JSON. Errors are `{"error": "message"}` with a 4xx/5xx status.
 | `GET /api/stages` | `stages/stages.json`, or `{stages: [], missing: true}` |
 | `GET /api/references` | `reference/references.json`, or `{items: [], missing: true}` |
 | `GET /api/board` | `review/board.json`, or `{text: ""}` |
+| `GET /api/diving` | `edits/diving.json`, or `{vessels: [], missing: true}` |
 | `GET /api/flags` | `review/flags.json`, or `{flags: []}` |
 | `POST /api/flags` | body `{text, position?, panel?, stage?, view?, segment?, camera?, ...}`; the server adds `id` (`f_YYYYMMDDTHHMMSS_xxxx`), `n` (the next flag number), `created`, `author` ("human"), `status` ("open"), `replies` ([]). 201 with the flag. |
 | `GET /api/flags/:id` | one flag |
@@ -198,11 +201,13 @@ from the same origin, so it can use the API and the viewer's modules without any
 
 | Module | Exports |
 | --- | --- |
-| `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getBoard/getFlags/postFlag/patchFlag/postEdit/undoEdit/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
-| `lib/centerlines.js` | `parseCenterlines(json)`, `buildLines(cl, opts)`, `buildBody(cl, opts)`, `segmentColorer`, `pickBody`, `pickNearestPoint`, `nearestOnCenterline`, `segmentsBox`, `segmentMidpoint`, `LABEL_COLORS`, `setLabelTheme(dark)` |
+| `lib/case.js` | `api`, `caseUrl(rel)`, `loadJson(rel)`, `loadBinary(rel)`, `getCase/putCase/getStages/getReferences/getViews/getBoard/getDiving/getFlags/postFlag/patchFlag/postEdit/undoEdit/getBuild/startBuild`, `onCaseChange(cb)`, `loadStack(rel)`, `virtualStack(domain, axis)`, `makeStackFrame(meta)` (pixel ⇄ model), `loadImage(url)`, `renderNotes(text, el)` |
+| `lib/centerlines.js` | `parseCenterlines(json)`, `pickSegments(cl, segments)`, `buildLines(cl, opts)`, `buildBody(cl, opts)`, `segmentColorer`, `pickBody`, `pickNearestPoint`, `nearestOnCenterline`, `segmentsBox`, `segmentMidpoint`, `LABEL_COLORS`, `setLabelTheme(dark)` |
+| `lib/diving.js` | `readDiving(json)`, `matchDiving(cl, vessels)` (which segments lie along the paths of the diving vessels), `fromTheTop(cl, segments, vessel)` |
 | `lib/flag.js` | `drawFlag(ctx, x, y, size, color)`, `flagCursor(color)`, `flagIcon(color)` |
 | `lib/slice.js` | `sliceSections(cl, axis, value)` (cross-section circles), `SliceView` (2D slice canvas with overlay, zoom, click), `SLICE_COLORS` |
-| `lib/viewport.js` | `Viewport` (renderer, ortho camera z-up, orbit controls, clip slab, domain box, pins, `fit`, `view`, `flyTo`, `getCamera/setCamera`, `setTheme`, `scaleBar`), `linkCameras(a, b)`, `mirrorCursor(a, b, enabled)` |
+| `lib/tags.js` | `Tags(viewport)` (name tags on lines in a view, clear of each other), `placeTags(tags, area)` |
+| `lib/viewport.js` | `Viewport` (renderer, ortho camera z-up, orbit controls, clip slab, domain box, pins, `fit`, `view`, `flyTo`, `getCamera/setCamera`, `setTheme`, `setFaded`, `scaleBar`), `linkCameras(a, b)`, `mirrorCursor(a, b, enabled)` |
 
 three.js r186 is vendored in `vendor/` (`three.module.min.js` is `build/three.module.js` bundled and
 minified with esbuild; the addons are copied unchanged except their `from 'three'` import, which points
@@ -213,6 +218,7 @@ The typeface is IBM Plex Sans, vendored in `vendor/fonts/`. License: `vendor/LIC
 
 ```
 node --test tests/viewer/server.test.mjs           # API: case PUT validation, flags, traversal, views, events, build
+node --test tests/viewer/diving.test.mjs           # diving vessels: which segments are theirs, where the names go
 node --test tests/viewer/browser.test.mjs          # headless Chrome end to end, screenshots (needs playwright-core + Chrome)
 MVCAD_DEMO_PROJECT=path/InVivo1.mvcad MVCAD_SCREENS=out/ MVCAD_PERF=1 node --test tests/viewer/browser.test.mjs
 node tests/viewer/make_demo_case.mjs <project.mvcad> <case>   # demo case: stages, synthetic reference + stack, views, a flag

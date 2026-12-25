@@ -125,6 +125,32 @@ export function markerPoints(texture, size, { depthTest = false } = {}) {
   return points;
 }
 
+// A sheet of the background colour over all that is drawn before it, at the back of the scene: see setFaded.
+function makeVeil(color) {
+  const material = new THREE.ShaderMaterial({
+    vertexShader: 'void main() { gl_Position = vec4(position.xy, 1.0, 1.0); }',
+    fragmentShader: `
+      uniform vec3 color;
+      void main() {
+        gl_FragColor = vec4(color, 1.0);
+        #include <colorspace_fragment>
+      }`,
+    uniforms: { color: { value: color } },
+    depthFunc: THREE.AlwaysDepth,
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.ConstantAlphaFactor,
+    blendDst: THREE.OneMinusConstantAlphaFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneFactor,
+  });
+  const veil = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+  veil.renderOrder = FADED;
+  veil.frustumCulled = false;
+  veil.raycast = () => {};
+  return veil;
+}
+export const FADED = -1; // renderOrder of the groups that setFaded fades
+
 export class Viewport {
   constructor(host, { name = 'viewport', label = '' } = {}) {
     this.host = host;
@@ -303,6 +329,17 @@ export class Viewport {
     this.fade = fade;
     this.boxColor = box;
     this.domainBox?.material.color.set(box);
+    this.requestRender();
+  }
+  // Fade the groups with renderOrder FADED to `opacity` (0-1), or null for none. They are drawn first, as they always
+  // are; the veil then takes most of their colour away and clears the depth, so the rest of the scene stands in front of
+  // them at full strength. As one picture is faded and not each vessel, many behind each other do not add up to a fog.
+  setFaded(opacity) {
+    if (opacity !== null) {
+      if (!this.veil) this.scene.add((this.veil = makeVeil(this.scene.fog.color)));
+      this.veil.material.blendAlpha = 1 - opacity;
+    }
+    if (this.veil) this.veil.visible = opacity !== null;
     this.requestRender();
   }
   // Depth cue for the overview. It eases off when zoomed in, so a deep vessel under inspection keeps its
