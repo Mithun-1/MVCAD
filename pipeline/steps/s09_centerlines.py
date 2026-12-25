@@ -11,6 +11,7 @@ smooth: all vessels together, one sparse least-squares problem solved again and 
         faces for wide vessels), walls 3.3 um apart, walls inside the box, open ends meeting their face squarely.
         Each point is matched to its own place along the vessel (no hairpin swaps) and junctions stay near the image.
 --mend: only the places that the checks of step 10 list, and new entries of edits/drop_links.json (pipeline/mend.py). Minutes, not an hour.
+        After step 08 has run again (other widths) it keeps the shape that the vessels have and gives them the new widths.
 Writes work/model.npz (P, off, runs, D, J, open, ...; model frame) and stage 09_centerlines.
 Ported from v2/geom.py, v2/export.py and v2/smooth.py.
 """
@@ -815,6 +816,22 @@ def read_drop(case, fr):
     return pts if d.get('frame', 'model') == 'model' else [fr.to_model(np.array(x)).tolist() for x in pts]
 
 
+def shut_loops(g, sn, D, log, gone=()):
+    """segments to leave out because the final diameters close the hole of their loop; those in `gone` are out already"""
+    way = {}                                             # the vessels as they run now. Step 04 makes room in a loop that is shut
+    for c, sec in zip(g.C, g.ename):                     # in the image by a wide detour, so both paths have to leave a hole
+        for q, a, b in sec:
+            way[q] = g.X[c[a:b + 1]]
+    left = [q for q in range(len(sn.S)) if q not in set(gone)]
+    shut = [([left[k] for k in s], a, h) for s, a, h in without_hole([sn.S[q] for q in left], D[left])]
+    out = {k for s in shut for k in s[0]}
+    left = [q for q in left if q not in out]
+    now = [dict(a=sn.S[q]['a'], b=sn.S[q]['b'], P=way.get(q, sn.S[q]['P'])) for q in left]
+    shut += [([left[k] for k in s], a, h) for s, a, h in without_hole([dict(s, L=plen(s['P'])) for s in now], D[left])]
+    log('loops that the final diameters close, link left out (segments, um around, hole):', [(q, round(a), round(h, 1)) for q, a, h in shut])
+    return [q for s in shut for q in s[0]]
+
+
 def run(case: Case, args=None):
     log = Log(case, ID)
     fr = case.frame()
@@ -827,7 +844,8 @@ def run(case: Case, args=None):
         if getattr(args, 'mend', False):
             g = Geo.from_dict(load(case.w('geom_final.npz')))
             old = load(case.w('model.npz'))
-            A = export(g, sn, DM, fr, read_drop(case, fr), log, old['drop'].tolist())
+            gone = old['drop'].tolist()                  # the widths may have changed since then: other loops are shut now
+            A = export(g, sn, DM, fr, read_drop(case, fr), log, sorted({*gone, *shut_loops(g, sn, DM['D'], log, gone)}))
             save(case.w('model_a.npz'), A)
             more = json.loads(Path(args.mend_at).read_text(encoding='utf-8')) if args.mend_at else []
             M = mend(carry(A, old), A, more, log)
@@ -841,16 +859,8 @@ def run(case: Case, args=None):
             return
         g = geom(g0, sn, DM['D'], log)
         save(case.w('geom_final.npz'), g.to_dict())
-        way = {}                                         # the vessels as they run now. Step 04 makes room in a loop that is shut
-        for c, sec in zip(g.C, g.ename):                 # in the image by a wide detour, so both paths have to leave a hole
-            for q, a, b in sec:
-                way[q] = g.X[c[a:b + 1]]
-        shut = without_hole(sn.S, DM['D'])
-        left = [q for q in range(len(sn.S)) if q not in {k for s in shut for k in s[0]}]
-        now = [dict(a=sn.S[q]['a'], b=sn.S[q]['b'], P=way.get(q, sn.S[q]['P'])) for q in left]
-        shut += [([left[k] for k in s], a, h) for s, a, h in without_hole([dict(s, L=plen(s['P'])) for s in now], DM['D'][left])]
-        log('loops that the final diameters close, link left out (segments, um around, hole):', [(q, round(a), round(h, 1)) for q, a, h in shut])
-        A = export(g, sn, DM, fr, read_drop(case, fr), log, [q for s in shut for q in s[0]])
+        shut = shut_loops(g, sn, DM['D'], log)
+        A = export(g, sn, DM, fr, read_drop(case, fr), log, shut)
         save(case.w('model_a.npz'), A)
         M, stats = smooth(A, getattr(args, 'iter', 140), getattr(args, 'anchor', 100.), log)
         save(case.w('model.npz'), M)
