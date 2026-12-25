@@ -4,7 +4,7 @@ Read segment by segment, a diving vessel looks like a string of beads: where ano
 branch leaves, one short segment reads far too wide. Real vessels do not do that. From the surface to its far end an arteriole or a
 venule only gets narrower, a little at every branch (lab rules 1 to 3). So a traced vessel is read as a whole: cuts every STEP um
 along its line give the width across the depth of the stack, which is sharp, and how much deeper than wide the vessel is, taken
-over a long stretch because the depth is blurred. Through these goes the closest line that never widens on the way out (least sum
+over a long stretch because the depth is blurred. An artery is round; veins near the surface can be pressed flat. Through these goes the closest line that never widens on the way out (least sum
 of absolute differences, so beads do not pull at it).
 """
 from __future__ import annotations
@@ -19,6 +19,8 @@ from . import lumen
 
 STEP = 3            # um between two cuts
 SHAPE = 150         # um of the vessel over which depth / width is taken
+ROUND = {'A': (.8, 1.2), 'V': (.7, 2.5), None: (.7, 1.5)}      # what depth / width of an artery, a vein and any other vessel can be
+START = 10, 40, 1.25     # um that a line which leaves another vessel still runs in its light; the first so many um are at most so many times wider than what follows
 SOFT = 12.          # um, a step in the width is spread over so much
 NEAR = 4.           # um between a segment and the line it belongs to
 BEAD = 1.25, 40     # a stretch so many times wider than the result, and so long (um), is named in the log
@@ -41,31 +43,37 @@ def falling(y, w):
     return np.concatenate([np.full(sum(len(x[0]) for x in p), v) for v, p in B])
 
 
-def profile(s, side, deep, length, root=True):
+def profile(s, side, deep, length, root=True, kind=None):
     """diameter at every um of a line of that length from cuts at the places s (width across, depth without the smear): it never
     rises along the line, or never falls when the line does not start at another vessel and that fits far better"""
     long = np.abs(s[:, None] - s) <= SHAPE / 2
-    ratio = np.array([np.median((deep / side)[k]) for k in long]).clip(.7, 2.5)
+    ratio = np.array([np.median((deep / side)[k]) for k in long]).clip(*ROUND[kind])
     k = (lumen.SPREAD * side) ** 2 / ((lumen.SPREAD * side) ** 2 + (lumen.ERR / 2) ** 2)      # many cuts tell the depth better than one
     y = np.log(side * np.sqrt(1 + k * (ratio - 1)))
-    w = np.ones(len(y))
-    fit = falling(y, w)
+    fit = _outwards(s, y)
     if not root:
-        back = falling(y[::-1], w)[::-1]
+        back = _outwards(s[-1] - s[::-1], y[::-1])[::-1]
         if np.abs(y - back).sum() < FLIP * np.abs(y - fit).sum():
             fit = back
-    full = np.interp(np.arange(length), s, fit)
-    return np.exp(ndi.gaussian_filter1d(full, SOFT, mode='nearest')), np.exp(y)
+    return np.exp(ndi.gaussian_filter1d(np.interp(np.arange(length), s, fit), SOFT, mode='nearest')), np.exp(y)
+
+
+def _outwards(s, y):
+    fit = falling(y, np.ones(len(y)))
+    k = min(int(np.searchsorted(s, s[0] + START[1])), len(s) - 1)
+    if s[k] - s[0] < 1.5 * START[1]:                         # only a short stretch is so wide: the vessel that it leaves
+        fit[:k] = np.minimum(fit[:k], fit[k] + np.log(START[2]))
+    return fit
 
 
 def read(V, lines, smear, threads=4):
-    """lines: [(name, P with the half width as 4th column, starts at another traced vessel)] at every um -> per line the diameter at
-    every um and the readings (place, diameter), or None where too few cuts could be read"""
+    """lines: [(name, P at every um with the half width as 4th column, starts at another traced vessel, 'A', 'V' or None)] -> per line
+    the diameter at every um and the readings (place, diameter), or None where too few cuts could be read"""
     def one(x):
-        name, P, root = x
+        name, P, root, kind = x
         half = ndi.median_filter(P[:, 3], 41, mode='nearest')
         out = []
-        for i in range(2, len(P) - 2, STEP):
+        for i in range(START[0] if root and len(P) > 4 * START[0] else 2, len(P) - 2, STEP):
             lo = max(i - 30, 0)
             c = lumen.cuts(V, P[lo:i + 31, :3], np.array([i - lo]), float(np.clip(2 * half[i], 4, 40)))
             if len(c):
@@ -75,7 +83,7 @@ def read(V, lines, smear, threads=4):
         if len(out) < max(3, .15 * len(P) / STEP):
             return None
         s, a, b = np.array(out, float).T
-        D, y = profile(s, a, b, len(P), root)
+        D, y = profile(s, a, b, len(P), root, kind)
         return D, s, y
     with ThreadPoolExecutor(threads) as ex:
         return list(ex.map(one, lines))
@@ -83,9 +91,9 @@ def read(V, lines, smear, threads=4):
 
 def segments(lines, axis_of, n):
     """which segments (points axis_of(q), q < n) lie on which line -> {q: (line, first place, last place)}"""
-    at = np.concatenate([np.full(len(P), k) for k, (_, P, _) in enumerate(lines)])
-    place = np.concatenate([np.arange(len(P)) for _, P, _ in lines])
-    tree = cKDTree(np.concatenate([P[:, :3] for _, P, _ in lines]))
+    at = np.concatenate([np.full(len(P), k) for k, (_, P, *_) in enumerate(lines)])
+    place = np.concatenate([np.arange(len(P)) for _, P, *_ in lines])
+    tree = cKDTree(np.concatenate([P[:, :3] for _, P, *_ in lines]))
     out = {}
     for q in range(n):
         d, i = tree.query(axis_of(q))
@@ -111,7 +119,7 @@ def traced(V, lines, smear, axis_of, M, log):
             was.append(M[q]['r'] / r)
         new[q] = r
     beads = []
-    for (name, P, _), x in zip(lines, R):
+    for (name, P, *_), x in zip(lines, R):
         if x is None:
             continue
         D, s, y = x
@@ -124,7 +132,7 @@ def traced(V, lines, smear, axis_of, M, log):
                 beads.append((name, np.round(P[c, :3]).astype(int).tolist(), int(s[k[-1]] - s[k[0]]), round(float(np.median(y[k])), 1), round(float(D[c]), 1)))
     log('traced vessels read as a whole: %d of %d, %d segments; reading of the single segment / width there, pct 5/50/95' % (sum(x is not None for x in R), len(R), len(new)),
         np.percentile(was, [5, 50, 95]).round(2).tolist() if was else '-')
-    for (name, P, _), x in zip(lines, R):
+    for (name, P, *_), x in zip(lines, R):
         if x is not None:
             log('  %s: %d um long, %s um from start to end' % (name, len(P), ' '.join('%.1f' % d for d in x[0][np.linspace(0, len(P) - 1, 6).astype(int)])))
     log('  not read:', [n for (n, *_), x in zip(lines, R) if x is None])

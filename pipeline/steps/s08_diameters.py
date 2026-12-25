@@ -392,7 +392,7 @@ def run(case: Case, args=None):
         g = Geo.from_dict(load(case.w('geom.npz')))
         sn = SegNet.load(case.w('seg.npz'))
         net = load(case.w('net.npz'))
-        lines = list(zip(net['traced_name'].tolist(), net['traced'], net['traced_root'].tolist())) if 'traced' in net else []
+        lines = [(n, P, root, kind) for (n, root, kind), P in zip(net['traced_what'], net['traced'])] if 'traced' in net else []
         M = measure(V, Trunks(net.get('axis')), g, sn, log, lines)
         save(case.w('meas.npz'), dict(r=np.array([m['r'] for m in M]), n=np.array([m['n'] for m in M]), st=np.array([m['st'] for m in M]),
                                       inside=np.array([m['inside'] for m in M]), snr=np.array([m['snr'] for m in M])))

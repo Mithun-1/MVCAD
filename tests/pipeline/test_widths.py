@@ -29,7 +29,7 @@ class Widths(unittest.TestCase):
 
     def test_a_vessel_behind_makes_no_bead(self):
         V, P = self.vessel()
-        (D, s, y), = widths.read(V, [('V1', P, True)], 10.)
+        (D, s, y), = widths.read(V, [('V1', P, True, 'V')], 10.)
         self.assertTrue((np.diff(D) <= 1e-9).all())
         self.assertAlmostEqual(D[60] / 14, 1, delta=.1)
         self.assertAlmostEqual(D[20] / 14, 1, delta=.1)
@@ -37,15 +37,27 @@ class Widths(unittest.TestCase):
 
     def test_a_line_drawn_towards_the_surface(self):
         V, P = self.vessel(False)
-        (D, *_), = widths.read(V[:, ::-1], [('sV1', np.c_[P[:, :3], P[::-1, 3]], False)], 10.)
+        (D, *_), = widths.read(V[:, ::-1], [('sV1', np.c_[P[:, :3], P[::-1, 3]], False, 'V')], 10.)
         self.assertGreater(D[190], 1.3 * D[10])
+
+    def test_the_vessel_it_leaves_does_not_widen_its_start(self):
+        s = np.arange(10, 200, 3)
+        side = np.where(s < 20, 14., 7.) + np.random.default_rng(0).normal(0, .3, len(s))
+        D, _ = widths.profile(s, side, side, 200, True, 'A')
+        self.assertLess(D[0], 9)
+        self.assertLess(D[60], 7.5)
+
+    def test_an_artery_is_round(self):
+        s, side = np.arange(0, 200, 3), np.full(67, 15.)
+        self.assertLess(widths.profile(s, side, 2 * side, 200, True, 'A')[0].max(), 16.6)
+        self.assertGreater(widths.profile(s, side, 2 * side, 200, True, 'V')[0].min(), 20)
 
     def test_segments_on_the_line_take_its_width(self):
         V, P = self.vessel()
         parts = [P[:50, :3], P[50:70, :3], P[70:130, :3], P[130:, :3], np.c_[np.full(20, 35.), np.full(20, 100.), np.arange(25., 45)]]
         M = [dict(r=r) for r in (7., 13, 7, 4.5, 2)]
         log = []
-        new = widths.traced(V, [('V1', P, True)], 10., lambda q: parts[q], M, lambda *a: log.append(a))
+        new = widths.traced(V, [('V1', P, True, 'V')], 10., lambda q: parts[q], M, lambda *a: log.append(a))
         self.assertEqual(sorted(new), [0, 1, 2, 3])                            # not the branch
         self.assertLess(new[1], 7.8)
         self.assertGreater(new[2], new[3])

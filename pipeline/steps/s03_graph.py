@@ -110,7 +110,7 @@ def run(case: Case, args=None):
         d.update(axis=axis, exit_node=np.array(sorted(ex), np.int64), exit_face=[ex[n] for n in sorted(ex)], cuts=cuts or [np.zeros((0, 3))],
                  failed_edits=[[s, e] for s, e in failed])
         if lines:
-            d.update(traced=[P for _, P, _ in lines], traced_name=np.array([n for n, *_ in lines]), traced_root=np.array([r for *_, r in lines]))
+            d.update(traced=[x[1] for x in lines], traced_what=[[n, bool(r), t] for n, _, r, t in lines])
         save(case.w('net.npz'), d)
         # stage: the graph plus the removed dead ends, flagged
         ids = sorted(G.E)
