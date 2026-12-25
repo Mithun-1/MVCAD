@@ -259,11 +259,15 @@ where a wide vessel gets rings and second lines in its blur and capillaries that
 
 - Order: a vessel comes after the one it branches from. A path that starts inside an earlier vessel hangs on it, also when
   one of the two has no type; an artery (`"A"`) and a vein (`"V"`) are never joined. `type` may be `null`.
+- `"apart": ["V4"]` (optional): names of vessels in this file that this one is never joined to, whatever the types. For a
+  capillary that turns back in front of a wide vessel: trace the capillary there and keep it apart.
 - `path`: points on the middle line, µm, model frame, up to 20 µm apart. The step moves the line to the middle of the lumen.
   A path that ends within 8 µm of the image border is led on to it and becomes an opening.
 - What the graph has inside the lumen of such a vessel, or in its blur, is taken out. Side branches are hung on the new line at
   least 8 µm apart. A link that the image does not show goes, unless a vessel would end there. The log line
   "vessels drawn by hand" counts all of it.
+- A path that stops in the tissue, neither at the image border nor on another vessel, leaves a dead end after its last branch,
+  and the clean-up takes that piece out again. The log names these ("stop in the tissue"): lead the path on to the next junction.
 
 ## model/full/build_status.json
 

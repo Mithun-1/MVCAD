@@ -79,6 +79,21 @@ class TrunksTest(unittest.TestCase):
         end = min(G.N, key=lambda n: np.linalg.norm(np.asarray(G.N[n]) - (60, 120, 72)))
         self.assertEqual(G.deg(end), 1)
         self.assertIn(('A1', 'V1'), [tuple(sorted(x[:2])) for x in log[0][1]])
+        free = next(a[1] for a in log if 'stop in the tissue' in a[0])        # the reviewer hears of it
+        self.assertEqual([x[0] for x in free], ['A1'])
+        self.assertLess(np.abs(np.subtract(free[0][1], (60, 120, 72))).max(), 4)
+
+    def test_two_vessels_are_kept_apart(self):
+        self.N.update({10: (60, 120, 119), 11: (60, 120, 60)})
+        self.E = self.E[:4] + [(4, 11, line(self.N[4], self.N[11])), (11, 5, line(self.N[11], self.N[5]))] + self.E[5:]
+        self.E.append((11, 10, line(self.N[11], self.N[10])))
+        self.edt = np.maximum(self.edt, 3 - ndi.distance_transform_edt(~tube(line((60, 120, 60), (60, 120, 119)), .5)).astype(np.float32))
+        P = np.array([(60., 120, 119), (60, 120, 72)])
+        for apart, degree in ((), 2), (['V1'], 1):
+            G = trunks.draw(ng.Net(self.N, self.E), [dict(name='V1', type='V', P=self.trunk[2:-2]), dict(name='c', apart=apart, P=P)],
+                            self.edt, self.image, lambda *a: None)
+            end = min((n for n in G.N if G.deg(n)), key=lambda n: np.linalg.norm(np.asarray(G.N[n]) - (60, 120, 72)))
+            self.assertEqual(G.deg(end), degree)
 
     def test_the_file(self):
         class Shift:
@@ -86,9 +101,9 @@ class TrunksTest(unittest.TestCase):
                 return P - 1
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / 'trunks.json'
-            f.write_text(json.dumps(dict(frame='model', vessels=[dict(name='A1', type='A', path=[[1, 2, 3], [4, 5, 6]]), dict(name='x', path=[[1, 1, 1]])])))
+            f.write_text(json.dumps(dict(frame='model', vessels=[dict(name='A1', type='A', path=[[1, 2, 3], [4, 5, 6]], apart=['V4']), dict(name='x', path=[[1, 1, 1]])])))
             v = trunks.read(f, Shift())
-        self.assertEqual([x['name'] for x in v], ['A1'])
+        self.assertEqual([(x['name'], x['apart']) for x in v], [('A1', ['V4'])])
         self.assertEqual(v[0]['P'].tolist(), [[0, 1, 2], [3, 4, 5]])
 
 

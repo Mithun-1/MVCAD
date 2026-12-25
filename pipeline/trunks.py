@@ -9,7 +9,8 @@ middle line and says artery or vein in <case>/edits/trunks.json:
 
 in the order from the surface vessel to its branches. What the graph has inside the lumen of such a vessel is taken out, the
 path is drawn instead, and every vessel that leaves the lumen is hung on it. A path that starts inside an earlier vessel of
-the same type, or of one without a type, branches from it. An artery and a vein are never joined here.
+the same type, or of one without a type, branches from it. An artery and a vein are never joined here, and neither are two
+vessels when one of them names the other in "apart": a capillary that turns back in front of a wide vessel, for example.
 """
 from __future__ import annotations
 
@@ -41,6 +42,7 @@ DIM = .3, 40.       # brightness (0 tissue, 1 capillary) below which nothing is 
 SEEN = .2           # a link through the blur is real if its weakest place is so much brighter (1 = a capillary) than the usual blur there
 BLUR = .65          # only links that run along the depth at least so much (cosine) can be made of blur
 LINK = 35.          # um; up to this length a branch without a visible link goes when it ends on another vessel, which stays whole
+FREE = 10.          # um; the log names a drawn vessel that goes on so far after its last branch and stops in the tissue
 BORDER = 8.         # um: a path that ends so near to the image border goes on to it and is an opening there
 RIM = 40.           # um; a branch this short from the last part of such a vessel to the same face is a second opening of the vessel itself
 ROOM = 8.           # um between two branches on the same side of a vessel: two capillaries and the 3 um between walls that step 09 needs
@@ -52,7 +54,8 @@ def read(path, frame):
     d = json.loads(path.read_text(encoding='utf-8'))
     if d.get('frame', 'model') != 'model':
         raise ValueError(f'{path}: frame must be model')
-    return [dict(name=str(v['name']), type=v.get('type'), P=frame.to_vol(np.array(v['path'], float))) for v in d['vessels'] if len(v['path']) > 1]
+    return [dict(name=str(v['name']), type=v.get('type'), apart=[str(n) for n in v.get('apart', ())], P=frame.to_vol(np.array(v['path'], float)))
+            for v in d['vessels'] if len(v['path']) > 1]
 
 
 class Lumen:
@@ -404,13 +407,18 @@ def _spread(s, hang, lo, hi, room):
 
 def draw(G, vessels, edt, image=None, log=print):
     """take out of G what lies inside the lumens of the vessels, draw their paths, hang the branches on them -> new graph.
-    vessels: [{name, type, P}], paths in the volume frame. With the image also what is only their blur goes: lines that follow it,
-    and links through it to capillaries that pass in front of or behind a vessel. The new graph has .axis like wide.retrace and
-    .drawn, the nodes where a vessel reaches the image border"""
+    vessels: [{name, type, apart, P}], paths in the volume frame, type and apart optional. With the image also what is only their
+    blur goes: lines that follow it, and links through it to capillaries that pass in front of or behind a vessel. The new graph
+    has .axis like wide.retrace and .drawn, the nodes where a vessel reaches the image border"""
     light = Light(G, edt, image) if image is not None else None
     paths = [_to_border(np.asarray(v['P'], float), edt.shape) for v in vessels]
     L = [Lumen(P, edt, image) for P, _ in paths]
     kind = [v.get('type') for v in vessels]
+    name = [v['name'] for v in vessels]
+
+    def never(a, b):
+        """an artery and a vein, or two vessels that the reviewer keeps apart"""
+        return {kind[a], kind[b]} == {'A', 'V'} or name[a] in vessels[b].get('apart', ()) or name[b] in vessels[a].get('apart', ())
     ids = list(G.E)
     pts = np.vstack([G.E[e][2] for e in ids])
     at = np.r_[0, np.cumsum([len(G.E[e][2]) for e in ids])]
@@ -447,7 +455,7 @@ def draw(G, vessels, edt, image=None, log=print):
             Q = s.P if side == 0 else s.P[::-1]
             to = None
             for h in range(k):
-                if {kind[h], kind[k]} == {'A', 'V'}:
+                if never(h, k):
                     continue
                 d, i = L[h].depth(Q)
                 m = int(np.argmax(d > 1)) if (d > 1).any() else len(Q)
@@ -515,8 +523,8 @@ def draw(G, vessels, edt, image=None, log=print):
                 elif long < TOUCH:
                     touch.setdefault(tuple(sorted((ca, cb))), []).append(P[(i + j) // 2])
                     continue
-                elif {kind[ca], kind[cb]} == {'A', 'V'} and long < AV:
-                    crossings.append((vessels[ca]['name'], vessels[cb]['name'], np.round(P[(i + j) // 2], 1).tolist()))
+                elif never(ca, cb) and long < AV:
+                    crossings.append((name[ca], name[cb], np.round(P[(i + j) // 2], 1).tolist()))
                     continue
             elif long < SPUR and G.deg(far) == 1 and min(ng.faces(G.N[far]).values()) > 4:
                 continue
@@ -565,7 +573,7 @@ def draw(G, vessels, edt, image=None, log=print):
         both = runs[r][1 - side] is None               # the other end is in a lumen, too
         ok = (r, 1 - side) not in taken and (not both or any(loose[m][0] == r and m != k for m in weak))
         if not (ok and plen(Q) < LINK and let_go(r)):
-            hazy.append((vessels[c]['name'], np.round(Q[0 if side == 0 else -1], 1).tolist(), round(plen(Q)), round(seen[k], 2)))
+            hazy.append((name[c], np.round(Q[0 if side == 0 else -1], 1).tolist(), round(plen(Q)), round(seen[k], 2)))
     for x, y in past:                                  # they go on in one another, at a new node half-way
         q = (_end(runs, x)[0] + _end(runs, y)[0]) / 2
         N[fresh] = q
@@ -595,8 +603,8 @@ def draw(G, vessels, edt, image=None, log=print):
     for (k, h), at_ in touch.items():
         if (k, h) in done or k in dead or h in dead:
             continue
-        if {kind[k], kind[h]} == {'A', 'V'}:
-            crossings.append((vessels[k]['name'], vessels[h]['name'], np.round(at_[0], 1).tolist()))
+        if never(k, h):
+            crossings.append((name[k], name[h], np.round(at_[0], 1).tolist()))
             continue
         ends = []
         for a, b in ((k, h), (h, k)):                  # an end of a at the side of b
@@ -606,7 +614,7 @@ def draw(G, vessels, edt, image=None, log=print):
                     ends.append((min(np.linalg.norm(L[a].P[i] - q) for q in at_), a, i, b, j))
         d, a, i, b, j = min(ends, default=(np.inf,) * 5)
         if d > END:
-            beside.append((vessels[k]['name'], vessels[h]['name'], np.round(at_[0], 1).tolist()))
+            beside.append((name[k], name[h], np.round(at_[0], 1).tolist()))
             continue
         P = np.vstack([L[a].P[i], L[b].P[j]])
         E.append((node(a, i), node(b, j), resample(P, 1.) if plen(P) > 1e-6 else P))
@@ -628,10 +636,22 @@ def draw(G, vessels, edt, image=None, log=print):
     H.drawn = sorted(joins[k][span[k][x]] for k, x in border)
     H.axis = _axis(getattr(G, 'axis', None), L, [None if k in dead else span[k] for k in range(len(L))], edt)
     log('vessels drawn by hand: %d, %.2f mm; %.2f mm of old lines in their lumens taken out; %d branches hung on them; %d + %d vessels pass by; false links dropped: %d dim, %d through the blur, %d such kept '
-        '(a vessel would end there); %d loops kept; %d joined end to side; artery and vein parted at %d places' % (
+        '(a vessel would end there); %d loops kept; %d joined end to side; artery and vein, or vessels to keep apart, parted at %d places' % (
             len(L), mm / 1000, gone / 1000, hung, kept, len(past), dim, len(drop) - dim, len(hazy), loops, len(done) + joined, len(crossings)), crossings)
     log('  touch side by side, left apart:', beside)
     log('  branches kept without a visible link (vessel, place z y x in the volume, length, contrast):', hazy)
+    free = []                                          # drawn vessels that stop in the tissue, with the piece after their last branch
+    for k, s in enumerate(L):
+        for x in (0, 1):
+            if k in dead or (k, x) in border or (k, x) in led or H.deg(joins[k][span[k][x]]) > 1:
+                continue
+            i = span[k][x]
+            rest = min((abs(j - i) for j in joins[k] if j != i), default=0)
+            if rest > FREE:
+                free.append((name[k], np.round(s.P[i], 1).tolist(), rest))
+    log('  drawn vessels that stop in the tissue: that piece goes as a dead end unless the path is led on (vessel, place z y x, length):', free)
+    if dead:
+        log('  not drawn, inside the lumen of an earlier vessel:', [name[k] for k in dead])
     return H
 
 
