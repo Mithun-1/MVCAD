@@ -1,0 +1,45 @@
+{
+ "sample": "20191212_UC_U504_C57J_FITC-fill_M_p67_optical",
+ "channel": 2,
+ "source": "https://download.brainimagelibrary.org/82/0a/820aec4a2b25b348/20191212_UC_U504_C57J_FITC-fill_M_p67_optical/ch2/Z{n}_ch02.tif",
+ "raw": "STPT, 1 x 1 um pixels (col = x, row = y down), 5 um between slices; zum = (slice - 1550) * 5",
+ "region": "Box B: left dorsolateral somatosensory cortex, next to the SSp1 trial box; approved by Mithun 2026-12-23",
+ "image_um": 980,
+ "domain_um": 1000,
+ "origin_image_top_centre_col_row_zum": [
+  2485.628,
+  1935.353,
+  11.87
+ ],
+ "ex": [
+  0.839879,
+  -0.542774,
+  0.0
+ ],
+ "ey_depth": [
+  0.528986,
+  0.818542,
+  -0.223969
+ ],
+ "ez": [
+  0.121565,
+  0.188107,
+  0.974596
+ ],
+ "stack_map": "stack[s,r,c] = raw at P = O + ex*(c+0.5-490) + ey*(r+0.5) + ez*(s+0.5-490); slice = 1550 + P.zum/5",
+ "pia": "fitted plane tilts 12.9 deg rostro-caudally and 1.7 deg in the slice; the image top is 20 um above the highest pia point",
+ "raw_bbox": {
+  "cols": [
+   2005,
+   3485
+  ],
+  "rows": [
+   1567,
+   3106
+  ],
+  "slices": [
+   1410,
+   1651
+  ]
+ }
+}

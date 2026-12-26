@@ -30,6 +30,7 @@ from it. Nothing else is shared, so any agent in any language can take part by r
     board.json          what the agent is doing now, shown in the viewer
   edits/                corrections by the agent and by the human (NN_human.json, diameters.json), read by the
                         pipeline (docs/HOW_TO_BUILD_GEOMETRY.md)
+    diving.json         the diving vessels, for the viewer
   work/                 the pipeline's own files
   model/
     <name>.mvcad        project the full build uses
@@ -140,6 +141,19 @@ The left view shows these, in green unless an item sets its own `color`. Surface
 Keep them light (a few hundred thousand
 triangles); they are for looking, not for measuring.
 
+### reference/<id>/tiles.json (big stacks)
+
+At about 1 mm³ a whole-box surface within that budget loses the capillaries, so step 01 also writes the full-detail
+surface in tiles (`mc.write_mask_tiles`): item `{ "id": "mask_tiles", "kind": "tiles", "file": "mask_tiles/tiles.json" }`.
+
+```json
+{ "tile_voxels": 124, "block_voxels": 2, "overview": "mask_surface", "max_slab_um": 150, "max_triangles": 6000000,
+  "triangles": 17500000, "tiles": [ { "file": "t_0_0_0.glb", "min": [10, 10, 886], "max": [134, 134, 1010], "triangles": 31000 } ] }
+```
+
+The viewer loads tiles only while the Section view is on with a slab at most `max_slab_um` thick: the tiles the slab
+cuts, nearest the view centre first, up to `max_triangles`. Meanwhile it hides the `overview` item.
+
 ### reference/stack/stack.json
 
 ```json
@@ -150,6 +164,7 @@ triangles); they are for looking, not for measuring.
 
 One 8-bit gray PNG per slice, `count` of them, all `width` x `height`. The viewer's slice slider uses these.
 `threshold` (optional, 0-255, default 128) is the gray value where vessel starts in the viewer's *Binary* slice.
+`mask_files` (optional) lists one black and white PNG per slice with the real vessel mask; *Binary* then shows those.
 
 ## views/<id>.json
 
@@ -232,6 +247,75 @@ Written by `tools/slice_review.py`: the agent's decision on each vessel after lo
 `{ "text": "Rebuilding from step 03. About 8 minutes.", "updated": "ISO time" }`. The agent's message board: one short text
 (at most 200 characters) about what it is doing now, written with `node mvcad.mjs say <case> "text"`. The viewer shows it
 below Section view with its age. An empty text clears it.
+
+## edits/diving.json
+
+The diving vessels: the penetrating arterioles and ascending venules that run down from the brain surface. Written by the
+agent, optional. The viewer shows them with *Color* set to *Diving vessels (others faded)*; the pipeline does not use it.
+
+```json
+{ "frame": "model", "note": "free text", "vessels": [
+  { "name": "A1", "type": "A", "path": [[120, 80, 500], [121, 82, 488], [121, 85, 470]], "why": "leaves the pial arteriole" },
+  { "name": "V1", "type": "V", "path": [[210, 95, 498], [208, 96, 480]], "why": "drains into the pial vein" }
+] }
+```
+
+- `name`: short, drawn at the top end of the vessel. `why`: the evidence in a few words, shown for a clicked vessel.
+- `type`: `"A"` arteriole, `"V"` venule, or `null` when it is not decided yet.
+- `path`: points on the middle line of the vessel from the surface down, µm, in the model frame. Points up to 20 µm apart
+  follow the bends; at 30 µm a few short pieces can be missed.
+- Vessels are given by position because segment ids change at every rebuild. A segment belongs to a vessel when at least
+  70 % of its length lies near the path (within 5 µm, or 0.6 of its diameter if that is more) and runs along it, or when
+  it closes a gap between two such pieces. Branches that only start there stay out. The legend names the vessels that
+  are not found.
+
+## edits/trunks.json
+
+Middle lines of wide vessels that a reviewer traced in the images, from the surface vessels to the ones that dive from them.
+Optional; read by step 03 after all `NN_*.json` edits (`pipeline/trunks.py`). Useful for stacks that are blurred along depth,
+where a wide vessel gets rings and second lines in its blur and capillaries that only pass behind it are wired to it.
+
+```json
+{ "frame": "model", "vessels": [
+  { "name": "sV2", "type": "V", "path": [[986, 96, 898], [975, 77, 903], [960, 60, 905]] },
+  { "name": "V3", "type": "V", "path": [[984, 96, 898], [984, 105, 893], [978, 119, 884]] }
+] }
+```
+
+- Order: a vessel comes after the one it branches from. A path that starts inside an earlier vessel hangs on it, also when
+  one of the two has no type; an artery (`"A"`) and a vein (`"V"`) are never joined. `type` may be `null`.
+- `"apart": ["V4"]` (optional): names of vessels in this file that this one is never joined to, whatever the types. For a
+  capillary that turns back in front of a wide vessel: trace the capillary there and keep it apart.
+- `path`: points on the middle line, µm, model frame, up to 20 µm apart. The step moves the line to the middle of the lumen.
+  A path that ends within 8 µm of the image border is led on to it and becomes an opening.
+- What the graph has inside the lumen of such a vessel, or in its blur, is taken out. Side branches are hung on the new line at
+  least 8 µm apart. A link that the image does not show goes, unless a vessel would end there. The log line
+  "vessels drawn by hand" counts all of it.
+- Step 08 reads the width of such a vessel along its whole line (`pipeline/widths.py`): from the first point of the path to the last
+  it only gets narrower, so draw a path from the surface outwards. A path that starts at no other vessel may also run the other
+  way. The log lists every vessel with its widths, and the places where the image shows it wider farther out ("LOOK"). An entry in
+  `edits/diameters.json` still wins on its one segment; do not put one on a traced vessel unless the human asks for it.
+- A path that stops in the tissue, neither at the image border nor on another vessel, leaves a dead end after its last branch,
+  and the clean-up takes that piece out again. The log names these ("stop in the tissue"): lead the path on to the next junction.
+
+## edits/widen.json
+
+Makes arterioles and venules wider than the image shows them, for tissue that shrank or lost its blood pressure before it was imaged.
+Only when the human asks for it; say in `why` what was asked and which published widths were aimed at. Optional; the last thing
+step 08 does with the diameters, after `edits/diameters.json`.
+
+```json
+{ "why": "...", "curve": { "A": [[0, 0], [8, 15.86]], "V": [[0, 0], [8, 13.73], [12, 20.93]] }, "from_um": 6.5, "same": 0.7 }
+```
+
+- `curve`: per `type` of `edits/trunks.json`, points [imaged diameter, new diameter] in µm, with straight lines between them; beyond
+  the last point a vessel gains as many µm as there. Let the line rise everywhere, so that a vessel that narrows on its way
+  down still does.
+- `from_um`, `same` (optional): a vessel that is not in `trunks.json` is widened too where it carries such a vessel on: it meets it and is
+  at least `from_um` µm and `same` times as wide in the image, and leads on to another such vessel or an opening. Side branches,
+  capillaries and wide pieces that end among capillaries stay as they are.
+- Afterwards run steps 09 to 12 in full, or `s09_centerlines CASE --mend` and 10 to 12 to keep the shapes that the vessels have:
+  the vessels beside a wider one move out of its way.
 
 ## model/full/build_status.json
 

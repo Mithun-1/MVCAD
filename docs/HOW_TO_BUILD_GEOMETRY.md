@@ -19,7 +19,7 @@ geometry folder in place: copy a file out.
 These apply to every network unless Mithun says otherwise.
 
 1. A vessel keeps one constant diameter between junctions. Diameter changes only at a split or a merge, with a smooth transition.
-2. Flow runs A5 to A1, then capillary, then V1 to V5: arterial inflow, splits at bifurcations down to the capillaries, then merge after merge into the venules. A path that splits, merges and splits again is usually a sign that two vessels crossing over each other were joined by mistake. Check every such place against the image (see [Crossings](#crossings-vessels-that-pass-over-each-other)).
+2. Flow runs A5 to A1, then capillary, then V1 to V5: arterial inflow, splits at bifurcations down to the capillaries, then merge after merge into the venules. A path that splits, merges and splits again is a hint to check the image there, not a proof of a false connection: 6 to 11% of the capillaries in published networks do it. Two vessels that crossed over each other may have been joined by mistake, so compare such places with the image (see [Crossings](#crossings-vessels-that-pass-over-each-other)).
 3. Question large diameter changes. They can be image artifacts, so a raw-stack reading is a reference and not the truth.
 4. Junctions are rounded by the geometry engine, nominally to a 3 µm radius.
 5. Every boundary vessel ends flush with a box face. The box may extend about 10 µm past the image to allow this.
@@ -183,6 +183,15 @@ bumps on retina no. 2) and thinned, so one lumen gives one path. Thinning can de
 of constant cross-section; step 02 checks that every thick part of the mask lies near the skeleton and retries
 when it does not (stat `lost_mask_parts`).
 
+In a raw stack, step 03 first traces every vessel over about 7 µm across again, as one line in the middle of its lumen:
+the thinned mask leaves a ladder of parallel lines in wide or flat veins, and each would become a tube of its own
+(`pipeline/wide.py`). Step 04 takes one link out of every small loop without a hole (`pipeline/loops.py`).
+
+Step 03 then joins loose ends across short gaps (a dim stretch, or a break from the thinning) when the
+image shows vessel all the way: up to 20 µm ahead (35 µm for long vessels), signal at least 5 times the tissue noise on the whole path, and a
+vessel crest, not just the glow of a big vessel. Without it one small gap takes out the whole capillary behind it.
+Skip it with `--no-bridge`; the paths are in `work/joins.npz`.
+
 Step 03 merges duplicate junctions, removes dead ends, assigns open ends to faces and drops pieces with fewer than
 two openings or under 60 µm. A dead end carries no flow, so it must connect, leave through a face, or go: the
 stage shows every removed dead end flagged, so the reviewer can say which ones were real vessels that need a
@@ -277,6 +286,8 @@ Step 07 finds these shapes, each of two straight vessels at different depths:
     the same junction, because that makes a closed loop. With an odd count, one end stays as a real branch on the
     nearest line. Clusters of more than 10 arms are refused: look at those by eye.
 - A straight line is two vessels whose directions, measured 3 to 10 µm out, are within about 45° of opposite.
+- Small branches of a vessel over 12 µm wide start at its wall, not at its axis. The audit leaves branches that share a
+  place on the axis of such a vessel alone, and lists the places where two of them line up past its side (look by eye).
 - Depth is the least certain direction. A + junction or a blob is treated as a crossing even when both vessels seem
   to sit at the same depth (rule 11).
 - Parting a vessel must not leave a dead end. Compare the dead ends of step 03 before and after.
@@ -326,6 +337,10 @@ The diameter fit needs flow directions, so it needs a first 1D flow, which needs
   long and how steady it is, arteries never widening at a split and veins never narrowing at a merge, parent³ ≈ sum
   of children³. The smallest diameter allowed is 3.2 µm for capillaries and 4 µm for arteries and veins. The stage
   flags segments where the fit and the image differ by more than 30%: look at each (rule 3).
+  A width read from one side makes every vessel too thin that is deeper than wide: surface veins, pressed flat to
+  100 × 15 µm, and many diving vessels. So vessels over about 5 µm get the diameter of the circle with the area of their
+  whole cross-section, without the smear along the depth of the stack (step 08, `pipeline/lumen.py`).
+  A wide vessel that stops where two sections of the block do not line up is joined to the one that it faces (step 03).
 - **Check the diameters against the raw stack.** `python tools/diameters.py CASE --stack TIFFS [--stage 12_model]`
   cuts the raw slices square to every segment, reads the lumen at half brightness, takes off the smear along depth
   (read from the capillaries that run within a slice) and prints model / image ratios by kind (diving, level, depth)
@@ -343,11 +358,18 @@ cuts bends a little short. The smoothing starts at 1.3 µm and widens the gap on
 push from the start folded a tight loop. On an InVivo1 rebuild this took the places under 3 µm from 88 to 1, with
 the same Euler number and the tightest bend at 1.65.
 
+The engine keeps a wide vessel wide for a stretch past the junction where it narrows (up to 9 times the step in radius), so a
+kink there folds the wall even when the thin vessel alone could take it. Steps 09 and 10 use that radius. What lies inside
+the trunk a branch starts in does not count. Cusps that are left are redrawn as an even bend (log: `kinks left by the
+smoothing`), a short piece whose width steps too steeply for the wall takes a width nearer to its neighbour's (log: `short
+pieces`), and a loop whose sides stay closer than 3 µm loses one link. Wide vessels hold their place in the image; the
+small ones beside them give way.
+
 Step 10 then checks:
 
 - **Bends.** Fix every bend whose radius is under 1.3 times the vessel radius.
 - **Loops.** Decide on every loop with a hole under 3.5 µm: either drop the link, if the image shows two walls
-  touching (`edits/drop_links.json`, then rerun 09), or keep it and lower the rounding there
+  touching (`edits/drop_links.json`, then rerun 09; `--mend` is enough), or keep it and lower the rounding there
   (`edits/roundings.json`, read by step 12). Name each link by both ends and its length, so that the entry cannot hit
   another vessel after a rebuild: `{"frame": "model", "links": [{"ends": [[x, y, z], [x, y, z]], "length_um": 9.5}]}`.
   Step 09 cuts the link whose ends both lie within 4 µm and whose length is within 20 % (or 3 µm). An old entry with
@@ -482,6 +504,9 @@ on the flag. For each one:
    | A wrong box or mesh size | That is the human's to set, in the Domain panel. Say so in the answer |
 
    Put the flag's id in the edit's `why`. The position is in the model frame, so it goes into the edit as it is.
+   A tight bend, two vessels closer than 3 µm, a new entry in `drop_links.json` or a changed diameter in a finished network does not need the
+   whole step 09: `python -m pipeline.steps.s09_centerlines CASE --mend` smooths only the places that step 10 lists (`--mend-at places.json`
+   adds more) and leaves the rest as it is. Then steps 10 to 12.
 3. **Rebuild** from the step that reads the change (graph edits: 03; labels: 05; `drop_links`: 09; `roundings`: 12), to 12:
    `python pipeline/run.py CASE --from 03`. Read the log: an edit that found nothing to act on is listed in
    `failed_edits`. Check that no dead end or new piece appeared.

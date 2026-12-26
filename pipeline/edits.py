@@ -17,7 +17,8 @@ Edit kinds (points are [a, b, c] in the file's frame; distances in um):
   {"op":"dissolve","at":P,"r":8,"lmax":11}        + junction or blob: take out the short links inside and pair
                                                   the vessel ends into straight through-lines
   {"op":"trace","pts":[P,...]}                    follow the bright path through the points; ends within 8 um
-                                                  (or 1.3 vessel radii) of the network join it
+                                                  (or 1.3 vessel radii) of the network join it, or within
+                                                  15 um when nothing else has met the end after all edits
   {"op":"line","pts":[P,...]}                     the same with straight lines
 Any edit may carry "why": free text. Ported from cfd_model/scripts/edits.py (InVivo1, Dec 2026).
 """
@@ -132,25 +133,48 @@ def nearest_two(G, p, skip=()):
 
 
 def nearest(G, p):
-    best = (1e9, None, None)
-    for e, (a, b, P) in G.E.items():
-        d = np.linalg.norm(P - p, axis=1)
+    """(distance, edge, point on it) nearest to p; of equal ones the first edge. Only edges whose box is near enough are looked at"""
+    if not G.E:
+        return 1e9, None, None
+    seen = G.__dict__.setdefault('boxes', {})                # edge -> its points, their box
+    box = []
+    for e, (_, _, P) in G.E.items():
+        b = seen.get(e)
+        if b is None or b[0] is not P:
+            seen[e] = b = P, (*P.min(0).tolist(), *P.max(0).tolist())
+        box.append(b[1])
+    box = np.array(box)
+    least = np.linalg.norm(np.maximum(np.maximum(box[:, :3] - p, p - box[:, 3:]), 0), axis=1)
+    ids, best = list(G.E), (1e9, None, None)
+    for k in np.argsort(least, kind='stable').tolist():
+        if least[k] > best[0]:
+            break
+        d = np.linalg.norm(G.E[ids[k]][2] - p, axis=1)
         i = int(d.argmin())
-        if d[i] < best[0]:
-            best = (d[i], e, i)
-    return best
+        if d[i] < best[0] or (d[i] == best[0] and k < best[1]):
+            best = d[i], k, i
+    return best[0], ids[best[1]], best[2]
 
 
 def attach(G, p, edt):
-    """node id at p: an existing node, a new node splitting the nearest vessel, or a new free node"""
+    """node id at p: an existing node, a new node splitting the nearest vessel, or a new free node. At the border of the image a
+    vessel that is drawn up to it leaves there: it goes on from a free end but does not join a vessel that passes by"""
     SHAPE = ng.SHAPE
-    p = np.array(p, float)
+    p = np.clip(np.array(p, float), 0, np.array(SHAPE) - 1)      # the model box reaches a little past the image
     d, e, i = nearest(G, p)
     tol = max(8., 1.3 * float(edt[tuple(np.clip(np.round(p).astype(int), 0, SHAPE - 1))]))
     new = max(G.N) + 1
-    if d > tol:
+    passing = i is not None and d > 3 and min(ng.faces(p).values()) <= 4 and not any(
+        G.deg(n) == 1 and np.linalg.norm(G.N[n] - p) <= tol for n in G.E[e][:2])
+    if d > tol or passing:
         G.N[new] = p
         return new, p
+    return _split(G, e, i)
+
+
+def _split(G, e, i):
+    """(node, place) at point i of edge e: one of its ends when that is within 4 um, else a new node"""
+    new = max(G.N) + 1
     a, b, P = G.E[e]
     s = plen(P[:i + 1])
     L = plen(P)
@@ -166,6 +190,35 @@ def attach(G, p, edt):
     G.adj[new] = [e, k]
     G.adj[b] = [k if x == e else x for x in G.adj[b]] if a != b else G.adj[b]
     return new, q
+
+
+def join_loose(G, ends, log=print, reach=15.):
+    """nodes where a traced vessel still ends in the tissue after all edits: join them to the nearest other line within reach.
+    A reviewer reads the points off the smooth model, whose lines lie up to 10 um from those of the graph"""
+    n, left = 0, []
+    for k in ends:
+        if k not in G.N or G.deg(k) != 1 or min(ng.faces(G.N[k]).values()) < 8:
+            continue
+        own = G.adj[k][0]
+        best = (reach, None, None)
+        for e, (a, b, P) in G.E.items():
+            if e != own:
+                d = np.linalg.norm(P - G.N[k], axis=1)
+                if d.min() < best[0]:
+                    best = (float(d.min()), e, int(d.argmin()))
+        if best[1] is None:
+            left.append(np.round(G.N[k], 1).tolist())
+            continue
+        m, q = _split(G, *best[1:])
+        a, b, P = G.E[own]
+        step = resample(np.array([G.N[k], q]), 1.)[1:]
+        G.E[own] = [m if a == k else a, m if b == k else b, np.vstack([step[::-1], P]) if a == k else np.vstack([P, step])]
+        del G.N[k]
+        G.reindex()
+        n += 1
+    if n or left:
+        log('ends of traced vessels joined to a line up to %.0f um away: %d; still loose (volume um):' % (reach, n), left)
+    return n
 
 
 def _move_end(G, e, n, new_id, q):
@@ -208,30 +261,36 @@ def pairings(xs):
                 yield p, [a]
 
 
-def dissolve(G, E, log):
+def dissolve(G, E, log, auto=False):
     """a blob or + junction: the vessels that meet there pass over or under each other. Take out the short links inside,
-    pair the outer vessels into straight through-lines, and leave at most one real junction (odd count)"""
+    pair the outer vessels into straight through-lines, and leave at most one real junction (odd count). auto: an edit of the
+    audit, which must not part the two halves of a wide vessel"""
     SHAPE = ng.SHAPE
     at = np.array(E['at'], float)
     r = E.get('r', 8.)
     lmax = E.get('lmax', 11.)
-    J = [k for k in G.N if G.deg(k) >= 3 and np.linalg.norm(G.N[k] - at) < r]
+    for grown in (1., 1.4, 1.9):   # the audit saw the graph after step 04, where the links are shorter than here
+        J = _junctions(G, at, r * grown)
+        if not J:
+            continue
+        c = {min(J, key=lambda k: np.linalg.norm(G.N[k] - at))}
+        grow = True
+        while grow:
+            grow = False
+            for n in list(c):
+                for e in G.adj[n]:
+                    a, b, P = G.E[e]
+                    o = b if a == n else a
+                    if o not in c and o in J and plen(P) < lmax * grown:
+                        c.add(o)
+                        grow = True
+        inner = sorted({e for n in c for e in G.adj[n] if G.E[e][0] in c and G.E[e][1] in c and plen(G.E[e][2]) < lmax * grown})
+        arms = [(e, n) for n in c for e in G.adj[n] if e not in inner]
+        if len(arms) >= 4:
+            break
     if not J:
         log('  dissolve: no junction near', E['at'])
         return False
-    c = {min(J, key=lambda k: np.linalg.norm(G.N[k] - at))}
-    grow = True
-    while grow:
-        grow = False
-        for n in list(c):
-            for e in G.adj[n]:
-                a, b, P = G.E[e]
-                o = b if a == n else a
-                if o not in c and o in J and plen(P) < lmax:
-                    c.add(o)
-                    grow = True
-    inner = [e for e in G.E if G.E[e][0] in c and G.E[e][1] in c and plen(G.E[e][2]) < lmax]
-    arms = [(e, n) for n in c for e in G.adj[n] if e not in inner]
     if len({e for e, _ in arms}) != len(arms) or len(arms) < 4:
         log('  dissolve: odd cluster at', E['at'], len(arms))
         return False
@@ -262,6 +321,11 @@ def dissolve(G, E, log):
         o = tuple(x for x in qs if x not in m)
         p = [m, o]
         l = []
+    if auto:
+        big = {e for e, n in arms if _width(G, e, n) >= WIDE}
+        if len(big) == 2 and not any({a, b} == big for a, b in p):
+            log('  dissolve: would part a wide vessel, left alone', np.round(E['at'], 1).tolist())
+            return False
     for e in inner:
         G.E.pop(e)
     nodes = []
@@ -283,14 +347,62 @@ def dissolve(G, E, log):
     return True
 
 
+WIDE = 7.             # um; the audit takes apart no junction of three vessels as wide as this, and never parts two
+
+
+def _width(G, e, n=None):
+    """diameter by wall distance of edge e: along all of it, or 20 to 40 um from its end n (the start of a branch lies in its trunk)"""
+    a, _, P = G.E[e]
+    if n is not None:
+        P = P if a == n else P[::-1]
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]
+        k = (s >= min(20, .5 * s[-1])) & (s <= 40)
+        P = P[k] if k.any() else P
+    return 2 * float(np.median(_EDT[tuple(np.clip(np.round(P), 0, ng.SHAPE - 1).astype(int).T)]))
+
+
+def _wide_junction(G, E):
+    """would the audit's edit E part vessels where three or more wide ones meet, or cut a wide one? Capillaries cross by chance,
+    but large veins that lie in one lumen join there, and parting them leaves a whole vein without an end"""
+    if E['op'] == 'cut':
+        e = _nearest_link(G, E['ends'])[1]
+        if _width(G, e) < WIDE:
+            return False
+        # a short bridge from a wide vessel to a thin one that crosses over or under it lies in the wide lumen and reads
+        # wide; it may go when all the other vessels at one of its ends are thin. A stretch of a wide vessel has wide ones at both
+        for n in G.E[e][:2]:
+            arms = [f for f in set(G.adj[n]) if f != e]
+            if arms and all(_width(G, f, n) < WIDE for f in arms):
+                return False
+        return True
+    if E['op'] not in ('dissolve', 'uncross'):
+        return False
+    at = np.mean(E['ends'], 0) if 'ends' in E else np.array(E['at'], float)
+    c = _junctions(G, at, E.get('r', 8.))
+    arms = [(e, n) for n in c for e in set(G.adj[n]) if not (G.E[e][0] in c and G.E[e][1] in c)]
+    return sum(_width(G, e, n) >= WIDE for e, n in arms) >= 3
+
+
+def _nodes(G, p):
+    """(ids of all nodes, their distances to p)"""
+    ids = list(G.N)
+    return ids, np.linalg.norm(np.array(list(G.N.values())) - p, axis=1)
+
+
+def _junctions(G, p, r):
+    ids, d = _nodes(G, p)
+    return [ids[k] for k in np.nonzero(d < r)[0] if G.deg(ids[k]) >= 3]
+
+
 def _nearest_link(G, ends):
     pa, pb = np.array(ends, float)
-    best = (1e9, None)
-    for e, (a, b, P) in G.E.items():
-        d = min(np.linalg.norm(G.N[a] - pa) + np.linalg.norm(G.N[b] - pb), np.linalg.norm(G.N[a] - pb) + np.linalg.norm(G.N[b] - pa))
-        if d < best[0]:
-            best = (d, e)
-    return best
+    ids, da = _nodes(G, pa)
+    db = _nodes(G, pb)[1]
+    row = dict(zip(ids, range(len(ids))))
+    a, b = np.array([(row[a], row[b]) for a, b, _ in G.E.values()]).T
+    d = np.minimum(da[a] + db[b], da[b] + db[a])
+    k = int(d.argmin())
+    return float(d[k]), list(G.E)[k]
 
 
 def _whole(G, e):
@@ -308,8 +420,26 @@ def _whole(G, e):
     return chain
 
 
-def _part(G, nn, E):
-    """move the two vessels nearest E['keep'] off node nn onto a new node shifted by E['shift']"""
+def _ring(G, n):
+    """does the vessel that runs through the 2-way node n come back to the junction it left?"""
+    ends = []
+    for e in G.adj[n][:2]:
+        at = n
+        while True:
+            a, b, _ = G.E[e]
+            at = b if a == at else a
+            if at == n:
+                return True
+            if G.deg(at) != 2:
+                break
+            e = next(k for k in G.adj[at] if k != e) if len(set(G.adj[at])) > 1 else e
+        ends.append(at)
+    return len(ends) == 2 and ends[0] == ends[1]
+
+
+def _part(G, nn, E, auto=False):
+    """move the two vessels nearest E['keep'] off node nn onto a new node shifted by E['shift']. auto: an edit of the audit,
+    which must not close a vessel into a ring that hangs on one junction: nothing flows there"""
     SHAPE = ng.SHAPE
     es = list(set(G.adj[nn]))
     pick = [min(es, key=lambda e: np.linalg.norm(G.E[e][2] - np.array(p, float), axis=1).min()) for p in E['keep']]
@@ -318,12 +448,18 @@ def _part(G, nn, E):
     k = max(G.N) + 1
     q = np.clip(G.N[nn] + E['shift'], 0, SHAPE - 1)
     G.N[k] = q
+    was = {e: G.E[e] for e in pick}
     for e in pick:
         a, b, P = G.E[e]
         P = P.copy()
         P[0 if a == nn else -1] = q
         G.E[e] = [k if a == nn else a, k if a != nn else b, P]
     G.reindex()
+    if auto and any(G.deg(n) == 2 and _ring(G, n) for n in (k, nn)):
+        G.E.update(was)
+        del G.N[k]
+        G.reindex()
+        return False
     return True
 
 
@@ -334,12 +470,15 @@ def apply(G, edits, edt, image_vol, log=print):
     if _IMAGE is not image_vol:
         _IMAGE, _S = image_vol, None
     n = 0
-    failed = []
+    failed, traced = [], []
     for src, E in edits:
         try:
             op = E['op']
             ok = True
-            if op == 'delete':
+            if '_audit' in src and _wide_junction(G, E):
+                log('  %s: wide vessels meet here, left alone' % op, np.round(E.get('at', E.get('ends')), 1).tolist(), src)
+                ok = False
+            elif op == 'delete':
                 d, e, _ = nearest(G, np.array(E['at'], float))
                 rival = None
                 if d <= 10 and not E.get('force'):
@@ -381,7 +520,7 @@ def apply(G, edits, edt, image_vol, log=print):
                         G.E.pop(e)
                         G.reindex()
             elif op == 'dissolve':
-                ok = dissolve(G, E, log)
+                ok = dissolve(G, E, log, '_audit' in src)
             elif op == 'uncross' and 'ends' in E:     # an X stretched over a short link: join its two ends, then part the two vessels
                 d, e = _nearest_link(G, E['ends'])
                 if d > 12:
@@ -394,11 +533,12 @@ def apply(G, edits, edt, image_vol, log=print):
                         ok = False
                     else:
                         G.contract(e)
-                        if not _part(G, a, E):
-                            log('  uncross: same vessel', src)
+                        if not _part(G, a, E, '_audit' in src):
+                            log('  uncross: same vessel, or it would close a ring', src)
                             ok = False
             elif op == 'uncross':
-                nn = min(G.N, key=lambda k: np.linalg.norm(G.N[k] - E['at']))
+                ids, d = _nodes(G, np.array(E['at'], float))
+                nn = ids[int(d.argmin())]
                 if np.linalg.norm(G.N[nn] - E['at']) > 6:
                     log('  uncross: no junction near', np.round(E['at'], 1).tolist(), src)
                     ok = False
@@ -414,8 +554,8 @@ def apply(G, edits, edt, image_vol, log=print):
                     if G.deg(nn) < 4:
                         log('  uncross: junction of degree', G.deg(nn), 'at', np.round(E['at'], 1).tolist(), src)
                         ok = False
-                    elif not _part(G, nn, E):
-                        log('  uncross: same vessel', np.round(E['at'], 1).tolist(), src)
+                    elif not _part(G, nn, E, '_audit' in src):
+                        log('  uncross: same vessel, or it would close a ring', np.round(E['at'], 1).tolist(), src)
                         ok = False
             elif op in ('trace', 'line'):
                 pts = [np.array(p, float) for p in E['pts']]
@@ -432,6 +572,7 @@ def apply(G, edits, edt, image_vol, log=print):
                 G.E[max(G.E) + 1] = [a, b, P]
                 G.N = N
                 G.reindex()
+                traced += [a, b]
             else:
                 log('  unknown edit op', op, src)
                 ok = False
@@ -441,6 +582,9 @@ def apply(G, edits, edt, image_vol, log=print):
                 failed.append((src, E))
         except Exception as x:  # keep going: one bad edit must not stop a rebuild
             log('  edit failed', src, E, repr(x))
+            G.reindex()        # it may have stopped halfway
             failed.append((src, E))
+    join_loose(G, dict.fromkeys(traced), log)
+    G.drawn = {n for n in traced if n in G.N and G.deg(n) == 1 and min(ng.faces(G.N[n]).values()) <= 4}     # openings drawn by hand
     log('edits applied', n, 'of', len(edits))
     return G, n, failed

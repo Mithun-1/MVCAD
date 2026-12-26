@@ -54,24 +54,50 @@ def run(case: Case, args=None):
             n = min(len(i) - 1, int(np.searchsorted(l, LEN)))
             return i[:n + 1], l[:n + 1]
 
-        def gap(i, j):
-            o = rims[i]['o']
-            g = [max(rm[i][0][q] - rm[j][1][q], rm[j][0][q] - rm[i][1][q]) for q in o]
-            z = int(np.argmax(g))
-            return g[z], o[z]
+        lo, hi = np.asarray(M['box_min'], float), np.asarray(M['box_max'], float)
+        faces = {}
+        for k in range(NO):
+            faces.setdefault(rims[k]['face'], []).append(k)
+        faces = {f: np.array(k) for f, k in faces.items()}
         tot = np.zeros((NO, 3))
-        w = []
-        for it in range(10):
-            w = sorted((gap(i, j)[0], i, j) for i in range(NO) for j in range(i + 1, NO) if rims[i]['face'] == rims[j]['face'] and gap(i, j)[0] < NEED - .02)
+        tries = {}
+        stuck = set()
+
+        def close(f):
+            """pairs (gap, i, j, axis) of openings on face f that need room, closest first"""
+            K = faces[f]
+            o = rims[K[0]]['o']
+            B = np.array([rm[k] for k in K])[:, :, o]                                # opening, low/high, axis
+            g = np.maximum(B[:, None, 0] - B[None, :, 1], B[None, :, 0] - B[:, None, 1])
+            z = g.argmax(-1)
+            g = g.max(-1)
+            I, J_ = np.nonzero(np.triu(g < NEED - .02, 1))
+            return sorted((float(g[a, b]), int(K[a]), int(K[b]), o[int(z[a, b])]) for a, b in zip(I, J_))
+        W = {f: close(f) for f in faces}
+        limit = 10 + 10 * sum(map(len, W.values()))
+        for it in range(limit):
+            w = sorted(x for v in W.values() for x in v if x[1:3] not in stuck)
             if not w:
                 break
-            g, i, j = w[0]
-            ax = gap(i, j)[1]
+            g, i, j, ax = w[0]
+            tries[i, j] = tries.get((i, j), 0) + 1
+            if tries[i, j] > 8:          # they push each other back and forth, or against the edge
+                stuck.add((i, j))
+                continue
             k, m = (i, j) if rr[i] < rr[j] else (j, i)
             d = (NEED - g) * np.sign(rm[k][:, ax].mean() - rm[m][:, ax].mean() or 1.0)
+            if rm[k][0, ax] + d < lo[ax] + 1 or rm[k][1, ax] + d > hi[ax] - 1:      # no room on this side: the other one moves
+                k, d = m, -d
+                if rm[k][0, ax] + d < lo[ax] + 1 or rm[k][1, ax] + d > hi[ax] - 1:
+                    stuck.add((i, j))
+                    continue
             rm[k][:, ax] += d
             tot[k, ax] += d
             log('box gap %.2f between %d and %d: opening %d moves %.2f along %s' % (g, i + 1, j + 1, k + 1, d, 'xyz'[ax]))
+            W[rims[k]['face']] = close(rims[k]['face'])
+        w = [x for v in W.values() for x in v]
+        for g, i, j, ax in sorted(w)[:20]:
+            log('still close: openings %d and %d, gap %.2f at %s' % (i + 1, j + 1, g, P1[rims[i]['i']].round(1).tolist()))
         flags = {}
         for k in np.where(abs(tot).any(1))[0]:
             i, l = arm(k)

@@ -26,12 +26,12 @@ segments) and views/check_*.json. Ported from v2/bends.py, loops.py, loops2.py a
 """
 from __future__ import annotations
 
-import networkx as nx
 import numpy as np
 from scipy.spatial import cKDTree
 
-from ..common import Case, Log, load, mc, step_main
-from ..geometry_core import geo_filter
+from ..common import Case, Log, load, mc, plen, step_main
+from ..geometry_core import geo_filter, in_trunk, near_pairs, wall_radius
+from ..loops import hole, small_loops
 from ..segnet import SegNet
 from ..stageio import model_polylines
 
@@ -59,15 +59,42 @@ def curv(p):
     return s, k
 
 
-def bends(M):
+def inside_trunk(M):
+    """points of the model (rows of P) that lie inside the wider vessel their vessel starts from"""
+    P, off, runs, D = M['P'], M['off'], M['runs'].tolist(), M['D']
+    out = np.zeros(len(P), bool)
+    r = np.zeros(len(P))
+    for c, a, b, q in runs:
+        r[off[c] + a:off[c] + b + 1] = np.maximum(r[off[c] + a:off[c] + b + 1], D[q] / 2)
+    return in_trunk(*near_pairs(P, r, 0.), r, [np.arange(a, b) for a, b in zip(off[:-1], off[1:])])
+
+
+def walls(M):
+    """radius of the wall at each point of the model"""
+    P, off, D = M['P'], M['off'], M['D']
+    on = {}
+    for c, a, b, q in M['runs'].tolist():
+        on.setdefault(c, []).append((a, b, q))
+    out = np.zeros(len(P))
+    for c, R in on.items():
+        R.sort()
+        out[off[c]:off[c + 1]] = wall_radius(curv(P[off[c]:off[c + 1]])[0], [a for a, _, _ in R] + [R[-1][1]], [D[q] / 2 for *_, q in R])
+    return out
+
+
+def bends(M, hidden=None):
     P, off, runs, D = M['P'], M['off'], M['runs'], M['D']
+    hidden = inside_trunk(M) if hidden is None else hidden
+    r = walls(M)
+    k = np.concatenate([curv(P[a:b])[1] for a, b in zip(off[:-1], off[1:])])       # of the whole vessel, junctions on it included
     out = []
     for c, a, b, q in runs.tolist():
-        p = P[off[c] + a:off[c] + b + 1]
+        i = slice(off[c] + a, off[c] + b + 1)
+        p = P[i]
         if len(p) < 3:
             continue
-        s, k = curv(p)
-        f = k * D[q] / 2
+        s = curv(p)[0]
+        f = np.where(hidden[i], 0, k[i] * r[i])
         i = int(f.argmax())
         out.append(dict(seg=int(q), ratio=round(float(1 / max(f[i], 1e-9)), 3), D=round(float(D[q]), 2), at=p[i].round(1).tolist(),
                         from_end=round(float(min(s[i], s[-1] - s[i])), 1)))
@@ -78,62 +105,16 @@ def bends(M):
 def loops(M, sn):
     P, off, runs, D = M['P'], M['off'], M['runs'], M['D']
     S = sn.S
-    g = nx.Graph()
-    pts = {}
-    par = []
-    for c, a, b, q in runs.tolist():
-        p = P[off[c] + a:off[c] + b + 1]
-        pts[q] = p
-        L = np.linalg.norm(np.diff(p, axis=0), axis=1).sum()
-        u, v = S[q]['a'], S[q]['b']
-        if g.has_edge(u, v):
-            par.append((q, g[u][v]['q']))
-            L = min(L, g[u][v]['L'])
-        if not g.has_edge(u, v) or L < g[u][v]['L']:
-            g.add_edge(u, v, L=L, q=q)
-    ln = lambda q: np.linalg.norm(np.diff(pts[q], axis=0), axis=1).sum()
-    found = {}
-    for u, v, d in list(g.edges(data=True)):
-        g.remove_edge(u, v)
-        try:
-            w = nx.shortest_path(g, u, v, 'L')
-            t = nx.path_weight(g, w, 'L') + d['L']
-            if t < 70:
-                found[frozenset([d['q']] + [g[a][b]['q'] for a, b in zip(w[:-1], w[1:])])] = t
-        except nx.NetworkXNoPath:
-            pass
-        g.add_edge(u, v, **d)
-    for a, b in par:
-        found[frozenset((a, b))] = ln(a) + ln(b)
-
-    def hole(s):
-        s = list(s)
-        C = np.concatenate([pts[q] for q in s])
-        R = np.concatenate([np.full(len(pts[q]), D[q] / 2) for q in s])
-        c = C.mean(0)
-        best = 0
-        u, _, vt = np.linalg.svd(C - c)
-        n = vt[2]
-        r = np.linspace(-15, 15, 61)
-        for x in r:
-            for y in r:
-                o = c + vt[0] * x + vt[1] * y
-                e = C - o
-                e2 = e - (e @ n)[:, None] * n
-                best_ = (np.linalg.norm(e2, axis=1) - R).min()
-                a = np.arctan2(e @ vt[1], e @ vt[0])
-                h = np.histogram(a, 16, (-np.pi, np.pi))[0]
-                if (h > 0).sum() >= 13:
-                    best = max(best, best_)
-        return 2 * best
+    pts = {q: P[off[c] + a:off[c] + b + 1] for c, a, b, q in runs.tolist()}
+    found = small_loops([(q, S[q]['a'], S[q]['b'], plen(p)) for q, p in pts.items()], 70.)
     out = []
     for s, t in sorted(found.items(), key=lambda z: z[1]):
-        out.append(dict(segs=sorted(int(q) for q in s), around_um=round(float(t), 1), hole_um=round(float(hole(s)), 2),
+        out.append(dict(segs=sorted(int(q) for q in s), around_um=round(float(t), 1), hole_um=round(float(hole([pts[q] for q in s], [np.full(len(pts[q]), D[q] / 2) for q in s])), 2),
                         at=np.concatenate([pts[q] for q in s]).mean(0).round(1).tolist()))
     return out
 
 
-def close_vessels(M, limit=CLEARANCE):
+def close_vessels(M, limit=CLEARANCE, hidden=None):
     """places where two stretches of vessel are closer than limit, one per spot and pair of segments, closest first"""
     P, off, runs, D, J = M['P'], M['off'], M['runs'], M['D'], M['J']
     node = np.arange(len(P))           # points of different curves that are one junction share a number
@@ -149,9 +130,10 @@ def close_vessels(M, limit=CLEARANCE):
     a, b, w = np.r_[node[i], node[i + 1]], np.r_[node[i + 1], node[i]], np.tile(np.linalg.norm(P[i + 1] - P[i], axis=1), 2)
     o = np.argsort(a, kind='stable')
     start = np.r_[0, np.cumsum(np.bincount(a, minlength=len(P)))].astype(np.int64)
-    I, K = cKDTree(P).query_pairs(2 * r.max() + limit, output_type='ndarray').T.astype(np.int64)
-    gap = np.linalg.norm(P[I] - P[K], axis=1) - r[I] - r[K]
-    k = gap < limit
+    I, K, gap = near_pairs(P, r, limit)
+    gap = gap - r[I] - r[K]
+    hidden = inside_trunk(M) if hidden is None else hidden
+    k = ~(hidden[I] | hidden[K])
     I, K, gap = I[k], K[k], gap[k]
     k = geo_filter(node[I], node[K], start, b[o].astype(np.int64), w[o], 3 * (r[I] + r[K] + limit)) if len(I) else np.zeros(0, bool)
     I, K, gap = I[k], K[k], gap[k]
@@ -225,9 +207,10 @@ def run(case: Case, args=None):
     with mc.stage(case.dir, ID, TITLE, keep=False) as st:
         M = load(model_file(case))
         sn = SegNet.load(case.w('seg.npz'))
-        B = bends(M)
+        H = inside_trunk(M)
+        B = bends(M, H)
         Lp = loops(M, sn)
-        Cl = close_vessels(M)
+        Cl = close_vessels(M, hidden=H)
         Mg, _ = margins(M)
         chi, V, E, b = euler(M, sn)
         tight = [x for x in B if x['ratio'] < BEND_LIMIT]

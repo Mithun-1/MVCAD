@@ -15,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startServer } from '../../viewer/server.mjs';
+import { makeDivingCase } from './make_diving_case.mjs';
 import { makeLargeCase } from './make_large_case.mjs';
 
 const SCREENS = process.env.MVCAD_SCREENS || join(tmpdir(), 'mvcad-viewer-screens');
@@ -540,6 +541,204 @@ test('viewer end to end', { skip, timeout: 600000 }, async () => {
   } finally {
     await browser.close();
     await server.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// The model view as it is drawn now. vessels: for each name tag its text and the colour (A, V, N or -) at 12 points down
+// that vessel; name tags and their points on the screen; how much else is drawn (inked: share of the pixels that are not
+// background) and how strong (strongest: 0-255 from the background).
+const lookAt = (page) =>
+  page.evaluate(() => {
+    const { right } = window.__mvcad,
+      { front } = right.shown[0];
+    const read = () => {
+      right.renderNow();
+      const gl = right.renderer.getContext(),
+        [w, h] = [gl.drawingBufferWidth, gl.drawingBufferHeight],
+        px = new Uint8Array(4 * w * h);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return { px, at: (x, y) => px.subarray(4 * ((h - 1 - Math.round(y)) * w + Math.round(x))) };
+    };
+    const { at } = read();
+    const kind = (x, y) => {
+      let best = [0, 0, 0];
+      for (const dx of [-1, 0, 1]) for (const dy of [-1, 0, 1]) {
+        const c = [...at(x + dx, y + dy).subarray(0, 3)];
+        if (Math.max(...c) - Math.min(...c) > Math.max(...best) - Math.min(...best)) best = c;
+      }
+      const [r, g, b] = best;
+      return r > 1.6 * g && r > 1.6 * b ? 'A' : b > 1.4 * r && b > 1.2 * g ? 'V' : r > 1.5 * b && g > 1.4 * b ? 'N' : '-';
+    };
+    const vessels = (front?.tags ?? []).map(({ text, points }) => {
+      const n = points.length / 3;
+      return [text, Array.from({ length: 12 }, (_, k) => 3 * Math.floor(((k + 0.5) / 12) * n)).map((i) => kind(...right.project(points.slice(i, i + 3)))).join('')];
+    });
+    const host = right.host.getBoundingClientRect();
+    const tags = [...right.host.querySelectorAll('.name-tags span')].filter((e) => e.getClientRects().length).map((e) => {
+      const r = e.getBoundingClientRect();
+      return { text: e.textContent, x: r.x + r.width / 2 - host.x, y: r.y + r.height / 2 - host.y };
+    });
+    // the rest alone
+    const hidden = [right.overlay, ...(front ? [front.lines.object, front.body.object] : [])].map((o) => [o, o.visible]);
+    for (const [o] of hidden) o.visible = false;
+    const { px } = read();
+    for (const [o, visible] of hidden) o.visible = visible;
+    right.renderNow();
+    let strongest = 0,
+      inked = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const d = Math.max(...[0, 1, 2].map((k) => Math.abs(px[i + k] - px[k]))); // the first pixel is a corner of the view
+      strongest = Math.max(strongest, d);
+      if (d > 8) inked++;
+    }
+    return { vessels: Object.fromEntries(vessels), tags, strongest, inked: inked / (px.length / 4), faded: right.veil?.visible ? 1 - right.veil.material.blendAlpha : null };
+  });
+// The picture and what it took to draw it, to compare two of them
+const drawn = (page) =>
+  page.evaluate(async () => {
+    const { right } = window.__mvcad;
+    right.renderNow();
+    const gl = right.renderer.getContext(),
+      px = new Uint8Array(4 * gl.drawingBufferWidth * gl.drawingBufferHeight);
+    gl.readPixels(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const { calls, triangles } = right.renderer.info.render;
+    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', px))].map((b) => b.toString(16)).join('');
+    return { hash, calls, triangles, tags: right.host.querySelectorAll('.name-tags span').length };
+  });
+
+test('diving vessels: in colour and named, in front of the faded network', { skip, timeout: 300000 }, async () => {
+  await mkdir(SCREENS, { recursive: true });
+  const root = await mkdtemp(join(tmpdir(), 'mvcad viewer diving '));
+  const browser = await launch();
+  try {
+    // a small network is drawn as smooth tubes, a big one as cylinders and, while the camera moves, as coarse lines
+    for (const [size, options] of Object.entries({ small: {}, big: { capillaries: 2600, step: 0.5 } })) {
+      const caseDir = join(root, size);
+      const { diving } = await makeDivingCase(caseDir, options);
+      const file = join(caseDir, 'edits', 'diving.json');
+      const write = (json) => writeFile(file, JSON.stringify(json));
+      const server = await startServer({ caseDir, port: 0, open: false, quiet: true });
+      const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+      try {
+        const errors = watchErrors(page);
+        const legend = () => page.textContent('#right-legend');
+        await page.goto(server.url);
+        await ready(page);
+        await page.selectOption('#view-select', 'model');
+        await page.click('#view-buttons button[data-view="front"]');
+        await page.click('#view-buttons button[data-view="fit"]');
+        await page.waitForTimeout(300);
+        assert.deepEqual(await page.evaluate(() => { const v = window.__mvcad.right.shown[0]; return [v.heavy, v.body.stats.sides < 14, v.lines.stats.coarse !== null]; }), size === 'big' ? [true, true, true] : [false, false, false]);
+        const label = await drawn(page);
+        assert.equal(label.tags, 0);
+
+        // without the file: a note, and the picture stays as it was
+        await page.selectOption('#color-select', 'diving');
+        assert.equal(await page.textContent('#toast'), 'No diving vessels are labelled in this case yet.');
+        assert.ok(await page.isVisible('#toast'));
+        assert.match(await legend(), /^No diving vessels are labelled in this case yet\..*unlabelled$/);
+        assert.deepEqual(await drawn(page), label);
+
+        // the view follows the file
+        await mkdir(join(caseDir, 'edits'));
+        await write(diving);
+        await page.waitForFunction(() => window.__mvcad.right.shown[0].front, null, { timeout: 15000 });
+        assert.equal(await legend(), 'arteriole (1)venule (1)not decided (1)other vessels faded');
+        const check = async (what, { vessels = { A1: 'A', V1: 'V', N1: 'N' } } = {}) => {
+          const now = await lookAt(page);
+          assert.deepEqual(now.vessels, Object.fromEntries(Object.entries(vessels).map(([name, c]) => [name, c.repeat(12)])), `${size}, ${what}: the vessels stand in front in their colours`);
+          assert.ok(now.faded > 0.1 && now.faded < 0.4, `${size}, ${what}: the rest is faded`);
+          assert.ok(now.strongest > 20 && now.strongest <= 255 * now.faded + 2, `${size}, ${what}: many faded vessels do not add up (${now.strongest})`);
+          assert.ok(now.inked > 0.02, `${size}, ${what}: the faded network is there (${now.inked})`);
+          return now;
+        };
+        // the tag of a vessel is beside the point of its middle line at this depth
+        const tagAt = async (now, name, z) => {
+          const tag = now.tags.find((t) => t.text === name);
+          const [x, y] = await page.evaluate(([n, height]) => {
+            const { right } = window.__mvcad,
+              { points } = right.shown[0].front.tags.find((t) => t.text === n);
+            const i = points.findIndex((v, k) => k % 3 === 2 && v <= height);
+            return right.project(points.slice(i - 2, i + 1));
+          }, [name, z]);
+          assert.ok(tag && Math.hypot(tag.x - x, tag.y - y) < 45, `${size}: ${name} is named at z = ${z} (${JSON.stringify(tag)}, ${[x, y]})`);
+        };
+        let now = await check('dark');
+        assert.deepEqual(now.tags.map((t) => t.text), ['A1', 'V1', 'N1']);
+        for (const name of ['A1', 'V1', 'N1']) await tagAt(now, name, 290);
+        await shot(page, `20_diving_${size}.png`);
+        await setLayers(page, 'lines');
+        await check('lines');
+        await setLayers(page, 'body');
+        await check('body');
+        await setLayers(page, 'both');
+        await page.click('.theme-toggle');
+        await check('light');
+        await shot(page, `20_diving_${size}_light.png`);
+        await page.click('.theme-toggle');
+
+        // while the camera moves
+        const box = await page.locator('#right-host canvas').boundingBox();
+        await page.mouse.move(box.x + 20, box.y + 300);
+        await page.mouse.down();
+        await page.mouse.move(box.x + 50, box.y + 310, { steps: 3 });
+        await page.waitForFunction(() => window.__mvcad.right.moving);
+        assert.equal(await page.evaluate(() => window.__mvcad.right.shown[0].body.object.visible), size === 'small', 'a big network is simplified meanwhile');
+        await check('moving');
+        await page.mouse.up();
+        await page.waitForFunction(() => !window.__mvcad.right.moving && window.__mvcad.right.shown[0].body.object.visible);
+
+        // a section view cuts them too; the name goes to the first part that is left
+        await page.click('#view-buttons button[data-view="front"]');
+        await page.check('#section-on');
+        await page.click('#section-axis button[data-value="z"]');
+        await page.fill('#section-thickness', '40');
+        await page.fill('#section-center', '150');
+        now = await lookAt(page);
+        assert.deepEqual(Object.values(now.vessels).map((v) => v.replace(/^-+|-+$/g, '')).map((v) => v.length > 0 && v.length < 4), [true, true, true]);
+        for (const name of ['A1', 'V1', 'N1']) await tagAt(now, name, 169);
+        await shot(page, `20_diving_${size}_section.png`);
+        await page.uncheck('#section-on');
+
+        // a click on one names it, with the evidence
+        await page.click('#ribbon [data-panel="flags"]');
+        await page.waitForTimeout(300);
+        const on = await page.locator('#right-host canvas').boundingBox();
+        const [x, y] = await page.evaluate(() => { const { points } = window.__mvcad.right.shown[0].front.tags[0]; return window.__mvcad.right.project(points.slice(300, 303)); });
+        await page.mouse.click(on.x + x, on.y + y);
+        assert.match(await page.textContent('#probe-body'), /Diving vesselA1 · arterioleWhymade to be an arteriole/);
+        await shot(page, `20_diving_${size}_point.png`);
+        await page.keyboard.press('Escape');
+        await page.click('#ribbon [data-panel="stages"]');
+
+        // the other colours are drawn as if nothing had been
+        await page.selectOption('#color-select', 'label');
+        await page.waitForTimeout(300);
+        assert.deepEqual(await drawn(page), label);
+
+        // changes in the file, one that is not in this network, one with a wrong path, and a file that is wrong
+        await page.selectOption('#color-select', 'diving');
+        const away = { name: 'V9', type: 'V', path: [[10, 10, 290], [10, 10, 270]] },
+          wrong = { name: 'A8', type: 'A', path: [[80, 150]] };
+        await write({ ...diving, vessels: [...diving.vessels.filter((v) => v.name !== 'A1'), away, wrong] });
+        await page.waitForFunction(() => document.querySelector('#right-legend').textContent.includes('V9'), null, { timeout: 15000 });
+        assert.equal(await legend(), 'arteriole (0)venule (1)not decided (1)other vessels fadednot found here: V9, A8');
+        await check('changed', { vessels: { V1: 'V', N1: 'N' } });
+        await write({ vessels: [away] });
+        await page.waitForFunction(() => !window.__mvcad.right.shown[0].front, null, { timeout: 15000 });
+        assert.match(await legend(), /^None of the labelled diving vessels \(1\) is in this stage\./);
+        await write({ frame: 'stack', vessels: [] });
+        await page.waitForFunction(() => document.querySelector('#right-legend').textContent.includes('"frame": "model"'), null, { timeout: 15000 });
+        assert.deepEqual(await drawn(page), label);
+        assert.deepEqual(errors, [], 'no console errors');
+      } finally {
+        await page.close();
+        await server.close();
+      }
+    }
+  } finally {
+    await browser.close();
     await rm(root, { recursive: true, force: true });
   }
 });

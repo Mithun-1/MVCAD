@@ -3,7 +3,8 @@
     python -m pipeline.steps.s04_geometry CASE
 
 Contracts links shorter than the vessel, drops short double paths and self loops, zips up branches that leave a
-junction side by side, straightens folded ends; reads a first radius at half maximum; pairs the best-aligned
+junction side by side, takes one link out of every small loop without a hole (pipeline/loops.py), leaves out
+short stubs that crowd another opening, straightens folded ends; reads a first radius at half maximum; pairs the best-aligned
 vessels at every junction into curves; runs open ends on to their domain face; fills false narrowings; then
 fairs (bend limit), relaxes (walls 1 um apart) and respaces in rounds, and thins tubes that still touch.
 Then wide vessels (r >= 6 um) that meet a face at an angle get a short square section and the gentlest arc that
@@ -23,6 +24,7 @@ from scipy.spatial import cKDTree
 from .. import geometry_core as gc
 from .. import netgraph as ng
 from ..common import Case, Log, arc, load, load_volume, mc, plen, resample, save, step_main
+from ..loops import drop_filled
 from ..segnet import SegNet
 from ..stageio import geo_polylines
 
@@ -48,6 +50,57 @@ def _prune_dead(G, ex, log, why):
         G.merge2()
     if gone:
         log('dead ends left by %s dropped (um):' % why, gone)
+
+
+def _crowded_stubs(G, ex, edt, log, room=4.1, stub=16.):
+    """lab rules 6 and 11: a short vessel that only runs from a junction to a face is left out when its opening has no
+    room beside another one (2 um around each rim). The shorter of two such stubs goes, one at a time. Two stubs from one
+    junction to one face are a frayed vessel end: only the longer one stays.
+    ex: {exit node: face} -> number dropped"""
+    if not isinstance(ex, dict):
+        return 0
+    top = ng.SHAPE - 1
+
+    def radius(k):
+        """of the vessel at exit k; the mask often tapers right at the face, so its first 20 um count too"""
+        a, b, Q = G.E[G.adj[k][0]]
+        Q = (Q if a == k else Q[::-1])[:40]
+        z = edt[tuple(np.clip(np.round(Q).astype(int), 0, top).T)]
+        return max(float(z[0]), float(np.median(z)))
+    n = 0
+    while True:
+        N = [k for k in ex if k in G.N and G.deg(k) == 1]
+        if not N:
+            return n
+        X = np.array([G.N[k] for k in N])
+        r = np.array([radius(k) for k in N])
+        face = np.array([ex[k] for k in N])
+        out = []
+        fork = {}
+        for i, k in enumerate(N):
+            a, b, Q = G.E[G.adj[k][0]]
+            if plen(Q) < stub:
+                fork.setdefault((b if a == k else a, ex[k]), []).append((plen(Q), int(k)))
+        for (o, _), z in fork.items():
+            if len(z) > 1 and G.deg(o) >= 3:
+                out.append(min(z))
+        for f in sorted(set(face.tolist())):
+            I = np.nonzero(face == f)[0]
+            o = [a for a in range(3) if a != ng.FACE[f][0]]
+            P = X[I][:, o]
+            gap = np.abs(P[:, None] - P[None]).max(-1) - r[I][:, None] - r[I][None]
+            np.fill_diagonal(gap, np.inf)
+            for i in I[gap.min(1) < room] if len(I) > 1 else ():
+                a, b, Q = G.E[G.adj[N[i]][0]]
+                if plen(Q) < stub and G.deg(b if a == N[i] else a) >= 3:
+                    out.append((plen(Q), int(N[i])))
+        if not out:
+            if n:
+                log('short vessels to a crowded face opening left out', n)
+            return n
+        G.drop([G.adj[min(out)[1]][0]])
+        G.merge2()
+        n += 1
 
 
 def _prepare(G, edt, log, ex=None):
@@ -138,6 +191,9 @@ def _prepare(G, edt, log, ex=None):
         return nz
     log('parallel branch starts joined', zipup(G))
     G.merge2()
+    if drop_filled(G, edt, log):
+        _prune_dead(G, ex, log, 'filled loops')
+    _crowded_stubs(G, ex, edt, log)
     nf = 0
     for e in G.E:
         L0 = plen(G.E[e][2])
@@ -290,7 +346,9 @@ def run(case: Case, args=None):
         G = ng.Net.from_dict(d)
         ex = {int(n): f for n, f in zip(d['exit_node'], d['exit_face'])}
         G = _prepare(G, edt, log, ex)
-        g = gc.build(G, ex, V, edt, log, raw=image, wall=gc.inplane_wall(edt > 0))
+        big = edt.size > 2e8                     # 1 mm3 stacks: the in-plane wall distance goes to a file, slice by slice
+        wall = gc.inplane_wall(edt, np.lib.format.open_memmap(case.w('wall2d.npy'), 'w+', np.float32, edt.shape) if big else None)
+        g = gc.build(G, ex, V, edt, log, raw=image, wall=wall, axis=d.get('axis'))
         log('points', len(g.X), 'curves', len(g.C), 'exits', len(g.exits))
         D = 2 * np.array(list(g.rad.values()))
         log('diameter percentiles 1/5/25/50/75/95/99/100', np.percentile(D, [1, 5, 25, 50, 75, 95, 99, 100]).round(2).tolist())
