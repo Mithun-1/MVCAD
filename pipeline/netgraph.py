@@ -49,6 +49,8 @@ class Net:
             s.adj[a].append(e)
             s.adj[b].append(e)
         s.N = {n: p for n, p in s.N.items() if s.adj.get(n)}
+        ids = list(s.E)
+        s.rising = all(x < y for x, y in zip(ids, ids[1:]))
 
     def deg(s, n):
         return len(s.adj.get(n, ()))
@@ -79,9 +81,15 @@ class Net:
         s.reindex()
 
     def contract(s, e):
-        """remove edge e and join its two nodes at their degree-weighted mean; the shift fades out along each vessel"""
+        """remove edge e and join its two nodes at their degree-weighted mean; the shift fades out along each vessel.
+        adj has to be up to date: only the two nodes are re-indexed, which gives the same adj as reindex()"""
         a, b, P = s.E.pop(e)
-        s.reindex()
+        for n in (a, b):
+            if n in s.adj:
+                s.adj[n] = [f for f in s.adj[n] if f != e]
+                if not s.adj[n]:
+                    del s.adj[n]
+                    s.N.pop(n, None)
         if a == b or a not in s.N or b not in s.N:
             return
         m = (s.N[a] * s.deg(a) + s.N[b] * s.deg(b)) / (s.deg(a) + s.deg(b))
@@ -98,7 +106,11 @@ class Net:
                     Q += np.clip(1 - (L - d) / w, 0, 1)[:, None] * (m - s.N[n])
                 s.E[f] = [a if x in (a, b) else x, a if y in (a, b) else y, Q]
         s.N[a] = m
-        s.reindex()
+        if not s.rising:       # edge ids out of order: only reindex() knows the order
+            s.reindex()
+            return
+        s.adj[a] = sorted(s.adj[a] + s.adj.pop(b))
+        del s.N[b]
 
     # storage
     def to_dict(s):
@@ -140,7 +152,7 @@ NEAR_Z, FAR_Z, NEAR_S, FAR_S = 5, 8, 10, 18     # how near an image face a free 
 
 def exit_face(P, r):
     """P starts at the free end. Face the vessel leaves through, or None."""
-    t = endtan(resample(P, 1.0))
+    t = endtan(resample(P, 1.0), max(8, int(2 * r)))
     best = None
     for f, d in faces(P[0]).items():
         if f[0] == 'z':
@@ -159,8 +171,8 @@ def exit_face(P, r):
     return best and best[1]
 
 
-def simplify(G, edt, log=print):
-    """contract tiny links, drop duplicate paths, small triangles and short spurs (repeat until stable)"""
+def simplify(G, edt, log=print, keep=()):
+    """contract tiny links, drop duplicate paths, small triangles and short spurs (repeat until stable); free ends in `keep` are no spurs"""
     R = lambda p: float(edt[tuple(np.clip(np.round(p).astype(int), 0, SHAPE - 1))])
     Re = lambda P: float(np.median([R(q) for q in P[::2]]))
     for rnd in range(12):
@@ -206,7 +218,7 @@ def simplify(G, edt, log=print):
             for n, m in ((a, b), (b, a)):
                 # a wall bump: shorter than the parent's radius + a few um. Near a face it may be a vessel that
                 # leaves there; prune() decides those (FACE_SPURS_TO_PRUNE), else they go here too.
-                if G.deg(n) == 1 and G.deg(m) > 2 and plen(P) < 1.4 * R(G.N[m]) + 5:
+                if G.deg(n) == 1 and n not in keep and G.deg(m) > 2 and plen(P) < 1.4 * R(G.N[m]) + 5:
                     Q = P if a == n else P[::-1]
                     if not (FACE_SPURS_TO_PRUNE and exit_face(Q, R(Q[len(Q) // 2])) and plen(P) > R(G.N[m]) + 4):
                         kill.append(e)
@@ -301,31 +313,54 @@ def same_lumen(G, ex, edt):
     return out
 
 
-def prune(G, edt, log=print, min_piece_um=60.0):
+def prune(G, edt, log=print, min_piece_um=60.0, axis=None, drawn=()):
     """Remove dead ends (free ends that do not leave through a face) until none is left, then pieces with fewer
     than 2 openings or under min_piece_um. Returns G, exits {node: face}, removed polylines.
     Openings (shared rule): a free end near a face (exit_face) is an opening, except a branch from a junction
     shorter than stub_um that is a bump in the wall, whose mask does not reach the face, or (only with STEEP > 0)
     that lies flat in the first or last slice; of two such branches at one junction only the shorter goes per round (the other may be
-    where the vessel goes on). Then one opening per vessel end cut by a face (same_lumen)."""
+    where the vessel goes on). Then one opening per vessel end cut by a face (same_lumen).
+    axis: lines of the wide vessels (wide.py); one that reaches the border inside a dead end ends there, and what hangs on
+    behind goes. drawn: nodes at the border that a reviewer drew a vessel to, openings in any case."""
     R = lambda p: float(edt[tuple(np.clip(np.round(p).astype(int), 0, SHAPE - 1))])
     cut = 0.
     cuts = []
     why = defaultdict(int)
-    twins = 0
+    twins = shown = 0
+    A = np.asarray(axis, float).reshape(-1, 6) if axis is not None else np.zeros((0, 6))
+    A = A[A[:, 3] > 3.5]
+    T = cKDTree(A[:, :3]) if len(A) else None
+
+    def cut_back(e, a, b, n):
+        """shorten the dead end e to the place where a wide vessel in it reaches the border"""
+        P = G.E[e][2]
+        Q = P if a == n else P[::-1]
+        s = np.r_[0, np.cumsum(np.linalg.norm(np.diff(Q, axis=0), axis=1))]
+        on = np.nonzero((T.query(Q)[0] < 2.5) & (s[-1] - s > 15) & (s > 0))[0]
+        on = on[[min(faces(q).values()) <= 3 for q in Q[on]]] if len(on) else on
+        if not len(on):
+            return None
+        i = int(on[np.argmin([min(faces(q).values()) for q in Q[on]])])
+        W = Q[i:]
+        f = exit_face(W, R(W[len(W) // 2])) or min(faces(W[0]), key=faces(W[0]).get)
+        G.N[n] = W[0].copy()
+        G.E[e] = [a, b, W if a == n else W[::-1]]
+        cuts.append(Q[:i + 1])
+        return f
+    kept = {n: min(faces(G.N[n]), key=faces(G.N[n]).get) for n in drawn if n in G.N}   # and wide vessels cut back to the border
     while True:
         kill = []
         bump = {}
         ex = {}
-        for n in G.N:
+        for n in list(G.N):
             if G.deg(n) != 1:
                 continue
             e = G.adj[n][0]
             a, b, P = G.E[e]
             Q = P if a == n else P[::-1]
-            f = exit_face(Q, R(Q[len(Q) // 2]))
+            f = kept.get(n) or exit_face(Q, R(Q[len(Q) // 2]))
             o = b if a == n else a
-            if f and G.deg(o) >= 3:
+            if f and n not in kept and G.deg(o) >= 3:
                 L = plen(P)
                 rp = R(G.N[o])
                 if L < stub_um(rp):
@@ -334,6 +369,11 @@ def prune(G, edt, log=print, min_piece_um=60.0):
                         if o not in bump or L < plen(G.E[bump[o][0]][2]):
                             bump[o] = (e, w)
                         continue
+            if not f and T is not None:
+                f = cut_back(e, a, b, n)
+                if f:
+                    kept[n] = f
+                    shown += 1
             if f:
                 ex[n] = f
             else:
@@ -342,7 +382,7 @@ def prune(G, edt, log=print, min_piece_um=60.0):
             kill.append(e)
             why[w] += 1
         if not kill:
-            tw = same_lumen(G, ex, edt)
+            tw = [e for e in same_lumen(G, ex, edt) if not set(G.E[e][:2]) & set(kept)]
             if not tw:
                 break
             twins += len(tw)
@@ -352,7 +392,7 @@ def prune(G, edt, log=print, min_piece_um=60.0):
             cuts.append(G.E[e][2])
         G.drop(kill)
         G.merge2()
-    log('short branches to a face that are no opening: %s; second branch on one vessel end at a face: %d' % (dict(why), twins))
+    log('short branches to a face that are no opening: %s; second branch on one vessel end at a face: %d; wide vessels cut back to the border: %d' % (dict(why), twins, shown))
     log('dead-end vessels removed: %.2f mm in %d pieces' % (cut / 1000, len(cuts)))
     H = nx.Graph((a, b) for a, b, _ in G.E.values())
     small = []

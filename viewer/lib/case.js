@@ -43,6 +43,7 @@ export const getStages = () => api('/api/stages');
 export const getReferences = () => api('/api/references');
 export const getViews = () => api('/api/views');
 export const getBoard = () => api('/api/board');
+export const getDiving = () => api('/api/diving');
 export const getFlags = () => api('/api/flags');
 export const postFlag = (flag) => api('/api/flags', { method: 'POST', body: flag });
 export const postEdit = (edit) => api('/api/edits', { method: 'POST', body: edit });
@@ -209,6 +210,12 @@ export function makeStackFrame(meta, dirRel = '') {
     },
     imageUrl(s) {
       const name = files[s];
+      if (!name) return null;
+      return caseUrl(dirRel ? `${dirRel}/${name}` : name);
+    },
+    // The vessel mask of the same slice, when the pipeline wrote one.
+    maskUrl(s) {
+      const name = meta.mask_files?.[s];
       if (!name) return null;
       return caseUrl(dirRel ? `${dirRel}/${name}` : name);
     },

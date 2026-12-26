@@ -6,7 +6,7 @@ scikit-image>=0.21
 tifffile>=2023.7.10
 networkx>=3.1
 pillow>=10.0
-# Optional, makes the skeleton and graph steps much faster on large stacks:
+# Optional, same results: steps 04 and 09 take about half the time, which is hours on a 1 mm3 network:
 #   pip install numba
 # Optional, only to compile the network kernel when no prebuilt one fits your computer:
 #   pip install "ziglang==0.14.*"

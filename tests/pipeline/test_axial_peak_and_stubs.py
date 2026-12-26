@@ -33,7 +33,7 @@ def test_without_the_filter_the_smear_joins_the_layers():
 
 @pytest.mark.parametrize('window', [6.0, 9.0])
 def test_axial_peak_separates_the_layers_and_keeps_the_down_vessel(window):
-    m, _ = segment_raw(smeared_layers(), 50, lambda *a: None, 0.6, window)
+    m, _ = segment_raw(smeared_layers(), 50, lambda *a: None, axial_peak=0.6, axial_window=window)
     assert not layers_joined(m)
     depth = np.where(m[:, 30, 40])[0]
     assert 6 <= depth.min() and depth.max() <= 22           # layer 1 (at depth 14) keeps about +-6 um

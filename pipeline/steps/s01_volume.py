@@ -9,18 +9,25 @@
 --mode raw:  raw intensity: smooth 1 um, subtract the background per slice (41 um square), even out brightness over
              depth, hysteresis threshold at Otsu and half of it, close 1 um gaps, fill cavities, drop pieces under
              --min-object (default 1000 um3). Do not trust the diameters of this mask; they are measured later.
+             Otsu follows the big bright vessels: where capillaries are much dimmer they are lost, and a warning says so.
+             --detect local cuts every vessel at half of its own brightness instead (pipeline/vesselmask.py; pieces
+             under 500 um3 dropped). Use it for the Kim lab STPT brains.
 Writes work/image.npy (float16, what diameters are read from), soft.npy (skeleton input), mask.npy, edt.npy,
 volume.json; reference/mask_surface.stl and reference/stack/ (viewer); stage 01_volume (mask surface).
 """
 from __future__ import annotations
 
+import concurrent.futures as cf
 import json
+import os
 import re
 from pathlib import Path
 
 import numpy as np
 from scipy import ndimage as ndi
 
+from .. import bigvol as bv
+from .. import vesselmask as vm
 from ..common import Case, Log, VOXEL, mc, step_main
 
 ID, TITLE = '01_volume', 'Image volume and mask'
@@ -34,6 +41,8 @@ def add_args(ap):
     ap.add_argument('--channel', type=int, default=None, help='channel that holds the vessels, from 1 (TIFFs with several)')
     ap.add_argument('--min-object', type=float, default=None, help='drop mask pieces under this volume, um3')
     ap.add_argument('--level', type=float, default=0.5, help='mask mode: vessel level as a share of full scale')
+    ap.add_argument('--detect', choices=('otsu', 'local'), default='otsu',
+                    help='raw mode: one brightness level for all vessels, or each vessel at half of its own brightness')
     ap.add_argument('--fix-edges', action='store_true', help='copy the neighbour over a last row/column that is zero')
     ap.add_argument('--max-triangles', type=int, default=300_000, help='budget of the reference surface')
     ap.add_argument('--axial-peak', type=float, default=0.0,
@@ -113,13 +122,32 @@ def resample_axis(V, step, axis):
     return np.take(V, i0, axis=axis) * (1 - f) + np.take(V, i1, axis=axis) * f
 
 
-def segment_raw(raw, min_object, log, axial_peak=0.0, axial_window=6.0):
-    """s0_volume.py of BG1-2; axial_peak > 0 also drops voxels well below the brightest value along depth nearby"""
+def tissue_of(sm):
+    """per smoothed slice: the pixels inside the tissue (the air above the pia is black)"""
+    on = sm[sm > 0]
+    return sm > .4 * np.median(on) if on.size else np.zeros(sm.shape, bool)
+
+
+def warn_otsu(hi, log):
+    if hi > .8:
+        log('WARNING: Otsu is %.2f of the bright end of a slice, so only the brightest vessels pass and small ones are '
+            'lost. Compare the Binary slice with the raw one; try --detect local' % hi)
+
+
+def segment_raw(raw, min_object, log, detect='otsu', axial_peak=0.0, axial_window=6.0):
+    """s0_volume.py of BG1-2. detect 'local': vesselmask.vessel_mask, for capillaries much dimmer than big vessels;
+    axial_peak > 0 (Otsu only) also drops voxels well below the brightest value along depth nearby"""
     from skimage.filters import apply_hysteresis_threshold, threshold_otsu
     v = ndi.gaussian_filter(raw, 1.0)
+    if detect == 'local':
+        tissue = np.stack([tissue_of(p) for p in v])
     for z in range(len(v)):
         v[z] -= ndi.gaussian_filter(ndi.grey_opening(v[z], size=(41, 41)), 5)
     np.maximum(v, 0, out=v)
+    if detect == 'local':
+        m = vm.vessel_mask(v, tissue, min_object)
+        log('raw mode, local: mask fraction %.4f' % m.mean())
+        return m, v
     flat = v.copy() if axial_peak > 0 else None      # depth profile before the brightness is evened out over depth
     lev = ndi.uniform_filter1d(np.array([np.percentile(v[z], 99) for z in range(len(v))]), 15, mode='nearest')
     v /= np.maximum(lev, 1e-12)[:, None, None]
@@ -138,6 +166,7 @@ def segment_raw(raw, min_object, log, axial_peak=0.0, axial_window=6.0):
     k[0] = False
     m = k[lab]
     log('raw mode: Otsu %.3g, mask fraction %.4f' % (hi, m.mean()))
+    warn_otsu(hi, log)
     return m, v
 
 
@@ -150,6 +179,12 @@ def run(case: Case, args):
         log('stack', S.shape, S.dtype, 'from', len(names), 'file(s); pixel %.4g x %.4g um, slice %.4g um' % (fr.px, fr.py, fr.dz))
         full = float(np.iinfo(S.dtype).max) if np.issubdtype(S.dtype, np.integer) else float(S.max())
         levels = len(np.unique(S[::max(1, len(S) // 6)]))
+        if args.mode == 'raw' and bv.is_big(S.shape):
+            if max(abs(fr.px - VOXEL), abs(fr.py - VOXEL), abs(fr.dz - VOXEL)) < 1e-9:
+                run_big_raw(case, args, log, st, S, names, full, levels)
+                log.close()
+                return
+            log('big stack, but not in 1 um cubes: the whole-volume code runs (it needs about 76 bytes per voxel)')
         Sf = S.astype(np.float32) / max(full, 1e-12)
         if args.fix_edges:
             for ax in (1, 2):
@@ -180,8 +215,8 @@ def run(case: Case, args):
             log('mask mode: %d grey levels; objects %d, kept %d; vessel fraction %.4f; largest piece %.3f of the mask'
                 % (levels, n, k.sum(), m.mean(), (sz[1:].max() / max(m.sum(), 1)) if n else 0))
         else:
-            mo = 1000 if args.min_object is None else args.min_object
-            m, norm = segment_raw(V.copy(), mo, log, getattr(args, 'axial_peak', 0.0), getattr(args, 'axial_window', 6.0))
+            mo = (500 if args.detect == 'local' else 1000) if args.min_object is None else args.min_object
+            m, norm = segment_raw(V.copy(), mo, log, args.detect, getattr(args, 'axial_peak', 0.0), getattr(args, 'axial_window', 6.0))
             lo, hi = np.percentile(V, [1, 99.9])
             image = np.clip((V - lo) / max(hi - lo, 1e-12), 0, 1.5)
             soft = m.astype(np.float32)
@@ -218,10 +253,124 @@ def run(case: Case, args):
             from skimage.filters import threshold_otsu
             level = threshold_otsu(S[:, ::3, ::3].ravel())
         mc.write_stack_reference(case.dir, S, A, id='stack', label='Z stack', threshold=level)
+        if args.mode == 'raw' and m.shape == S.shape:
+            mc.write_mask_slices(case.dir, m)
         log('reference: mask surface %d triangles, %d slices' % (len(F_), len(S)))
         st.mesh(V_, F_, mask_fraction=round(float(m.mean()), 4), volume_shape=list(V.shape), grey_levels=int(levels))
         st.notes('mask %s mode; %d slices -> %s um volume' % (args.mode, len(S), 'x'.join(map(str, V.shape))))
     log.close()
+
+
+def run_big_raw(case: Case, args, log, st, S, names, full, levels):
+    """raw mode for a big stack already in 1 um cubes (about 1 mm3): the steps of run() and segment_raw(), done in
+    place and slab by slab so the peak stays near 14 bytes per voxel (13 GB at 980^3) instead of about 76."""
+    from skimage.filters import threshold_otsu
+    data = case.data
+    fr = case.frame()
+    shape = S.shape
+    n = shape[0]
+    # reference slices first, then the stack itself is no longer needed
+    A = mc.image_to_model(data)
+    level = threshold_otsu(S[::2, ::3, ::3].ravel())
+    mc.write_stack_reference(case.dir, S, A, id='stack', label='Z stack', threshold=level)
+    V = np.empty(shape, np.float32)
+    for a, b, _, _ in bv.slabs(n, 64, 0):
+        V[a:b] = S[a:b] / np.float32(max(full, 1e-12))
+    del S
+    log('-> 1 um volume', shape, '(depth, row, col), slab by slab (big stack)')
+    sub = V[::2, ::2, ::2]
+    lo, hi = np.percentile(sub, [1, 99.9])
+    del sub
+    image = np.lib.format.open_memmap(case.w('image.npy'), 'w+', np.float16, shape)
+    for a, b, _, _ in bv.slabs(n, 64, 0):
+        image[a:b] = np.clip((V[a:b] - lo) / max(hi - lo, 1e-12), 0, 1.5).astype(np.float16)
+    image.flush()
+    del image
+    # segment_raw: Gaussian 1 um, background per slice (41 um opening), brightness evened out over depth
+    v = np.empty(shape, np.float32)
+    for a, b, l0, h0 in bv.slabs(n, 64, 5):
+        v[a:b] = ndi.gaussian_filter(V[l0:h0], 1.0)[a - l0:b - l0]
+    del V
+    local = args.detect == 'local'
+    threads = int(os.environ.get('MVCAD_WORKERS', '0')) or max(1, min(3, (os.cpu_count() or 2) // 2))
+
+    def background(z):
+        t = tissue_of(v[z]) if local else None
+        v[z] -= ndi.gaussian_filter(ndi.grey_opening(v[z], size=(41, 41)), 5)
+        np.maximum(v[z], 0, out=v[z])
+        return vm.slice_noise(v[z], t) if local else np.percentile(v[z], 99)
+    with cf.ThreadPoolExecutor(threads) as ex:
+        lev = list(ex.map(background, range(n)))
+    if local:
+        med, noise = (vm.fill_levels([x[k] for x in lev]) for k in (0, 1))
+        low = np.empty(shape, bool)
+        high = np.empty(shape, bool)
+        for a, b, l0, h0 in bv.slabs(n, 64, vm.MARGIN):
+            c, sd = vm.candidates(v[l0:h0], med[l0:h0], noise[l0:h0], threads)
+            low[a:b], high[a:b] = c[a - l0:b - l0], sd[a - l0:b - l0]
+        what = 'local: noise %.3g to %.3g counts' % (noise.min() * full, noise.max() * full)
+    else:
+        lev = ndi.uniform_filter1d(np.array(lev), 15, mode='nearest')
+        for z in range(n):
+            v[z] /= max(lev[z], 1e-12)
+        hi_t = threshold_otsu(v[::3, ::3, ::3].ravel())
+        low, high = v > .5 * hi_t, v > hi_t
+        what = 'Otsu %.3g' % hi_t
+        warn_otsu(hi_t, log)
+    del v
+    # hysteresis as skimage's apply_hysteresis_threshold: 6-connected pieces of the low mask that hold a high voxel
+    lab, nl = ndi.label(low)
+    del low
+    keep = np.zeros(nl + 1, bool)
+    for a, b, _, _ in bv.slabs(n, 64, 0):
+        keep[np.unique(lab[a:b][high[a:b]])] = True
+    keep[0] = False
+    del high
+    m = keep[lab]
+    del lab
+    x = ndi.binary_closing(m, ndi.generate_binary_structure(3, 1))
+    m = x | m if local else x
+    del x
+    m = bv.fill_holes(m)
+    mo = (500 if local else 1000) if args.min_object is None else args.min_object
+    m = bv.drop_small(m, mo)
+    log('raw mode, %s, mask fraction %.4f' % (what, m.mean()))
+    np.save(case.w('soft.npy'), m.astype(np.float16))
+    np.save(case.w('mask.npy'), m)
+    edt = np.lib.format.open_memmap(case.w('edt.npy'), 'w+', np.float32, shape)
+    bv.edt_slabs(m, edt)
+    ridge = []
+    for a, b, l0, h0 in bv.slabs(n, 64, 1):
+        e = np.asarray(edt[l0:h0])
+        r = e[(e >= 1) & (e == ndi.maximum_filter(e, 3))]
+        ridge.append(r[::7])
+    ridge = np.concatenate(ridge)
+    edt.flush()
+    del edt
+    log('wall distance at the ridge, percentiles 10/50/90/99 (every 7th):', np.percentile(ridge, [10, 50, 90, 99]).round(1).tolist() if len(ridge) else '-')
+    corners = fr.to_model(np.array([[0, 0, 0], np.array(shape) - 1.0]))
+    lo_c, hi_c = corners.min(0), corners.max(0)
+    info = dict(shape=list(shape), voxel_um=VOXEL, mode='raw', source=str(Path(args.stack).name), files=names[:3] + (['...'] if len(names) > 3 else []),
+                n_slices=int(shape[0]), slice_shape=list(shape[1:]), pixel_um=[fr.px, fr.py], slice_um=fr.dz,
+                grey_levels=int(levels), image_box_model=[lo_c.tolist(), hi_c.tolist()], vol_to_model=fr.M.tolist(), big=True)
+    if data.get('domain'):
+        dlo, dhi = np.array(data['domain']['min']), np.array(data['domain']['max'])
+        room = np.c_[lo_c - dlo, dhi - hi_c]
+        info['room_to_faces_um'] = room.round(2).tolist()
+        log('image voxel centres in the model: x %.1f-%.1f, y %.1f-%.1f, z %.1f-%.1f; room to the faces (min,max) %s'
+            % (lo_c[0], hi_c[0], lo_c[1], hi_c[1], lo_c[2], hi_c[2], room.round(1).tolist()))
+        if (room < 0).any():
+            log('WARNING: the image reaches outside the domain; enlarge the domain or crop the stack')
+    (case.w('volume.json')).write_text(json.dumps(info, indent=1), encoding='utf-8')
+    M = fr.voxel_to_model_index()
+    # a coarse block averages a 4 um vessel away at level 0.5: a low level and a bigger budget keep the capillaries
+    V_, F_ = mc.surface_from_volume(m, 0.15, M, max(args.max_triangles, 2_000_000))
+    mc.write_reference_mesh(case.dir, 'mask_surface', V_, F_, label='Reference STL', opacity=0.6)
+    log('reference: mask surface %d triangles, %d slices' % (len(F_), shape[0]))
+    mc.write_mask_slices(case.dir, m)
+    mc.write_mask_tiles(case.dir, m, M, level=0.25, log=log)   # full detail for the viewer's Section view
+    st.mesh(V_, F_, mask_fraction=round(float(m.mean()), 4), volume_shape=list(shape), grey_levels=int(levels))
+    st.notes('mask raw mode (big stack, slab by slab); %d slices -> %s um volume' % (shape[0], 'x'.join(map(str, shape))))
 
 
 if __name__ == '__main__':
